@@ -290,7 +290,7 @@ mod tests {
     fn labels_use_the_last_path_segment_in_uppercase() {
         assert_eq!(label_from_instance("\\_SB.TZ01"), "TZ01");
         assert_eq!(label_from_instance("\\_sb.pci0.ec0.tz0a"), "TZ0A");
-        assert_eq!(label_from_instance("tpol"), "TPOL");
+        assert_eq!(label_from_instance("thrm"), "THRM");
     }
 
     #[test]
@@ -298,11 +298,11 @@ mod tests {
         let list = build_temperatures([
             pair("\\_SB.TZ02", 3364.0),
             pair("\\_SB.TZ01", 3278.0),
-            pair("TPOL", 0.0),
+            pair("THRM", 0.0),
             pair("_Total", 3000.0),
         ]);
         let labels: Vec<_> = list.iter().map(|t| t.label.as_str()).collect();
-        assert_eq!(labels, ["TPOL", "TZ01", "TZ02"]);
+        assert_eq!(labels, ["THRM", "TZ01", "TZ02"]);
         assert_eq!(list[0].celsius, None);
         assert!(list[1].celsius.is_some());
     }
@@ -340,7 +340,7 @@ mod tests {
             "\\_TZ.THRM",
             "\\_SB.PCI0.LPCB.EC0.SKIN",
             "\\_TZ.BATZ",
-            "tpol",
+            "thrm",
             "",
         ] {
             assert_eq!(classify(instance), Group::System, "{instance}");

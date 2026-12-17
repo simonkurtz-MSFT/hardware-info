@@ -422,7 +422,7 @@ mod tests {
     fn text_report_lists_sensors_and_the_hottest_zone() {
         let snapshot = Snapshot {
             temperatures: vec![
-                temp("a", "TPOL", None),
+                temp("a", "THRM", None),
                 temp("b", "TZ01", Some(41.0)),
                 temp("c", "TZ02", Some(57.2)),
             ],

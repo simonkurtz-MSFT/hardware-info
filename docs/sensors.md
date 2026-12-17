@@ -29,8 +29,8 @@ left out rather than shown empty.
 
 Windows does not say which component a zone measures, and no unprivileged Windows
 interface reports a CPU, GPU or NPU temperature separately (the only temperature
-counter set is `Thermal Zone Information`; the GPU driver interface in `gdi32.dll`
-reported 0 for the Intel GPU on the development machine). So the app assigns a
+counter set is `Thermal Zone Information`, and the GPU driver interface in
+`gdi32.dll` returned no usable temperature when tried). So the app assigns a
 zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 
 | Group  | A zone is placed here when its name, or the name of a parent scope, contains                      |
@@ -46,11 +46,12 @@ guesses from a sensor's position or value, and a group with no identified sensor
 is left out instead of borrowing a reading. When CPU, GPU or NPU is left out, a
 short note explains that Windows does not say what a zone measures.
 
-**Expect System to hold most zones.** On the development machine (a Surface laptop)
-all thirteen zones have anonymous names, so only System is shown. The
-name-based assignment is unit-tested, but it has not been observed on hardware
-whose firmware names its zones. Treat a CPU, GPU or NPU zone as the firmware's
-label, not a guarantee, and the System group as "not attributed", not "not the CPU".
+**Expect System to hold most zones.** Firmware often gives zones anonymous names
+such as `TZ01`, and those all land in System, so the CPU, GPU and NPU groups are
+left out. The name-based assignment is unit-tested, but it has not been observed
+on hardware whose firmware names its zones. Treat a CPU, GPU or NPU zone as the
+firmware's label, not a guarantee, and the System group as "not attributed", not
+"not the CPU".
 
 **"n/a"** appears when a reading is not a plausible temperature: zero, or outside
 -20 to 150 °C. Firmware commonly reports 0 K or a fixed placeholder (for example
@@ -67,9 +68,8 @@ Control, Speed}`. Speed `0xFFFFFFFF` means "unknown" and is shown as "n/a".
 **Why you may see "n/a":** Windows has no general fan-speed API. A fan speed only
 appears if your firmware implements `_FST` with a real RPM.
 
-- On the development machine (a Surface laptop with an Intel Core Ultra 7 165U) an
-  ACPI fan device is present and the call succeeds, but it returns no speed.
-  Surface exposes its fan through its own management interface instead.
+- An ACPI fan device can be present and the call can succeed, yet return no speed,
+  because the fan is managed through a vendor-specific interface instead.
 - Many laptops use the embedded controller or a vendor WMI interface for fans,
   which this app does not read.
 
@@ -102,9 +102,7 @@ can mean the machine has none, or that its driver is not installed, or that the
 vendor registers it under a different device class. No name is inferred from the
 CPU model.
 
-On the development machine (Intel Core Ultra 7 165U) the GPU is reported as
-`Intel(R) Graphics` and the NPU as `Intel(R) AI Boost`, and the firmware's make and
-model are template text (`874_GOA Product Name DV`). Other vendors' NPUs and
+GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
 multi-GPU machines have not been observed.
 
 ## Deliberately not used
@@ -116,16 +114,15 @@ simplicity:
   WinRing0 or PawnIO). They need administrator rights, must be signed, and have
   been a source of privilege-escalation vulnerabilities.
 - **Administrator elevation.** Tested and not used. The terminal tool was run once
-  normally and once from an elevated prompt (High integrity level) on the
-  development machine. The reports matched in everything compared: the same 13
-  thermal zones with 11 valid readings, the same device, GPU and NPU names, and
-  the fan still "n/a" because the firmware reports no speed. Elevation alone does
-  not unlock embedded-controller or fan data; that needs a kernel driver, which is
-  excluded above. Offering "run as administrator" would also mean relaunching the
-  program with a different privilege level, which the privacy rules forbid
-  (no launching other processes). So there is no such setting. Revisit it only if
-  a specific sensor is shown to need it on real hardware, with the owner's
-  approval.
+  normally and once from an elevated prompt (High integrity level). The reports
+  matched in everything compared: the same thermal zones with the same valid
+  readings, the same device, GPU and NPU names, and the fan still "n/a".
+  Elevation alone does not unlock embedded-controller or fan data; that needs a
+  kernel driver, which is excluded above. Offering "run as administrator" would
+  also mean relaunching the program with a different privilege level, which the
+  privacy rules forbid (no launching other processes). So there is no such
+  setting. Revisit it only if a specific sensor is shown to need it on real
+  hardware, with the owner's approval.
 - **Vendor-specific WMI or private interfaces.** They differ per manufacturer and
   cannot be tested without that hardware. They may be added as separate, optional
   providers later.

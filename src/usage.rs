@@ -61,11 +61,11 @@ mod tests {
 
     #[test]
     fn cpu_is_a_share_of_the_whole_machine() {
-        // One fully busy logical processor out of 14 for a second: ~7.1%.
-        assert_eq!(cpu_tenths(SECOND, SECOND, 14), Some(71));
+        // One fully busy logical processor out of 8 for a second: 12.5%.
+        assert_eq!(cpu_tenths(SECOND, SECOND, 8), Some(125));
         // All processors fully busy.
-        assert_eq!(cpu_tenths(14 * SECOND, SECOND, 14), Some(1000));
-        assert_eq!(cpu_tenths(0, SECOND, 14), Some(0));
+        assert_eq!(cpu_tenths(8 * SECOND, SECOND, 8), Some(1000));
+        assert_eq!(cpu_tenths(0, SECOND, 8), Some(0));
     }
 
     #[test]

@@ -48,7 +48,7 @@ and the changelog.
   `// SAFETY:` comment (enforced by clippy).
 - No elevated privileges and no kernel drivers. If a sensor needs them, show the
   value as unavailable and explain why; do not guess or fabricate readings.
-  Elevation was tested and unlocked no reading on the development hardware (see
+  Elevation was tested and unlocked no reading (see
   `docs/sensors.md`), and relaunching elevated would break the no-process-launch
   rule, so do not add a run-as-administrator option without the owner's approval
   and evidence that a specific sensor needs it.

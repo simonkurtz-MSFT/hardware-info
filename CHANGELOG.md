@@ -56,5 +56,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "No data at rest" privacy guarantee now reads "No sensor data at rest":
   readings and device details are still never written, and the only thing saved
   is the three display settings above. No run-as-administrator option was added:
-  running the terminal tool elevated gave identical output on the development
-  machine (see `docs/sensors.md`).
+  running the terminal tool elevated gave identical output (see
+  `docs/sensors.md`).

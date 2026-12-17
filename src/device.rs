@@ -130,8 +130,8 @@ mod tests {
     #[test]
     fn cleans_whitespace_and_control_characters() {
         assert_eq!(
-            clean_text("  Intel(R)\t Graphics\u{0} \r\n"),
-            Some("Intel(R) Graphics".to_string())
+            clean_text("  Example(R)\t Graphics\u{0} \r\n"),
+            Some("Example(R) Graphics".to_string())
         );
         assert_eq!(clean_text(" \t\u{1} "), None);
         assert_eq!(clean_text(""), None);
@@ -144,14 +144,14 @@ mod tests {
             "Default string",
             "System Product Name",
             "System manufacturer",
-            "874_GOA Product Name DV",
+            "Contoso Product Name DV",
             "Unknown",
             "N/A",
         ] {
             assert!(looks_like_placeholder(text), "{text}");
         }
         for text in [
-            "Surface Laptop 7",
+            "Contoso Laptop 7",
             "XPS 15 9530",
             "ThinkPad X1 Carbon Gen 11",
         ] {
@@ -162,14 +162,14 @@ mod tests {
     #[test]
     fn joins_make_and_model() {
         let device = DeviceInfo::from_firmware(
-            Some("Microsoft Corporation"),
-            Some("Surface Laptop 7"),
-            Some("Surface"),
+            Some("Contoso Corporation"),
+            Some("Contoso Laptop 7"),
+            Some("Contoso"),
         );
         assert!(!device.placeholder);
         assert_eq!(
             device.display_name().as_deref(),
-            Some("Microsoft Corporation Surface Laptop 7")
+            Some("Contoso Corporation Contoso Laptop 7")
         );
     }
 
@@ -193,28 +193,28 @@ mod tests {
             lenovo.display_name().as_deref(),
             Some("LENOVO 21HD0001US (ThinkPad X1 Carbon Gen 11)")
         );
-        let surface = DeviceInfo::from_firmware(
-            Some("Microsoft Corporation"),
-            Some("Surface Laptop 7"),
-            Some("surface"),
+        let family_in_other_case = DeviceInfo::from_firmware(
+            Some("Contoso Corporation"),
+            Some("Contoso Laptop 7"),
+            Some("contoso"),
         );
         assert_eq!(
-            surface.display_name().as_deref(),
-            Some("Microsoft Corporation Surface Laptop 7")
+            family_in_other_case.display_name().as_deref(),
+            Some("Contoso Corporation Contoso Laptop 7")
         );
     }
 
     #[test]
     fn flags_a_template_model_instead_of_hiding_or_inventing_one() {
         let device = DeviceInfo::from_firmware(
-            Some("874_GOA"),
-            Some("874_GOA Product Name DV"),
-            Some("874_GOA Family DV"),
+            Some("Contoso"),
+            Some("Contoso Product Name DV"),
+            Some("Contoso Family DV"),
         );
         assert!(device.placeholder);
         assert_eq!(
             device.display_name().as_deref(),
-            Some("874_GOA Product Name DV")
+            Some("Contoso Product Name DV")
         );
     }
 
@@ -236,11 +236,11 @@ mod tests {
     #[test]
     fn adapter_names_are_cleaned_and_virtual_adapters_dropped() {
         let names = clean_adapter_names([
-            " Intel(R) Graphics ",
+            " Example(R) Graphics ",
             "",
             "Microsoft Remote Display Adapter",
             "NVIDIA GeForce RTX 4070",
         ]);
-        assert_eq!(names, ["Intel(R) Graphics", "NVIDIA GeForce RTX 4070"]);
+        assert_eq!(names, ["Example(R) Graphics", "NVIDIA GeForce RTX 4070"]);
     }
 }

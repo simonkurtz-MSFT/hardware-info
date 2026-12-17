@@ -20,14 +20,13 @@ rights and no kernel driver, and its privacy rules are enforced by automated tes
 Use it when you want a quick, trustworthy look at how hot the machine is running.
 
 > **Know the limits before you rely on it.** Windows has no standard fan-speed
-> interface, so many systems, including the Surface laptop this was developed on,
-> will show **"n/a" for fans**. Temperatures come from ACPI thermal zones whose
-> names the firmware chooses, and **Windows does not say which component a zone
-> measures**, so zones are grouped under CPU, GPU or NPU only when the firmware's
-> own name says so; every other zone is listed under System. On the development
-> machine none are named, so all appear under System. The device
-> make and model are whatever the firmware reports, and some firmware leaves
-> placeholder text there; the app says so instead of guessing. See
+> interface, so many systems will show **"n/a" for fans**. Temperatures come from
+> ACPI thermal zones whose names the firmware chooses, and **Windows does not say
+> which component a zone measures**, so zones are grouped under CPU, GPU or NPU
+> only when the firmware's own name says so; every other zone, including any with
+> an anonymous name such as `TZ01`, is listed under System. The device make and
+> model are whatever the firmware reports, and some firmware leaves placeholder
+> text there; the app says so instead of guessing. See
 > [Sensors and limitations](docs/sensors.md) for exactly what is and is not read.
 
 ## How to get started
@@ -53,25 +52,25 @@ that groups each thermal zone under System, CPU, GPU or NPU with a colored bar
 and a value in °C, a Fans section, and a "This app" card with Hardware Info's own
 CPU and memory use. A group with no identified sensor is left out, and a component
 Windows does not list shows as "not detected". The terminal tool prints the same
-data (minus the "This app" card), for example:
+data (minus the "This app" card), for example (the names and values below are made
+up for illustration):
 
 ```text
 Hardware Info 0.1.0
-Device:        874_GOA Product Name DV
-               Placeholder from firmware, not a real model.
-CPU:           Intel(R) Core(TM) Ultra 7 165U
-Processors:    14 logical
-GPU:           Intel(R) Graphics
-NPU:           Intel(R) AI Boost
+Device:        Contoso Laptop 7
+CPU:           Contoso Processor X1
+Processors:    8 logical
+GPU:           Contoso Graphics
+NPU:           Contoso NPU
 Architecture:  x64 (native)
 
 Temperatures
   System
-    TPOL        n/a
-    TZ01    54.1 °C
-    TZ02    62.7 °C
+    TZ00        n/a
+    TZ01    41.0 °C
+    TZ02    52.5 °C
     ...
-  Hottest: 62.7 °C (TZ07)
+  Hottest: 52.5 °C (TZ02)
   Windows does not say which component a zone measures. A zone is listed under CPU, GPU or NPU only when its firmware name says so; the rest are System.
 
 Fans
@@ -113,18 +112,18 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 
 ## Verification status
 
-| Area                                                 | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory.                                                                                                                                                                                                                                                    |
-| Temperature grouping                                 | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and the CPU, GPU and NPU groups are left out. The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones.                                                                                                                                                                                                        |
-| Device make and model                                | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings.                                                                                                                                                                                                                                      |
-| GPU and NPU names                                    | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed.                                                                                                                                                                                                                                                                                                           |
-| ARM64                                                | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories.                                                                                                                                                                                                                                                                                  |
-| Settings menu                                        | Run on the x64 machine: the menu items and radio checks were read back through the Windows menu API, each setting changed the window (Fahrenheit and dark theme screenshotted; 5 seconds used roughly a quarter of the cycles of 1 second over 30 s), the choices were restored after a restart, and Reset removed the registry key. The popup itself was **not** screenshotted, and the menu bar is not dark-themed.                                                              |
-| Run as administrator                                 | Tested and **not offered**: the terminal tool gave identical output elevated and not on the development machine, see [Sensors and limitations](docs/sensors.md#deliberately-not-used). Other hardware might differ and has not been tried.                                                                                                                                                                                                                                         |
-| Window height, scrollbar and "This app" card         | Run and screenshotted on the x64 machine at 150% display scaling in the light theme: the window opened at 90% of the usable height with a working scrollbar, and the card showed about 0.0 to 0.3% CPU and about 22 MB working set (6.5 MB private). The scrollbar uses the standard Windows control, so in the dark theme it is **not** dark-themed (that would need a library the privacy allowlist excludes), and other DPI scales and small screens have **not** been checked. |
-| Fan RPM reporting                                    | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM.                                                                                                                                                                                                                                                                                          |
-| Screen readers                                       | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output.                                                                                                                                                                                                                                                                                                                                                   |
+| Area                                         | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| x64, Windows 11                              | Built, unit/integration tested, and run on one machine: thermal zones listed, CPU, GPU and NPU named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory.                                                                                                                                                                                                                                                                                                                   |
+| Temperature grouping                         | Anonymous zone names (`TZ01`...) were seen on the x64 machine, so every zone landed in System and the CPU, GPU and NPU groups were left out. The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones.                                                                                                                                                                                                              |
+| Device make and model                        | The join logic and placeholder detection are unit-tested with typical strings. A real manufacturer's make and model has **not** been seen on hardware.                                                                                                                                                                                                                                                                                                                                   |
+| GPU and NPU names                            | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine. Other vendors' NPUs and multi-GPU systems have **not** been observed.                                                                                                                                                                                                                                                                                                                       |
+| ARM64                                        | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories.                                                                                                                                                                                                                                                                                        |
+| Settings menu                                | Run on the x64 machine: the menu items and radio checks were read back through the Windows menu API, each setting changed the window (Fahrenheit and dark theme screenshotted; 5 seconds used roughly a quarter of the cycles of 1 second over 30 s), the choices were restored after a restart, and Reset removed the registry key. The popup itself was **not** screenshotted, and the menu bar is not dark-themed.                                                                    |
+| Run as administrator                         | Tested and **not offered**: the terminal tool gave identical output elevated and not, see [Sensors and limitations](docs/sensors.md#deliberately-not-used). Other hardware might differ and has not been tried.                                                                                                                                                                                                                                                                          |
+| Window height, scrollbar and "This app" card | Run and screenshotted on the x64 machine at a single display scale in the light theme: the window opened at 90% of the usable height with a working scrollbar, and the card showed about 0.0 to 0.3% CPU and about 22 MB working set (6.5 MB private). The scrollbar uses the standard Windows control, so in the dark theme it is **not** dark-themed (that would need a library the privacy allowlist excludes), and other display scales and small screens have **not** been checked. |
+| Fan RPM reporting                            | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM.                                                                                                                                                                                                                                                                                                |
+| Screen readers                               | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output.                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Develop
 
