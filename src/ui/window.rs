@@ -33,15 +33,15 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CheckMenuRadioItem,
     CreateMenu, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HMENU, IDC_ARROW, LoadCursorW,
-    MF_BYCOMMAND, MF_POPUP, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
-    SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
-    SIZE_MINIMIZED, SM_CXVSCROLL, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP,
-    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL,
-    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, HMENU,
+    IDC_ARROW, LoadCursorW, MF_BYCOMMAND, MF_POPUP, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG,
+    PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP,
+    SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE,
+    SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN, SPI_GETWORKAREA,
+    SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WM_APP, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY,
+    WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Group, Snapshot, SystemInfo};
@@ -56,7 +56,7 @@ use crate::process::ProcessMeter;
 use crate::settings::{RefreshInterval, Settings, TemperatureUnit, Theme};
 use crate::settings_store;
 use crate::usage::{ProcessUsage, process_rows};
-use crate::view::{Heat, bar_fraction, format_temperature, heat};
+use crate::view::{Area, Heat, bar_fraction, centered_origin, format_temperature, heat};
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
 const WHEEL_DELTA: i32 = 120;
@@ -643,7 +643,7 @@ fn measure_content(app: &App, width: i32) -> i32 {
 /// Works out where the window should open: wide enough for its design width,
 /// as tall as its content needs, and no taller than a share of the work area
 /// so the rest scrolls. Returns `(x, y, outer width, outer height, content
-/// height)` in pixels, centered in the work area.
+/// height)` in pixels, centered on the screen and kept clear of the taskbar.
 fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
     let dpi = app.dpi;
     let mut work = RECT {
@@ -654,7 +654,18 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
     };
     // SAFETY: `work` is a valid RECT out-pointer.
     unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) };
-    let (work_width, work_height) = (work.right - work.left, work.bottom - work.top);
+    let work_height = work.bottom - work.top;
+    // The primary monitor always starts at the origin; unlike the work area it
+    // includes the taskbar, which is what "centered on the screen" means.
+    // SAFETY: plain queries with no pointer arguments.
+    let (screen_width, screen_height) =
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let screen = Area {
+        left: 0,
+        top: 0,
+        right: screen_width,
+        bottom: screen_height,
+    };
 
     let client_width = scale(START_WIDTH, dpi);
     let content = measure_content(app, client_width);
@@ -697,8 +708,13 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
     };
     let width = client_width + extra_width + scroll_bar;
     let height = client_height + extra_height;
-    let x = work.left + ((work_width - width) / 2).max(0);
-    let y = work.top + ((work_height - height) / 2).max(0);
+    let work_area = Area {
+        left: work.left,
+        top: work.top,
+        right: work.right,
+        bottom: work.bottom,
+    };
+    let (x, y) = centered_origin(screen, work_area, width, height);
     (x, y, width, height, content)
 }
 

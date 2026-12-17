@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The window now opens centered on the primary screen instead of on the area
+  above the taskbar, so with a taskbar along the bottom the gaps above and below
+  are equal. It is moved only as far as needed to stay clear of the taskbar.
 - The source tree is split by who needs the code: `src/lib/` for what the window
   and the terminal tool share, `src/ui/` for the window and `src/cli/` for the
   terminal tool, which can no longer depend on each other. Behavior, binary
