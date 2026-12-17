@@ -22,7 +22,10 @@ Use it when you want a quick, trustworthy look at how hot the machine is running
 > **Know the limits before you rely on it.** Windows has no standard fan-speed
 > interface, so many systems, including the Surface laptop this was developed on,
 > will show **"n/a" for fans**. Temperatures come from ACPI thermal zones whose
-> names the firmware chooses, so a zone is not necessarily "the CPU". The device
+> names the firmware chooses, and **Windows does not say which component a zone
+> measures**, so zones are grouped under CPU, GPU or NPU only when the firmware's
+> own name says so; every other zone is listed under System. On the development
+> machine none are named, so all appear under System. The device
 > make and model are whatever the firmware reports, and some firmware leaves
 > placeholder text there; the app says so instead of guessing. See
 > [Sensors and limitations](docs/sensors.md) for exactly what is and is not read.
@@ -45,9 +48,11 @@ The first build downloads the pinned Rust toolchain (`rust-toolchain.toml`) and 
 single dependency, then compiles in under a minute.
 
 **Expected result:** the window opens with a System card (device, CPU, GPU, NPU,
-architecture), then lists each thermal zone with a colored bar and a value in °C,
-a "Hottest" summary, and a Fans section. A component Windows does not list shows
-as "not detected". The terminal tool prints the same data, for example:
+architecture), then a Temperatures card that groups each thermal zone under
+System, CPU, GPU or NPU with a colored bar and a value in °C, a "Hottest"
+summary, and a Fans section. A component Windows does not list shows as "not
+detected", and a group with no identified sensor says so. The terminal tool
+prints the same data, for example:
 
 ```text
 Hardware Info 0.1.0
@@ -60,10 +65,16 @@ NPU:           Intel(R) AI Boost
 Architecture:  x64 (native)
 
 Temperatures
-  TZ01    54.6 °C
-  TZ02    63.6 °C
-  ...
+  System  Hottest 64.1 °C
+    TPOL        n/a
+    TZ01    54.6 °C
+    TZ02    63.6 °C
+    ...
+  CPU     no sensor identified
+  GPU     no sensor identified
+  NPU     no sensor identified
   Hottest: 63.6 °C (TZ07)
+  Windows does not say which component a zone measures. A zone is listed under CPU, GPU or NPU only when its firmware name says so; the rest are System.
 
 Fans
   ACPI fan 1  n/a
@@ -96,6 +107,7 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 | Area | Status |
 | --- | --- |
 | x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
+| Temperature grouping | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and CPU, GPU and NPU show "no sensor identified". The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones. |
 | Device make and model | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings. |
 | GPU and NPU names | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed. |
 | ARM64 | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories. |

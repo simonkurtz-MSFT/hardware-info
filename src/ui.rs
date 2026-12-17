@@ -39,8 +39,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
 };
 
-use crate::model::{Snapshot, SystemInfo};
-use crate::report::{fan_explanation, format_celsius, format_rpm, system_rows};
+use crate::model::{Group, Snapshot, SystemInfo};
+use crate::report::{
+    fan_explanation, format_celsius, format_rpm, group_explanation, group_status, system_rows,
+};
 use crate::sampler::Sampler;
 use crate::system;
 use crate::view::{Heat, bar_fraction, heat};
@@ -101,6 +103,7 @@ const DARK: Palette = Palette {
 struct Resources {
     title: HFONT,
     heading: HFONT,
+    group: HFONT,
     body: HFONT,
     small: HFONT,
     background: HBRUSH,
@@ -117,6 +120,7 @@ impl Resources {
         Self {
             title: font(dpi, 24, FW_SEMIBOLD),
             heading: font(dpi, 16, FW_SEMIBOLD),
+            group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
             background: brush(palette.background),
@@ -143,6 +147,7 @@ impl Drop for Resources {
         for object in [
             self.title,
             self.heading,
+            self.group,
             self.body,
             self.small,
             self.background,
@@ -786,12 +791,34 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
 
     // Temperatures card.
     let temps = &app.snapshot.temperatures;
+    enum Line<'a> {
+        Group(Group),
+        Sensor(&'a crate::model::Temperature),
+    }
+    let mut lines = Vec::new();
+    if !temps.is_empty() {
+        for group in Group::ALL {
+            lines.push(Line::Group(group));
+            lines.extend(app.snapshot.in_group(group).map(Line::Sensor));
+        }
+    }
+    let group_height = s(32);
+    let group_note = group_explanation(&app.snapshot);
+    let group_note_height = group_note.map_or(0, |note| {
+        painter.wrapped_height(resources.body, note, inner_right - inner_left) + s(8)
+    });
     let body_height = if temps.is_empty() {
         s(28)
     } else {
-        temps.len() as i32 * row_height
+        lines
+            .iter()
+            .map(|line| match line {
+                Line::Group(_) => group_height,
+                Line::Sensor(_) => row_height,
+            })
+            .sum::<i32>()
     };
-    let card_height = inner_pad + s(28) + body_height + inner_pad - s(4);
+    let card_height = inner_pad + s(28) + body_height + group_note_height + inner_pad - s(4);
     painter.card(
         &RECT {
             left,
@@ -849,7 +876,36 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     let bar_left = inner_left + label_width + s(8);
     let bar_right = (inner_right - value_width - s(12)).max(bar_left + s(20));
     let bar_height = s(8);
-    for temperature in temps {
+    for line in &lines {
+        let temperature = match line {
+            Line::Group(group) => {
+                let header_row = RECT {
+                    left: inner_left,
+                    top: row_top + s(6),
+                    right: inner_right,
+                    bottom: row_top + group_height,
+                };
+                let mut rect = header_row;
+                painter.text(
+                    resources.group,
+                    palette.text,
+                    group.name(),
+                    &mut rect,
+                    SINGLE_LINE,
+                );
+                let mut rect = header_row;
+                painter.text(
+                    resources.body,
+                    palette.muted,
+                    &group_status(&app.snapshot, *group),
+                    &mut rect,
+                    SINGLE_LINE | DT_RIGHT,
+                );
+                row_top += group_height;
+                continue;
+            }
+            Line::Sensor(temperature) => temperature,
+        };
         let row = RECT {
             left: inner_left,
             top: row_top,
@@ -903,6 +959,15 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
             SINGLE_LINE | DT_RIGHT,
         );
         row_top += row_height;
+    }
+    if let Some(note) = group_note {
+        let mut rect = RECT {
+            left: inner_left,
+            top: row_top + s(4),
+            right: inner_right,
+            bottom: row_top + group_note_height,
+        };
+        painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
     }
     y += card_height + s(16);
 

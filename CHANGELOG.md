@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   administrator rights or driver.
 - Fan speed from standard ACPI fan devices, shown as unavailable when the
   firmware reports none.
+- Temperatures grouped under System, CPU, GPU and NPU in the window and in the
+  terminal text, with a `group` field per sensor in `--json`. A zone is placed
+  under CPU, GPU or NPU only when its firmware name says so; everything else is
+  System, and a group with no identified sensor says "no sensor identified"
+  because Windows does not report which component a zone measures.
 - Privacy guardrails in `tests/privacy.rs`: crate allowlist, forbidden
   `windows-sys` features, forbidden source APIs and an import-table allowlist for
   both executables, with documentation in `docs/privacy.md`.

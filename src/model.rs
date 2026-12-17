@@ -2,6 +2,42 @@
 
 use crate::device::DeviceInfo;
 
+/// The part of the machine a temperature sensor is attributed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    /// Platform sensors that nothing ties to a specific component: board,
+    /// skin, battery, charger and any zone the firmware does not name.
+    System,
+    Cpu,
+    Gpu,
+    Npu,
+}
+
+impl Group {
+    /// Display order.
+    pub const ALL: [Group; 4] = [Group::System, Group::Cpu, Group::Gpu, Group::Npu];
+
+    /// Heading shown to the user.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Group::System => "System",
+            Group::Cpu => "CPU",
+            Group::Gpu => "GPU",
+            Group::Npu => "NPU",
+        }
+    }
+
+    /// Stable lowercase key used in the JSON output.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Group::System => "system",
+            Group::Cpu => "cpu",
+            Group::Gpu => "gpu",
+            Group::Npu => "npu",
+        }
+    }
+}
+
 /// One temperature sensor. `celsius` is `None` when the platform reported a
 /// value that is not a plausible temperature (for example a sentinel).
 #[derive(Debug, Clone, PartialEq)]
@@ -11,6 +47,9 @@ pub struct Temperature {
     /// Short label for display, such as `TZ01`.
     pub label: String,
     pub celsius: Option<f64>,
+    /// Component the firmware's own name ties this sensor to, or
+    /// [`Group::System`] when it names none.
+    pub group: Group,
 }
 
 /// One fan. `rpm` is `None` when the fan exists but did not report a speed.
@@ -64,6 +103,15 @@ impl Arch {
     }
 }
 
+/// The highest valid temperature among `temperatures`.
+fn hottest_of<'a>(temperatures: impl Iterator<Item = &'a Temperature>) -> Option<&'a Temperature> {
+    temperatures.filter(|t| t.celsius.is_some()).max_by(|a, b| {
+        a.celsius
+            .partial_cmp(&b.celsius)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
 /// Everything read in one sampling pass.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -77,14 +125,17 @@ pub struct Snapshot {
 impl Snapshot {
     /// The highest valid temperature, if any sensor reported one.
     pub fn hottest(&self) -> Option<&Temperature> {
-        self.temperatures
-            .iter()
-            .filter(|t| t.celsius.is_some())
-            .max_by(|a, b| {
-                a.celsius
-                    .partial_cmp(&b.celsius)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
+        hottest_of(self.temperatures.iter())
+    }
+
+    /// The sensors attributed to `group`, in display order.
+    pub fn in_group(&self, group: Group) -> impl Iterator<Item = &Temperature> {
+        self.temperatures.iter().filter(move |t| t.group == group)
+    }
+
+    /// The highest valid temperature within `group`.
+    pub fn hottest_in(&self, group: Group) -> Option<&Temperature> {
+        hottest_of(self.in_group(group))
     }
 
     /// True when at least one fan reported a speed.

@@ -1,6 +1,6 @@
 //! Text and JSON renderings of a snapshot. Pure functions: no I/O.
 
-use crate::model::{Snapshot, SystemInfo};
+use crate::model::{Group, Snapshot, SystemInfo};
 
 /// Formats a temperature for display, or `n/a` when there is no valid reading.
 pub fn format_celsius(celsius: Option<f64>) -> String {
@@ -113,6 +113,37 @@ pub fn fan_explanation(snapshot: &Snapshot) -> Option<&'static str> {
     }
 }
 
+/// Status text shown beside a temperature group's name.
+pub const NO_SENSOR: &str = "no sensor identified";
+
+/// What to show beside a group's name: its hottest reading, or why it has none.
+pub fn group_status(snapshot: &Snapshot, group: Group) -> String {
+    if snapshot.in_group(group).next().is_none() {
+        return NO_SENSOR.to_string();
+    }
+    match snapshot.hottest_in(group) {
+        Some(hottest) => format!("Hottest {}", format_celsius(hottest.celsius)),
+        None => "no valid readings".to_string(),
+    }
+}
+
+/// Explains how sensors were assigned to groups, or `None` when there are no
+/// sensors or every group has some.
+pub fn group_explanation(snapshot: &Snapshot) -> Option<&'static str> {
+    let all_attributed = [Group::Cpu, Group::Gpu, Group::Npu]
+        .into_iter()
+        .all(|group| snapshot.in_group(group).next().is_some());
+    if snapshot.temperatures.is_empty() || all_attributed {
+        None
+    } else {
+        Some(
+            "Windows does not say which component a zone measures. A zone is listed \
+             under CPU, GPU or NPU only when its firmware name says so; the rest \
+             are System.",
+        )
+    }
+}
+
 /// Multi-line human-readable report.
 pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
     let mut out = String::new();
@@ -128,19 +159,27 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
     out.push_str("\nTemperatures\n");
     if snapshot.temperatures.is_empty() {
         out.push_str("  No temperature sensors were found.\n");
-    }
-    let width = snapshot
-        .temperatures
-        .iter()
-        .map(|t| t.label.chars().count())
-        .max()
-        .unwrap_or(0);
-    for temperature in &snapshot.temperatures {
-        out.push_str(&format!(
-            "  {:<width$}  {:>9}\n",
-            temperature.label,
-            format_celsius(temperature.celsius),
-        ));
+    } else {
+        let width = snapshot
+            .temperatures
+            .iter()
+            .map(|t| t.label.chars().count())
+            .max()
+            .unwrap_or(0);
+        for group in Group::ALL {
+            out.push_str(&format!(
+                "  {:<8}{}\n",
+                group.name(),
+                group_status(snapshot, group)
+            ));
+            for temperature in snapshot.in_group(group) {
+                out.push_str(&format!(
+                    "    {:<width$}  {:>9}\n",
+                    temperature.label,
+                    format_celsius(temperature.celsius),
+                ));
+            }
+        }
     }
     if let Some(hottest) = snapshot.hottest() {
         out.push_str(&format!(
@@ -148,6 +187,9 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
             format_celsius(hottest.celsius),
             hottest.label
         ));
+    }
+    if let Some(message) = group_explanation(snapshot) {
+        out.push_str(&format!("  {message}\n"));
     }
 
     out.push_str("\nFans\n");
@@ -208,9 +250,10 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .iter()
         .map(|t| {
             format!(
-                "{{\"id\":{},\"label\":{},\"celsius\":{}}}",
+                "{{\"id\":{},\"label\":{},\"group\":{},\"celsius\":{}}}",
                 json_string(&t.id),
                 json_string(&t.label),
+                json_string(t.group.key()),
                 json_number(t.celsius)
             )
         })
@@ -270,10 +313,15 @@ mod tests {
     }
 
     fn temp(id: &str, label: &str, celsius: Option<f64>) -> Temperature {
+        grouped(id, label, celsius, Group::System)
+    }
+
+    fn grouped(id: &str, label: &str, celsius: Option<f64>, group: Group) -> Temperature {
         Temperature {
             id: id.into(),
             label: label.into(),
             celsius,
+            group,
         }
     }
 
@@ -377,6 +425,60 @@ mod tests {
         assert!(text.contains("No fan speed is exposed"));
     }
 
+    fn grouped_snapshot() -> Snapshot {
+        Snapshot {
+            temperatures: vec![
+                grouped("\\_TZ.CPUZ", "CPUZ", Some(70.0), Group::Cpu),
+                grouped("\\_SB.TZ01", "TZ01", Some(41.0), Group::System),
+                grouped("\\_SB.TZ02", "TZ02", None, Group::System),
+            ],
+            ..Snapshot::default()
+        }
+    }
+
+    #[test]
+    fn text_report_groups_sensors_and_says_which_groups_are_empty() {
+        let text = render_text(&info(), &grouped_snapshot(), "1.0.0");
+        let order: Vec<usize> = [
+            "System  ", "TZ01", "CPU     ", "CPUZ", "GPU     ", "NPU     ",
+        ]
+        .iter()
+        .map(|needle| text.find(needle).unwrap_or_else(|| panic!("{needle}")))
+        .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
+        assert!(text.contains("System  Hottest 41.0 \u{b0}C"));
+        assert!(text.contains("CPU     Hottest 70.0 \u{b0}C"));
+        assert!(text.contains("GPU     no sensor identified"));
+        assert!(text.contains("NPU     no sensor identified"));
+        assert!(text.contains("Windows does not say which component"));
+    }
+
+    #[test]
+    fn group_status_distinguishes_empty_from_unreadable() {
+        let snapshot = Snapshot {
+            temperatures: vec![grouped("\\_TZ.GFXZ", "GFXZ", None, Group::Gpu)],
+            ..Snapshot::default()
+        };
+        assert_eq!(group_status(&snapshot, Group::Gpu), "no valid readings");
+        assert_eq!(group_status(&snapshot, Group::Cpu), NO_SENSOR);
+    }
+
+    #[test]
+    fn group_explanation_is_only_given_when_it_applies() {
+        assert_eq!(group_explanation(&Snapshot::default()), None, "no sensors");
+        assert!(group_explanation(&grouped_snapshot()).is_some());
+
+        let all = Snapshot {
+            temperatures: vec![
+                grouped("a", "A", Some(1.0), Group::Cpu),
+                grouped("b", "B", Some(1.0), Group::Gpu),
+                grouped("c", "C", Some(1.0), Group::Npu),
+            ],
+            ..Snapshot::default()
+        };
+        assert_eq!(group_explanation(&all), None);
+    }
+
     #[test]
     fn json_escapes_special_characters() {
         assert_eq!(json_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
@@ -394,6 +496,7 @@ mod tests {
         };
         let json = render_json(&info(), &snapshot, "1.0.0");
         assert!(json.contains("\"id\":\"\\\\_SB.TZ01\""));
+        assert!(json.contains("\"group\":\"system\""));
         assert!(json.contains("\"celsius\":null"));
         assert!(json.contains("\"rpm\":null"));
         assert!(json.contains("\"warnings\":[\"w\"]"));

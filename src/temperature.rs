@@ -1,12 +1,45 @@
 //! Temperature sensors, read from the Windows "Thermal Zone Information"
 //! performance counters. These need no administrator rights and no driver.
 
-use crate::model::Temperature;
+use crate::model::{Group, Temperature};
 
 /// Readings outside this range are treated as sentinels, not temperatures.
 /// Firmware commonly reports 0 K or a fixed placeholder for absent sensors.
 const MIN_PLAUSIBLE_C: f64 = -20.0;
 const MAX_PLAUSIBLE_C: f64 = 150.0;
+
+/// Name fragments that tie a thermal zone to a component, strongest first
+/// within a path segment. Matched case-insensitively.
+const NPU_NAMES: [&str; 2] = ["npu", "vpu"];
+const GPU_NAMES: [&str; 3] = ["gpu", "gfx", "vga"];
+const CPU_NAMES: [&str; 1] = ["cpu"];
+
+/// Decides which component a thermal zone belongs to, using only the
+/// firmware's own name for it. Windows does not say what a zone measures, so
+/// anything the name does not identify stays in [`Group::System`]; this never
+/// guesses from position or value.
+///
+/// Each path segment is checked from the zone's own name outward, so
+/// `\_SB.PCI0.GFX0.TZ01` is a GPU zone because it sits under `GFX0`.
+pub fn classify(instance: &str) -> Group {
+    instance
+        .rsplit(['.', '\\'])
+        .filter(|segment| !segment.is_empty())
+        .find_map(|segment| {
+            let segment = segment.to_lowercase();
+            let has = |names: &[&str]| names.iter().any(|name| segment.contains(name));
+            if has(&NPU_NAMES) {
+                Some(Group::Npu)
+            } else if has(&GPU_NAMES) {
+                Some(Group::Gpu)
+            } else if has(&CPU_NAMES) {
+                Some(Group::Cpu)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(Group::System)
+}
 
 /// Converts a raw "High Precision Temperature" value (tenths of a kelvin).
 pub fn celsius_from_decikelvin(raw: f64) -> Option<f64> {
@@ -36,10 +69,12 @@ pub fn build_temperatures(raw: impl IntoIterator<Item = (String, f64)>) -> Vec<T
         .map(|(instance, value)| Temperature {
             label: label_from_instance(&instance),
             celsius: celsius_from_decikelvin(value),
+            group: classify(&instance),
             id: instance,
         })
         .collect();
 
+    // Sorting by label keeps each group's sensors in a stable order.
     items.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
 
     // Labels collide when different parents contain the same leaf name.
@@ -281,5 +316,53 @@ mod tests {
         ]);
         let labels: Vec<_> = list.iter().map(|t| t.label.as_str()).collect();
         assert_eq!(labels, ["_SB.PCI0.TZ01", "_SB.PCI1.TZ01", "TZ02"]);
+    }
+
+    #[test]
+    fn classifies_a_zone_only_when_its_firmware_name_says_so() {
+        for (instance, group) in [
+            ("\\_TZ.CPUZ", Group::Cpu),
+            ("\\_SB.PCI0.LPCB.EC0.TCPU", Group::Cpu),
+            ("\\_TZ.GFXZ", Group::Gpu),
+            ("\\_SB.PCI0.GFX0.TZ01", Group::Gpu),
+            ("\\_SB.PCI0.PEG0.VGA_.TZ00", Group::Gpu),
+            ("\\_TZ.NPU0", Group::Npu),
+            ("\\_SB.PCI0.VPU_.TZ01", Group::Npu),
+        ] {
+            assert_eq!(classify(instance), group, "{instance}");
+        }
+    }
+
+    #[test]
+    fn unidentified_zones_stay_in_the_system_group() {
+        for instance in [
+            "\\_SB.TZ01",
+            "\\_TZ.THRM",
+            "\\_SB.PCI0.LPCB.EC0.SKIN",
+            "\\_TZ.BATZ",
+            "tpol",
+            "",
+        ] {
+            assert_eq!(classify(instance), Group::System, "{instance}");
+        }
+    }
+
+    #[test]
+    fn the_zones_own_name_wins_over_its_parents() {
+        assert_eq!(classify("\\_SB.CPU0.GPUZ"), Group::Gpu);
+        assert_eq!(classify("\\_SB.GFX0.CPUZ"), Group::Cpu);
+    }
+
+    #[test]
+    fn built_temperatures_carry_their_group() {
+        let list = build_temperatures([
+            pair("\\_SB.TZ01", 3278.0),
+            pair("\\_TZ.CPUZ", 3300.0),
+            pair("\\_SB.PCI0.GFX0.TZ02", 3350.0),
+        ]);
+        let group_of = |label: &str| list.iter().find(|t| t.label == label).unwrap().group;
+        assert_eq!(group_of("TZ01"), Group::System);
+        assert_eq!(group_of("CPUZ"), Group::Cpu);
+        assert_eq!(group_of("TZ02"), Group::Gpu);
     }
 }

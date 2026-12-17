@@ -20,6 +20,35 @@ mapping is vendor-specific.
 **"Hottest"** is the highest valid zone. It is a useful overall indicator, but it
 is **not guaranteed to be the CPU die temperature**.
 
+### Grouping by System, CPU, GPU and NPU
+
+The window and both terminal formats list zones in four groups, and `--json` gives
+each zone a `group` of `system`, `cpu`, `gpu` or `npu`.
+
+Windows does not say which component a zone measures, and no unprivileged Windows
+interface reports a CPU, GPU or NPU temperature separately (the only temperature
+counter set is `Thermal Zone Information`; the GPU driver interface in `gdi32.dll`
+reported 0 for the Intel GPU on the development machine). So the app assigns a
+zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
+
+| Group | A zone is placed here when its name, or the name of a parent scope, contains |
+| --- | --- |
+| NPU | `npu` or `vpu` |
+| GPU | `gpu`, `gfx` or `vga` |
+| CPU | `cpu` |
+| System | anything else: board, skin, battery, charger and every zone with an anonymous name such as `TZ01` |
+
+Each path segment is checked from the zone's own name outward, so
+`\_SB.PCI0.GFX0.TZ01` is a GPU zone because it sits under `GFX0`. The app never
+guesses from a sensor's position or value, and a group with no identified sensor
+shows "no sensor identified" instead of borrowing a reading.
+
+**Expect System to hold most zones.** On the development machine (a Surface laptop)
+all thirteen zones have anonymous names, so CPU, GPU and NPU are empty. The
+name-based assignment is unit-tested, but it has not been observed on hardware
+whose firmware names its zones. Treat a CPU, GPU or NPU zone as the firmware's
+label, not a guarantee, and the System group as "not attributed", not "not the CPU".
+
 **"n/a"** appears when a reading is not a plausible temperature: zero, or outside
 -20 to 150 °C. Firmware commonly reports 0 K or a fixed placeholder (for example
 -40 °C) for sensors that are absent or inactive. The app shows these as unavailable
