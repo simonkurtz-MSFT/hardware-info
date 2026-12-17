@@ -108,16 +108,16 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 
 ## Verification status
 
-| Area | Status |
-| --- | --- |
-| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
-| Temperature grouping | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and the CPU, GPU and NPU groups are left out. The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones. |
-| Device make and model | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings. |
-| GPU and NPU names | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed. |
-| ARM64 | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories. |
-| Window height, scrollbar and "This app" card | Run and screenshotted on the x64 machine at 150% display scaling in the light theme: the window opened at 90% of the usable height with a working scrollbar, and the card showed about 0.0 to 0.3% CPU and about 22 MB working set (6.5 MB private). The scrollbar uses the standard Windows control, so in the dark theme it is **not** dark-themed (that would need a library the privacy allowlist excludes), and other DPI scales and small screens have **not** been checked. |
-| Fan RPM reporting | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM. |
-| Screen readers | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output. |
+| Area                                                 | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory.                                                                                                                                                                                                                                                    |
+| Temperature grouping                                 | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and the CPU, GPU and NPU groups are left out. The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones.                                                                                                                                                                                                        |
+| Device make and model                                | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings.                                                                                                                                                                                                                                      |
+| GPU and NPU names                                    | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed.                                                                                                                                                                                                                                                                                                           |
+| ARM64                                                | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories.                                                                                                                                                                                                                                                                                  |
+| Window height, scrollbar and "This app" card         | Run and screenshotted on the x64 machine at 150% display scaling in the light theme: the window opened at 90% of the usable height with a working scrollbar, and the card showed about 0.0 to 0.3% CPU and about 22 MB working set (6.5 MB private). The scrollbar uses the standard Windows control, so in the dark theme it is **not** dark-themed (that would need a library the privacy allowlist excludes), and other DPI scales and small screens have **not** been checked. |
+| Fan RPM reporting                                    | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM.                                                                                                                                                                                                                                                                                          |
+| Screen readers                                       | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output.                                                                                                                                                                                                                                                                                                                                                   |
 
 ## Develop
 
@@ -127,14 +127,14 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-| Path | Purpose |
-| --- | --- |
-| `src/model.rs`, `device.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions. |
-| `src/win.rs`, `system.rs`, `sampler.rs`, `ui.rs` | Windows-specific code; `unsafe` is confined here, each block with a `SAFETY` comment. |
-| `src/main.rs` | The window executable. |
-| `src/bin/cli.rs` | The terminal executable. |
-| `tests/privacy.rs` | Fails if a dependency, API feature, source token or imported DLL could enable network access. |
-| `tests/cli.rs` | End-to-end checks of the terminal executable. |
+| Path                                                                            | Purpose                                                                                       |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `src/model.rs`, `device.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions.                    |
+| `src/win.rs`, `system.rs`, `sampler.rs`, `ui.rs`                                | Windows-specific code; `unsafe` is confined here, each block with a `SAFETY` comment.         |
+| `src/main.rs`                                                                   | The window executable.                                                                        |
+| `src/bin/cli.rs`                                                                | The terminal executable.                                                                      |
+| `tests/privacy.rs`                                                              | Fails if a dependency, API feature, source token or imported DLL could enable network access. |
+| `tests/cli.rs`                                                                  | End-to-end checks of the terminal executable.                                                 |
 
 Project conventions, including the privacy rules every change must respect, are
 in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes are

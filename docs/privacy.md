@@ -17,16 +17,16 @@ yourself without trusting this document.
 
 ## What it reads
 
-| Source | Used for |
-| --- | --- |
-| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only) | Temperatures |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read) | CPU name |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read) | Device make and model |
-| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names) | GPU and NPU names |
-| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read) | Light or dark window |
-| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call | Fan speed |
-| `GetNativeSystemInfo`, `GetActiveProcessorCount` | Architecture and processor count |
-| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`) | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
+| Source                                                                                                 | Used for                                                                                         |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only)                | Temperatures                                                                                     |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read)                                  | CPU name                                                                                         |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read)                                                | Device make and model                                                                            |
+| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names) | GPU and NPU names                                                                                |
+| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                        | Light or dark window                                                                             |
+| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call             | Fan speed                                                                                        |
+| `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                       | Architecture and processor count                                                                 |
+| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)   | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
 
 ## How it is enforced
 

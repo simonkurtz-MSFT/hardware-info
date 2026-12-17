@@ -33,11 +33,11 @@ counter set is `Thermal Zone Information`; the GPU driver interface in `gdi32.dl
 reported 0 for the Intel GPU on the development machine). So the app assigns a
 zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 
-| Group | A zone is placed here when its name, or the name of a parent scope, contains |
-| --- | --- |
-| NPU | `npu` or `vpu` |
-| GPU | `gpu`, `gfx` or `vga` |
-| CPU | `cpu` |
+| Group  | A zone is placed here when its name, or the name of a parent scope, contains                      |
+| ------ | ------------------------------------------------------------------------------------------------- |
+| NPU    | `npu` or `vpu`                                                                                    |
+| GPU    | `gpu`, `gfx` or `vga`                                                                             |
+| CPU    | `cpu`                                                                                             |
 | System | anything else: board, skin, battery, charger and every zone with an anonymous name such as `TZ01` |
 
 Each path segment is checked from the zone's own name outward, so
@@ -81,12 +81,12 @@ layout, but it has not been observed returning a real RPM on hardware.
 These are read once at startup and are informational; none needs administrator
 rights or a driver.
 
-| Item | Source | Notes |
-| --- | --- | --- |
-| Device make and model | Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily` | These are the SMBIOS strings the firmware supplies. |
-| CPU | Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`: `ProcessorNameString` | |
-| GPU | Present devices of the Windows `Display` setup class, via `setupapi.dll` | One line per adapter. The virtual "Remote Display Adapter" that Windows adds to remote desktop sessions is hidden because it is not a GPU. |
-| NPU | Present devices of the Windows `ComputeAccelerator` setup class, via `setupapi.dll` | Windows lists neural processing units here once their driver is installed. |
+| Item                  | Source                                                                                                      | Notes                                                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Device make and model | Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily` | These are the SMBIOS strings the firmware supplies.                                                                                        |
+| CPU                   | Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`: `ProcessorNameString`                       |                                                                                                                                            |
+| GPU                   | Present devices of the Windows `Display` setup class, via `setupapi.dll`                                    | One line per adapter. The virtual "Remote Display Adapter" that Windows adds to remote desktop sessions is hidden because it is not a GPU. |
+| NPU                   | Present devices of the Windows `ComputeAccelerator` setup class, via `setupapi.dll`                         | Windows lists neural processing units here once their driver is installed.                                                                 |
 
 **Make and model are only as good as the firmware.** Some manufacturers, and many
 pre-release or white-box machines, leave template text such as
