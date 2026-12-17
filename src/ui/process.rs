@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
@@ -37,12 +37,14 @@ fn cpu_time_100ns() -> Option<u64> {
     (ok != 0).then(|| filetime_100ns(&kernel) + filetime_100ns(&user))
 }
 
-/// Working set and private bytes of this process.
+/// Total and private working set of this process, in bytes. Both count only
+/// pages in RAM right now; the private part excludes pages that other
+/// processes share, such as the Windows libraries every program loads.
 fn memory_bytes() -> Option<(u64, u64)> {
     // SAFETY: the counters are plain data; zero is a valid initial value.
-    let mut counters: PROCESS_MEMORY_COUNTERS_EX = unsafe { zeroed() };
-    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-    // SAFETY: `counters` is writable for `cb` bytes, and the _EX layout begins
+    let mut counters: PROCESS_MEMORY_COUNTERS_EX2 = unsafe { zeroed() };
+    counters.cb = size_of::<PROCESS_MEMORY_COUNTERS_EX2>() as u32;
+    // SAFETY: `counters` is writable for `cb` bytes, and the _EX2 layout begins
     // with the base structure the function is declared to take.
     let ok = unsafe {
         K32GetProcessMemoryInfo(
@@ -51,7 +53,10 @@ fn memory_bytes() -> Option<(u64, u64)> {
             counters.cb,
         )
     };
-    (ok != 0).then_some((counters.WorkingSetSize as u64, counters.PrivateUsage as u64))
+    (ok != 0).then_some((
+        counters.WorkingSetSize as u64,
+        counters.PrivateWorkingSetSize as u64,
+    ))
 }
 
 /// Measures this process between successive calls to [`ProcessMeter::read`].
@@ -75,7 +80,7 @@ impl ProcessMeter {
     }
 
     pub fn read(&mut self) -> Option<ProcessUsage> {
-        let (working_set, private) = memory_bytes()?;
+        let (total, private) = memory_bytes()?;
         let now = Instant::now();
         let cpu = cpu_time_100ns();
 
@@ -94,7 +99,7 @@ impl ProcessMeter {
 
         Some(ProcessUsage {
             cpu_tenths,
-            working_set_tenth_mb: tenth_mb(working_set),
+            total_tenth_mb: tenth_mb(total),
             private_tenth_mb: tenth_mb(private),
         })
     }

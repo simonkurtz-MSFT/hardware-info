@@ -12,10 +12,21 @@ pub struct ProcessUsage {
     /// Tenths of a percent of the whole machine's CPU capacity, or `None`
     /// until a second reading exists to measure against.
     pub cpu_tenths: Option<u32>,
-    /// Working set, in tenths of a megabyte.
-    pub working_set_tenth_mb: u32,
-    /// Private (committed) memory, in tenths of a megabyte.
+    /// Memory in RAM right now that only this program uses (its private working
+    /// set, which Task Manager shows as Memory), in tenths of a megabyte.
     pub private_tenth_mb: u32,
+    /// Everything of this program in RAM right now, private and shared (its
+    /// working set), in tenths of a megabyte.
+    pub total_tenth_mb: u32,
+}
+
+impl ProcessUsage {
+    /// Memory in RAM that this program uses together with other programs, such
+    /// as the Windows libraries every program loads. Derived from the rounded
+    /// figures so that private plus shared always equals the total shown.
+    pub fn shared_tenth_mb(&self) -> u32 {
+        self.total_tenth_mb.saturating_sub(self.private_tenth_mb)
+    }
 }
 
 /// Tenths of a percent of the whole machine's CPU capacity used by a process.
@@ -57,14 +68,11 @@ pub fn format_megabytes(tenths: u32) -> String {
     format!("{} MB", one_decimal(tenths))
 }
 
-/// `20.1 MB (6.2 MB private)`.
-pub fn format_memory(usage: &ProcessUsage) -> String {
-    format!(
-        "{} ({} private)",
-        format_megabytes(usage.working_set_tenth_mb),
-        format_megabytes(usage.private_tenth_mb)
-    )
-}
+/// Shown under the memory rows so the three figures cannot be mistaken for one
+/// another, or for the totals other tools report.
+pub const MEMORY_NOTE: &str = "All three are what is in RAM right now. Private is memory only \
+     this app uses, which Task Manager shows as Memory. Shared is Windows code \
+     that other programs use too. Total is private plus shared.";
 
 /// Rows describing this program's own resource use, or `n/a` rows when it
 /// could not be read.
@@ -72,9 +80,16 @@ pub fn process_rows(usage: Option<&ProcessUsage>) -> Vec<Row> {
     match usage {
         Some(usage) => vec![
             Row::found("CPU", format_cpu(usage.cpu_tenths)),
-            Row::found("Memory", format_memory(usage)),
+            Row::found("Private memory", format_megabytes(usage.private_tenth_mb)),
+            Row::found("Shared memory", format_megabytes(usage.shared_tenth_mb())),
+            Row::found("Total memory", format_megabytes(usage.total_tenth_mb)),
         ],
-        None => vec![Row::missing("CPU", "n/a"), Row::missing("Memory", "n/a")],
+        None => vec![
+            Row::missing("CPU", "n/a"),
+            Row::missing("Private memory", "n/a"),
+            Row::missing("Shared memory", "n/a"),
+            Row::missing("Total memory", "n/a"),
+        ],
     }
 }
 
@@ -120,33 +135,43 @@ mod tests {
         assert_eq!(format_cpu(Some(3)), "0.3%");
         assert_eq!(format_cpu(Some(125)), "12.5%");
         assert_eq!(format_cpu(None), "measuring");
-        let usage = ProcessUsage {
-            cpu_tenths: None,
-            working_set_tenth_mb: 201,
-            private_tenth_mb: 62,
-        };
-        assert_eq!(format_memory(&usage), "20.1 MB (6.2 MB private)");
+        assert_eq!(format_megabytes(54), "5.4 MB");
+        assert_eq!(format_megabytes(201), "20.1 MB");
+    }
+
+    fn usage(private_tenth_mb: u32, total_tenth_mb: u32) -> ProcessUsage {
+        ProcessUsage {
+            cpu_tenths: Some(4),
+            private_tenth_mb,
+            total_tenth_mb,
+        }
     }
 
     #[test]
-    fn process_rows_show_cpu_and_memory_or_n_a() {
-        let usage = ProcessUsage {
-            cpu_tenths: Some(4),
-            working_set_tenth_mb: 201,
-            private_tenth_mb: 62,
-        };
-        let rows = process_rows(Some(&usage));
+    fn shared_is_total_minus_private() {
+        assert_eq!(usage(54, 206).shared_tenth_mb(), 152);
+        assert_eq!(usage(54, 54).shared_tenth_mb(), 0);
+        // A momentary reading where private exceeds total must not wrap around.
+        assert_eq!(usage(60, 54).shared_tenth_mb(), 0);
+    }
+
+    #[test]
+    fn process_rows_show_cpu_private_shared_and_total_or_n_a() {
+        let rows = process_rows(Some(&usage(54, 206)));
         assert_eq!(values(&rows, "CPU"), ["0.4%"]);
-        assert_eq!(values(&rows, "Memory"), ["20.1 MB (6.2 MB private)"]);
+        assert_eq!(values(&rows, "Private memory"), ["5.4 MB"]);
+        assert_eq!(values(&rows, "Shared memory"), ["15.2 MB"]);
+        assert_eq!(values(&rows, "Total memory"), ["20.6 MB"]);
 
         let first = ProcessUsage {
             cpu_tenths: None,
-            ..usage
+            ..usage(54, 206)
         };
         assert_eq!(values(&process_rows(Some(&first)), "CPU"), ["measuring"]);
 
         let unread = process_rows(None);
-        assert_eq!(values(&unread, "CPU"), ["n/a"]);
+        assert_eq!(unread.len(), 4);
+        assert_eq!(values(&unread, "Total memory"), ["n/a"]);
         assert!(unread.iter().all(|row| row.missing));
     }
 }

@@ -55,7 +55,7 @@ use hardware_info::win::wide;
 use crate::process::ProcessMeter;
 use crate::settings::{RefreshInterval, Settings, TemperatureUnit, Theme};
 use crate::settings_store;
-use crate::usage::{ProcessUsage, process_rows};
+use crate::usage::{MEMORY_NOTE, ProcessUsage, process_rows};
 use crate::view::{Area, Heat, bar_fraction, centered_origin, format_temperature, heat};
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -1384,7 +1384,12 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     // This app card: the process's own CPU and memory use.
     let usage = process_rows(app.process.as_ref());
     if !usage.is_empty() {
-        let card_height = inner_pad + s(28) + usage.len() as i32 * row_height + inner_pad - s(4);
+        let memory_note = app.process.is_some().then_some(MEMORY_NOTE);
+        let note_height = memory_note.map_or(0, |note| {
+            painter.wrapped_height(resources.body, note, inner_right - inner_left) + s(8)
+        });
+        let card_height =
+            inner_pad + s(28) + usage.len() as i32 * row_height + note_height + inner_pad - s(4);
         painter.card(
             &RECT {
                 left,
@@ -1433,6 +1438,15 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
                 SINGLE_LINE | DT_RIGHT,
             );
             row_top += row_height;
+        }
+        if let Some(note) = memory_note {
+            let mut rect = RECT {
+                left: inner_left,
+                top: row_top + s(4),
+                right: inner_right,
+                bottom: row_top + note_height,
+            };
+            painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
         }
         y += card_height + s(16);
     }
