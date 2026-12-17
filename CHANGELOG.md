@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Native Windows 11 window (x64 and ARM64) showing temperatures and fan speeds,
+  with light/dark theme, per-monitor DPI scaling, scrolling, and sampling that
+  pauses while minimized.
+- `hardware-info-cli` terminal tool with text and `--json` output.
+- Temperatures from the ACPI thermal-zone performance counters, requiring no
+  administrator rights or driver.
+- Fan speed from standard ACPI fan devices, shown as unavailable when the
+  firmware reports none.
+- Privacy guardrails in `tests/privacy.rs`: crate allowlist, forbidden
+  `windows-sys` features, forbidden source APIs and an import-table allowlist for
+  both executables, with documentation in `docs/privacy.md`.
+- CI for Windows x64 (format, lint, test, build) and an ARM64 cross-build, and
+  Dependabot with an eight-day cooldown.

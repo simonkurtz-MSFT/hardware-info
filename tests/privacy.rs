@@ -1,0 +1,269 @@
+//! Privacy guardrails. This application must never communicate off the
+//! machine, so these tests fail loudly if a dependency, a Windows API feature,
+//! or an imported system library could change that. Adding a new entry to an
+//! allowlist below is a deliberate, reviewed privacy decision.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Crates allowed in the dependency graph.
+const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"];
+
+/// DLLs the executables may import. Anything else, in particular any
+/// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
+const ALLOWED_DLLS: &[&str] = &[
+    "kernel32.dll",
+    "user32.dll",
+    "gdi32.dll",
+    "advapi32.dll",
+    "pdh.dll",
+    "setupapi.dll",
+    "dwmapi.dll",
+    "ntdll.dll",
+];
+const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
+
+/// `windows-sys` feature prefixes that would expose network APIs.
+const FORBIDDEN_FEATURE_PREFIXES: &[&str] = &[
+    "Win32_Networking",
+    "Win32_NetworkManagement",
+    "Win32_Security_Authentication",
+    "Win32_Security_Cryptography",
+];
+
+/// Tokens that must not appear in the application sources.
+const FORBIDDEN_SOURCE_TOKENS: &[&str] = &[
+    "std::net",
+    "TcpStream",
+    "UdpSocket",
+    "ToSocketAddrs",
+    "Command::new",
+    "LoadLibrary",
+    "GetProcAddress",
+    "ShellExecute",
+    "WSAStartup",
+    "ws2_32",
+    "winhttp",
+    "wininet",
+];
+
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
+fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("readable source directory") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn dependency_graph_contains_only_allowed_crates() {
+    let lock = read(&manifest_dir().join("Cargo.lock"));
+    let packages: Vec<&str> = lock
+        .lines()
+        .filter_map(|line| line.strip_prefix("name = \""))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+
+    assert!(!packages.is_empty(), "Cargo.lock lists no packages");
+    let unexpected: Vec<&&str> = packages
+        .iter()
+        .filter(|name| !ALLOWED_CRATES.contains(*name))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "unreviewed crates in Cargo.lock: {unexpected:?}"
+    );
+}
+
+#[test]
+fn windows_sys_features_exclude_network_apis() {
+    let manifest = read(&manifest_dir().join("Cargo.toml"));
+    for prefix in FORBIDDEN_FEATURE_PREFIXES {
+        assert!(
+            !manifest.contains(&format!("\"{prefix}")),
+            "Cargo.toml enables a forbidden windows-sys feature: {prefix}*"
+        );
+    }
+}
+
+#[test]
+fn sources_contain_no_network_or_process_launching_code() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    assert!(!files.is_empty(), "no sources found to scan");
+
+    let mut violations = Vec::new();
+    for file in files {
+        let text = read(&file);
+        for token in FORBIDDEN_SOURCE_TOKENS {
+            if text.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "forbidden code: {violations:#?}");
+}
+
+fn u16_at(data: &[u8], offset: usize) -> usize {
+    usize::from(u16::from_le_bytes([data[offset], data[offset + 1]]))
+}
+
+fn u32_at(data: &[u8], offset: usize) -> usize {
+    u32::from_le_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize
+}
+
+/// Names of every DLL a PE32+ image imports (regular and delay-load).
+fn imported_dlls(image: &[u8]) -> Vec<String> {
+    assert_eq!(&image[..2], b"MZ", "not a PE image");
+    let pe = u32_at(image, 0x3C);
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0", "missing PE signature");
+
+    let section_count = u16_at(image, pe + 6);
+    let optional_size = u16_at(image, pe + 20);
+    let optional = pe + 24;
+    assert_eq!(u16_at(image, optional), 0x20B, "expected a PE32+ image");
+
+    // (VirtualAddress, VirtualSize, PointerToRawData) per section.
+    let sections_start = optional + optional_size;
+    let sections: Vec<(usize, usize, usize)> = (0..section_count)
+        .map(|i| {
+            let s = sections_start + i * 40;
+            (
+                u32_at(image, s + 12),
+                u32_at(image, s + 8),
+                u32_at(image, s + 20),
+            )
+        })
+        .collect();
+    let to_offset = |rva: usize| -> usize {
+        let (va, _, raw) = sections
+            .iter()
+            .copied()
+            .find(|&(va, size, _)| rva >= va && rva < va + size.max(1))
+            .unwrap_or_else(|| panic!("RVA {rva:#x} is outside every section"));
+        rva - va + raw
+    };
+    let read_name = |rva: usize| -> String {
+        let start = to_offset(rva);
+        let end = image[start..]
+            .iter()
+            .position(|&b| b == 0)
+            .expect("terminated name");
+        String::from_utf8_lossy(&image[start..start + end]).to_lowercase()
+    };
+
+    // Data directories start 112 bytes into the PE32+ optional header.
+    let directory = |index: usize| -> (usize, usize) {
+        let at = optional + 112 + index * 8;
+        (u32_at(image, at), u32_at(image, at + 4))
+    };
+
+    let mut names = Vec::new();
+    let (import_rva, import_size) = directory(1);
+    if import_size != 0 {
+        let mut at = to_offset(import_rva);
+        while image[at..at + 20].iter().any(|&b| b != 0) {
+            names.push(read_name(u32_at(image, at + 12)));
+            at += 20;
+        }
+    }
+    let (delay_rva, delay_size) = directory(13);
+    if delay_size != 0 {
+        let mut at = to_offset(delay_rva);
+        while image[at..at + 32].iter().any(|&b| b != 0) {
+            names.push(read_name(u32_at(image, at + 4)));
+            at += 32;
+        }
+    }
+    names
+}
+
+fn assert_imports_allowed(binary: &str) {
+    let image = fs::read(binary).unwrap_or_else(|e| panic!("cannot read {binary}: {e}"));
+    let dlls = imported_dlls(&image);
+    assert!(
+        dlls.iter().any(|name| name == "kernel32.dll"),
+        "import parsing found no kernel32.dll in {binary}: {dlls:?}"
+    );
+
+    let unexpected: Vec<&String> = dlls
+        .iter()
+        .filter(|name| {
+            !ALLOWED_DLLS.contains(&name.as_str())
+                && !ALLOWED_DLL_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{binary} imports unreviewed DLLs: {unexpected:?}"
+    );
+}
+
+#[test]
+fn window_executable_imports_no_network_libraries() {
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info"));
+}
+
+#[test]
+fn console_executable_imports_no_network_libraries() {
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"));
+}
+
+#[test]
+fn import_parser_detects_a_network_library() {
+    // A minimal PE32+ image importing only ws2_32.dll proves the checker can
+    // actually see (and reject) a networking import.
+    let image = build_pe_importing("ws2_32.dll");
+    assert_eq!(imported_dlls(&image), ["ws2_32.dll"]);
+}
+
+/// Builds the smallest PE32+ image with one section and one import.
+fn build_pe_importing(dll: &str) -> Vec<u8> {
+    const SECTION_RVA: usize = 0x1000;
+    const RAW: usize = 0x200;
+    let mut image = vec![0u8; RAW + 0x200];
+
+    image[..2].copy_from_slice(b"MZ");
+    let pe = 0x80;
+    image[0x3C..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
+    image[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    image[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes()); // sections
+    image[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes()); // optional size
+
+    let optional = pe + 24;
+    image[optional..optional + 2].copy_from_slice(&0x20Bu16.to_le_bytes());
+    // Import directory: RVA of the descriptor table and a non-zero size.
+    let import_dir = optional + 112 + 8;
+    image[import_dir..import_dir + 4].copy_from_slice(&(SECTION_RVA as u32).to_le_bytes());
+    image[import_dir + 4..import_dir + 8].copy_from_slice(&40u32.to_le_bytes());
+
+    let section = optional + 240;
+    image[section + 8..section + 12].copy_from_slice(&0x200u32.to_le_bytes()); // virtual size
+    image[section + 12..section + 16].copy_from_slice(&(SECTION_RVA as u32).to_le_bytes());
+    image[section + 20..section + 24].copy_from_slice(&(RAW as u32).to_le_bytes());
+
+    // One descriptor (20 bytes) followed by a zero terminator; its Name field
+    // points at the string stored 0x100 bytes into the section.
+    let name_rva = SECTION_RVA + 0x100;
+    image[RAW + 12..RAW + 16].copy_from_slice(&(name_rva as u32).to_le_bytes());
+    image[RAW + 0x100..RAW + 0x100 + dll.len()].copy_from_slice(dll.as_bytes());
+    image
+}

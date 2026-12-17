@@ -1,0 +1,71 @@
+# Sensors and limitations
+
+What Hardware Info reads, what it deliberately does not, and why some values show
+as "n/a".
+
+## Temperatures
+
+**Source:** the Windows `Thermal Zone Information` performance counters, queried
+with the PDH API on the local machine. The app asks for
+`\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin) and
+falls back to `\Temperature` (whole kelvin) on versions without it. Neither needs
+administrator rights or a driver.
+
+**What a "zone" is:** an ACPI thermal zone defined by your firmware, with a name
+such as `\_SB.TZ01`. Windows does not say which component a zone measures, so the
+window shows the short name (`TZ01`) and `--json` includes the full path. Zones
+often correspond to places like the CPU package, skin, battery or charger, but the
+mapping is vendor-specific.
+
+**"Hottest"** is the highest valid zone. It is a useful overall indicator, but it
+is **not guaranteed to be the CPU die temperature**.
+
+**"n/a"** appears when a reading is not a plausible temperature: zero, or outside
+-20 to 150 °C. Firmware commonly reports 0 K or a fixed placeholder (for example
+-40 °C) for sensors that are absent or inactive. The app shows these as unavailable
+rather than printing a misleading number.
+
+## Fan speed
+
+**Source:** each standard ACPI fan device (hardware ID `PNP0C0B`, interface class
+`GUID_DEVICE_FAN`). The app opens it read-only and evaluates the ACPI `_FST` (fan
+status) method through `IOCTL_ACPI_EVAL_METHOD`, which returns `{Revision,
+Control, Speed}`. Speed `0xFFFFFFFF` means "unknown" and is shown as "n/a".
+
+**Why you may see "n/a":** Windows has no general fan-speed API. A fan speed only
+appears if your firmware implements `_FST` with a real RPM.
+
+- On the development machine (a Surface laptop with an Intel Core Ultra 7 165U) an
+  ACPI fan device is present and the call succeeds, but it returns no speed.
+  Surface exposes its fan through its own management interface instead.
+- Many laptops use the embedded controller or a vendor WMI interface for fans,
+  which this app does not read.
+
+The RPM parser is unit-tested against buffers built from the ACPI specification
+layout, but it has not been observed returning a real RPM on hardware.
+
+## Deliberately not used
+
+These could reveal more sensors but are excluded to protect privacy, security and
+simplicity:
+
+- **Kernel drivers** for embedded-controller or SuperIO access (for example
+  WinRing0 or PawnIO). They need administrator rights, must be signed, and have
+  been a source of privilege-escalation vulnerabilities.
+- **Administrator elevation.** Not needed for the sources above.
+- **Vendor-specific WMI or private interfaces.** They differ per manufacturer and
+  cannot be tested without that hardware. They may be added as separate, optional
+  providers later.
+- **Anything over the network.** See [Privacy](privacy.md).
+
+## Adding a sensor source
+
+1. Put units, parsing and labeling in a pure, unit-tested function (see
+   `temperature.rs` and `fan.rs`).
+2. Keep the Windows API calls in a small `platform` module with `SAFETY` comments.
+3. Return the shared `model` types from `Sampler`.
+4. Confirm it needs no network, no process launching, no dynamic loading, no
+   elevation and no driver. If it imports a new DLL, `tests/privacy.rs` will fail
+   until the owner approves widening the allowlist and the change is documented in
+   [Privacy](privacy.md).
+5. Record the change in [CHANGELOG.md](../CHANGELOG.md).

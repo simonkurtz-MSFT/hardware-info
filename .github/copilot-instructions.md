@@ -1,0 +1,110 @@
+# Repository instructions
+
+## Project documentation
+
+Keep the README and primary documentation landing page in this order:
+
+1. **What it is:** explain the project's purpose, type and intended audience.
+2. **Why use it:** describe the problem it addresses, what it does for the reader
+   and when to use it. Keep benefits concrete and supported.
+3. **How to get started:** provide required prerequisites/access, the shortest
+   setup and first useful action, and the expected result or verification.
+
+Put detailed architecture, reference material and contributor instructions after
+these answers or behind links. Preserve task-specific formats for supporting
+references and runbooks. Verify the onboarding path where authorized; do not
+claim a command or result was tested when it was only documented.
+
+## Privacy is a hard requirement
+
+This application reads local hardware sensors and must **never** communicate
+off the machine. Do not add any of the following, even optionally or "just for
+diagnostics":
+
+- network access of any kind (sockets, HTTP, DNS, update checks, telemetry,
+  crash reporting, license checks), or any dependency that brings it in;
+- launching other processes, loading libraries dynamically, or opening URLs;
+- persisting or exporting data beyond what the user explicitly prints.
+
+`tests/privacy.rs` enforces this: it allowlists crates in `Cargo.lock`, forbids
+network `windows-sys` features, scans `src/` for forbidden APIs, and parses each
+built executable's import table against an allowlist of system DLLs. Never loosen
+an allowlist to make a change pass. Widening one is a privacy decision that needs
+the owner's explicit approval and a note in [docs/privacy.md](../docs/privacy.md)
+and the changelog.
+
+## Engineering rules for this project
+
+- Target Windows 11 on x64 and ARM64, built natively for each. Keep the binaries
+  small, the memory footprint low and idle CPU near zero. The only runtime
+  dependency is `windows-sys`; do not add crates without approval.
+- Keep pure logic (conversion, parsing, formatting, layout decisions) in safe,
+  platform-independent modules with unit tests. Confine `unsafe` to thin FFI
+  layers (`win.rs`, `ui.rs` and the `platform` modules), each block with a
+  `// SAFETY:` comment (enforced by clippy).
+- No elevated privileges and no kernel drivers. If a sensor needs them, show the
+  value as unavailable and explain why; do not guess or fabricate readings.
+- Validate before committing, using the same commands as CI:
+
+  ```powershell
+  cargo fmt --all -- --check
+  cargo clippy --locked --all-targets -- -D warnings
+  cargo test --locked
+  cargo build --release --locked --target aarch64-pc-windows-msvc
+  ```
+
+- Formatting uses rustfmt; whitespace follows `.editorconfig` (no trailing
+  spaces, including Markdown).
+
+## Shared engineering reference
+
+- Use [simonkurtz-MSFT/best-practices](https://github.com/simonkurtz-MSFT/best-practices)
+  as the shared reference for engineering practices and reusable implementation
+  assets. Consult relevant guidance when creating or updating project structure,
+  automation, code, tests, infrastructure, or documentation.
+- The reference repository is private. Its owner permits naming and linking to
+  it in public repositories; keep this reference regardless of this project's
+  visibility. That permission does not authorize publishing private contents,
+  credentials, or operational configuration.
+- A link does not automatically load instructions. Use authorized access or an
+  authorized local checkout to inspect relevant guidance. If access is unavailable,
+  report that limitation, continue with this repository's documented requirements
+  where possible, and do not invent or claim compliance with unseen guidance.
+- Adapt recommendations to this project's existing architecture and tooling.
+  Preserve explicit local requirements and document intentional deviations;
+  resolve conflicts before making consequential changes.
+- For adopted guidance or assets, record the reviewed full collection commit,
+  source-to-destination paths, and local adaptations. Refresh deliberately after
+  validation; do not fetch and execute the latest branch or make builds depend
+  on access to the private reference repository.
+
+## Local development
+
+This is a desktop application, not a browser-based project, so the
+local-development-server convention does not apply. Run the window with
+`cargo run --release --bin hardware-info` and the console tool with
+`cargo run --release --bin hardware-info-cli`.
+
+## Web discovery
+
+Not applicable: this project is not a web app and publishes no site, so it has no
+`sitemap.xml` or `llms.txt`.
+
+## Repository governance and releases
+
+- Use the reference's GOV-001 baseline for the owner's projects: squash-only
+  merges, automatic deletion of eligible merged branches, dependency alerts and
+  security updates, and read-default Actions permissions. Preserve stronger
+  existing controls and document justified exceptions. Inspect effective settings
+  and feature availability; files alone do not prove GitHub enforcement.
+- Follow REL-001 for canonical versions, SemVer compatibility, reviewed release
+  notes and immutable tags. Validate the exact released revision/artifact.
+  Never move a published tag or silently overwrite release assets. The canonical
+  version is `version` in `Cargo.toml`.
+- Obtain explicit approval before remote settings/ruleset changes, enabling paid
+  features, tag creation/push, releases, or package/cloud publication. A request
+  for local adoption is not blanket administration consent.
+- Maintain `CHANGELOG.md` in Keep a Changelog format in the same change for
+  notable behavior or policy changes. Use `Unreleased` and the appropriate
+  Added, Changed, Deprecated, Removed, Fixed or Security category; do not invent
+  releases, dates or successful validation.

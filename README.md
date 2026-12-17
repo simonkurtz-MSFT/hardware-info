@@ -1,1 +1,120 @@
-# hardware-info
+# Hardware Info
+
+## What it is
+
+A tiny, native Windows 11 app that shows your computer's **temperatures and fan
+speeds** in a small window, or as text/JSON in a terminal. It is built for x64
+and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
+
+**It never touches the network.** There is no telemetry, no update check, no
+account and no cloud. Everything is read locally and shown on screen.
+
+## Why use it
+
+Monitoring tools often bundle drivers, services, ads or phone-home behavior. This
+one only reads what Windows already exposes to any user, needs no administrator
+rights and no kernel driver, and its privacy rules are enforced by automated tests
+(see [Privacy](docs/privacy.md)), so you can verify them yourself.
+
+Use it when you want a quick, trustworthy look at how hot the machine is running.
+
+> **Know the limits before you rely on it.** Windows has no standard fan-speed
+> interface, so many systems, including the Surface laptop this was developed on,
+> will show **"n/a" for fans**. Temperatures come from ACPI thermal zones whose
+> names the firmware chooses, so a zone is not necessarily "the CPU". See
+> [Sensors and limitations](docs/sensors.md) for exactly what is and is not read.
+
+## How to get started
+
+You need Windows 11 (x64 or ARM64), [Rust via rustup](https://rustup.rs), and the
+Visual Studio Build Tools with the **Desktop development with C++** workload (add
+the **ARM64 build tools** component to build for ARM64 from an x64 PC).
+
+```powershell
+git clone https://github.com/simonkurtz-MSFT/hardware-info.git
+cd hardware-info
+
+cargo run --release --bin hardware-info        # the window
+cargo run --release --bin hardware-info-cli    # a one-shot report in the terminal
+```
+
+The first build downloads the pinned Rust toolchain (`rust-toolchain.toml`) and the
+single dependency, then compiles in under a minute.
+
+**Expected result:** the window lists each thermal zone with a colored bar and a
+value in °C, a "Hottest" summary, and a Fans section. The terminal tool prints the
+same data, for example:
+
+```text
+Hardware Info 0.1.0
+CPU:           Intel(R) Core(TM) Ultra 7 165U
+Processors:    14 logical
+Architecture:  x64 (native)
+
+Temperatures
+  TZ01    54.6 °C
+  TZ02    63.6 °C
+  ...
+  Hottest: 63.6 °C (TZ07)
+
+Fans
+  ACPI fan 1  n/a
+  A fan device exists, but its firmware does not report a speed.
+```
+
+Add `--json` for a single-line JSON document, or `--help` for usage. The release
+executables are in `target\release\`; copy either one anywhere, as they are
+self-contained.
+
+### Build for ARM64
+
+```powershell
+cargo build --release --target aarch64-pc-windows-msvc
+```
+
+The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
+[verification status](#verification-status) for what has and has not been run.
+
+## Using the window
+
+- It refreshes every second, follows the Windows light/dark setting, and scales
+  with your display DPI.
+- Scroll with the mouse wheel, arrow keys, Page Up/Down, Home and End.
+- Sampling pauses while the window is minimized, so an idle window costs almost
+  nothing.
+
+## Verification status
+
+| Area | Status |
+| --- | --- |
+| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
+| ARM64 | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories. |
+| Fan RPM reporting | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM. |
+| Screen readers | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output. |
+
+## Develop
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+| Path | Purpose |
+| --- | --- |
+| `src/model.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions. |
+| `src/win.rs`, `system.rs`, `sampler.rs`, `ui.rs` | Windows-specific code; `unsafe` is confined here, each block with a `SAFETY` comment. |
+| `src/main.rs` | The window executable. |
+| `src/bin/cli.rs` | The terminal executable. |
+| `tests/privacy.rs` | Fails if a dependency, API feature, source token or imported DLL could enable network access. |
+| `tests/cli.rs` | End-to-end checks of the terminal executable. |
+
+Project conventions, including the privacy rules every change must respect, are
+in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes are
+recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the shared
+[simonkurtz-MSFT/best-practices](https://github.com/simonkurtz-MSFT/best-practices)
+reference (a private collection; linking to it is permitted).
+
+## License
+
+[MIT](LICENSE)
