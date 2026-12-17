@@ -1,12 +1,18 @@
 //! Text and JSON renderings of a snapshot. Pure functions: no I/O.
 
 use crate::model::{Group, ProcessUsage, Snapshot, SystemInfo};
+use crate::settings::TemperatureUnit;
 use crate::usage::{format_cpu, format_memory};
 
 /// Formats a temperature for display, or `n/a` when there is no valid reading.
 pub fn format_celsius(celsius: Option<f64>) -> String {
+    format_temperature(celsius, TemperatureUnit::Celsius)
+}
+
+/// Formats a Celsius reading in the chosen unit, or `n/a` when there is none.
+pub fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
     match celsius {
-        Some(value) => format!("{value:.1} \u{b0}C"),
+        Some(value) => format!("{:.1} {}", unit.from_celsius(value), unit.symbol()),
         None => "n/a".to_string(),
     }
 }
@@ -333,6 +339,11 @@ mod tests {
     fn formats_values_and_missing_readings() {
         assert_eq!(format_celsius(Some(54.7)), "54.7 \u{b0}C");
         assert_eq!(format_celsius(None), "n/a");
+        assert_eq!(
+            format_temperature(Some(54.7), TemperatureUnit::Fahrenheit),
+            "130.5 \u{b0}F"
+        );
+        assert_eq!(format_temperature(None, TemperatureUnit::Fahrenheit), "n/a");
         assert_eq!(format_rpm(Some(3200)), "3200 RPM");
         assert_eq!(format_rpm(None), "n/a");
     }

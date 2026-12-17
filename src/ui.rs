@@ -5,7 +5,7 @@
 
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::Duration;
@@ -31,31 +31,41 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW,
-    LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM,
-    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
-    SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXVSCROLL,
-    SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY,
-    WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    AppendMenuW, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CheckMenuRadioItem,
+    CreateMenu, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
+    GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, HMENU, IDC_ARROW, LoadCursorW,
+    MF_BYCOMMAND, MF_POPUP, MF_SEPARATOR, MF_STRING, MINMAXINFO, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
+    SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
+    SIZE_MINIMIZED, SM_CXVSCROLL, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP,
+    WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use crate::model::{Group, Snapshot, SystemInfo};
 use crate::process::ProcessMeter;
 use crate::report::{
-    fan_explanation, format_celsius, format_rpm, group_explanation, process_rows, system_rows,
+    fan_explanation, format_rpm, format_temperature, group_explanation, process_rows, system_rows,
     visible_groups,
 };
 use crate::sampler::Sampler;
+use crate::settings::{RefreshInterval, Settings, TemperatureUnit, Theme};
+use crate::settings_store;
 use crate::system;
 use crate::view::{Heat, bar_fraction, heat};
 use crate::win::wide;
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
-const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const WHEEL_DELTA: i32 = 120;
+
+/// Menu command IDs: each group is a contiguous run so its radio check can be
+/// set as a range, one ID per choice in the order of the settings' `ALL`.
+const ID_REFRESH: u32 = 1100;
+const ID_UNIT: u32 = 1200;
+const ID_THEME: u32 = 1300;
+const ID_RESET: u32 = 1900;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
 /// this size and then fitted to its content, see `fit_window`.
@@ -213,6 +223,15 @@ struct Shared {
     latest: Mutex<Option<Snapshot>>,
     stop: AtomicBool,
     paused: AtomicBool,
+    /// Seconds between samples; the Settings menu changes it while running.
+    interval_secs: AtomicU32,
+}
+
+/// The Settings submenus, kept so their radio checks can follow the settings.
+struct Menus {
+    refresh: HMENU,
+    unit: HMENU,
+    theme: HMENU,
 }
 
 struct App {
@@ -220,6 +239,8 @@ struct App {
     snapshot: Snapshot,
     shared: Arc<Shared>,
     worker: Option<Thread>,
+    settings: Settings,
+    menus: Option<Menus>,
     dark: bool,
     dpi: u32,
     resources: Option<Resources>,
@@ -244,13 +265,20 @@ pub fn run() -> i32 {
     // SAFETY: called before any window exists, as the API requires.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
+    let settings = settings_store::load();
+    let dark = settings.theme.is_dark(system_uses_dark_theme());
     let shared = Arc::new(Shared {
         latest: Mutex::new(None),
         stop: AtomicBool::new(false),
         paused: AtomicBool::new(false),
+        interval_secs: AtomicU32::new(settings.refresh.seconds()),
     });
     let info = system::detect();
     let logical_processors = info.logical_processors;
+    let (menu_bar, menus) = match build_menu(&settings) {
+        Some((bar, menus)) => (bar, Some(menus)),
+        None => (null_mut(), None),
+    };
     // Reading once before the window exists lets it open already filled in,
     // and lets `initial_placement` size it to its real content.
     let first_snapshot = Sampler::new().sample();
@@ -259,7 +287,9 @@ pub fn run() -> i32 {
         snapshot: first_snapshot,
         shared: Arc::clone(&shared),
         worker: None,
-        dark: system_uses_dark_theme(),
+        settings,
+        menus,
+        dark,
         dpi: 96,
         resources: None,
         scroll: 0,
@@ -288,6 +318,7 @@ pub fn run() -> i32 {
     }
 
     // SAFETY: the class is registered; `app_ptr` stays valid until WM_NCDESTROY.
+    // The window takes ownership of `menu_bar` and destroys it with itself.
     let hwnd = unsafe {
         CreateWindowExW(
             0,
@@ -299,12 +330,16 @@ pub fn run() -> i32 {
             START_WIDTH,
             START_HEIGHT,
             null_mut(),
-            null_mut(),
+            menu_bar,
             instance,
             app_ptr.cast(),
         )
     };
     if hwnd.is_null() {
+        if !menu_bar.is_null() {
+            // SAFETY: the window was not created, so nothing owns the menu.
+            unsafe { DestroyMenu(menu_bar) };
+        }
         return 1;
     }
 
@@ -325,7 +360,7 @@ pub fn run() -> i32 {
             SWP_NOZORDER | SWP_NOACTIVATE,
         )
     };
-    apply_title_bar_theme(hwnd, system_uses_dark_theme());
+    apply_title_bar_theme(hwnd, dark);
 
     let hwnd_value = hwnd as usize;
     let worker_shared = Arc::clone(&shared);
@@ -371,7 +406,8 @@ fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
         *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
-        thread::park_timeout(REFRESH_INTERVAL);
+        let seconds = shared.interval_secs.load(Ordering::Relaxed);
+        thread::park_timeout(Duration::from_secs(u64::from(seconds)));
     }
 }
 
@@ -406,6 +442,171 @@ fn apply_title_bar_theme(hwnd: HWND, dark: bool) {
             size_of::<i32>() as u32,
         )
     };
+}
+
+fn append_item(menu: HMENU, flags: u32, id: usize, text: &str) {
+    let text = wide(text);
+    // SAFETY: `menu` is a live menu and `text` is NUL-terminated for the call.
+    unsafe { AppendMenuW(menu, flags, id, text.as_ptr()) };
+}
+
+/// A popup of mutually exclusive choices with consecutive IDs from `first_id`.
+fn choice_menu(labels: impl Iterator<Item = &'static str>, first_id: u32) -> HMENU {
+    // SAFETY: creates an empty popup menu; the menu it is attached to owns it.
+    let menu = unsafe { CreatePopupMenu() };
+    for (offset, label) in labels.enumerate() {
+        append_item(menu, MF_STRING, first_id as usize + offset, label);
+    }
+    menu
+}
+
+/// Builds the menu bar with its one "Settings" menu. Returns the bar to give to
+/// the window and the submenus whose checks must follow the settings.
+fn build_menu(settings: &Settings) -> Option<(HMENU, Menus)> {
+    // SAFETY: creates an empty menu bar that the window will own.
+    let bar = unsafe { CreateMenu() };
+    if bar.is_null() {
+        return None;
+    }
+    let menus = Menus {
+        refresh: choice_menu(
+            RefreshInterval::ALL.iter().map(|v| v.menu_label()),
+            ID_REFRESH,
+        ),
+        unit: choice_menu(TemperatureUnit::ALL.iter().map(|v| v.menu_label()), ID_UNIT),
+        theme: choice_menu(Theme::ALL.iter().map(|v| v.menu_label()), ID_THEME),
+    };
+    // SAFETY: creates an empty popup menu that the bar will own.
+    let settings_menu = unsafe { CreatePopupMenu() };
+    append_item(
+        settings_menu,
+        MF_POPUP,
+        menus.refresh as usize,
+        "&Refresh interval",
+    );
+    append_item(
+        settings_menu,
+        MF_POPUP,
+        menus.unit as usize,
+        "Temperature &unit",
+    );
+    append_item(settings_menu, MF_POPUP, menus.theme as usize, "&Theme");
+    append_item(settings_menu, MF_SEPARATOR, 0, "");
+    append_item(
+        settings_menu,
+        MF_STRING,
+        ID_RESET as usize,
+        "Reset to &defaults",
+    );
+    append_item(bar, MF_POPUP, settings_menu as usize, "&Settings");
+    update_menu_checks(&menus, settings);
+    Some((bar, menus))
+}
+
+fn check_choice(menu: HMENU, first_id: u32, count: usize, selected: Option<usize>) {
+    let Some(selected) = selected else { return };
+    // SAFETY: `menu` is a live popup menu holding the IDs `first_id..first_id + count`.
+    unsafe {
+        CheckMenuRadioItem(
+            menu,
+            first_id,
+            first_id + count as u32 - 1,
+            first_id + selected as u32,
+            MF_BYCOMMAND,
+        )
+    };
+}
+
+fn update_menu_checks(menus: &Menus, settings: &Settings) {
+    check_choice(
+        menus.refresh,
+        ID_REFRESH,
+        RefreshInterval::ALL.len(),
+        RefreshInterval::ALL
+            .iter()
+            .position(|v| *v == settings.refresh),
+    );
+    check_choice(
+        menus.unit,
+        ID_UNIT,
+        TemperatureUnit::ALL.len(),
+        TemperatureUnit::ALL
+            .iter()
+            .position(|v| *v == settings.unit),
+    );
+    check_choice(
+        menus.theme,
+        ID_THEME,
+        Theme::ALL.len(),
+        Theme::ALL.iter().position(|v| *v == settings.theme),
+    );
+}
+
+/// The settings that result from choosing menu item `id`, or `None` for an ID
+/// that is not a settings choice.
+fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
+    let index = |first: u32, count: usize| {
+        id.checked_sub(first)
+            .map(|offset| offset as usize)
+            .filter(|offset| *offset < count)
+    };
+    if id == ID_RESET {
+        return Some(Settings::default());
+    }
+    if let Some(i) = index(ID_REFRESH, RefreshInterval::ALL.len()) {
+        return Some(Settings {
+            refresh: RefreshInterval::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_UNIT, TemperatureUnit::ALL.len()) {
+        return Some(Settings {
+            unit: TemperatureUnit::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_THEME, Theme::ALL.len()) {
+        return Some(Settings {
+            theme: Theme::ALL[i],
+            ..current
+        });
+    }
+    None
+}
+
+/// Puts `new` into effect and saves it. `reset` removes the saved settings
+/// instead of writing the defaults.
+fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
+    let old = app.settings;
+    if new == old && !reset {
+        return;
+    }
+    app.settings = new;
+    if reset {
+        settings_store::clear();
+    } else {
+        settings_store::save(&new);
+    }
+
+    if new.refresh != old.refresh {
+        app.shared
+            .interval_secs
+            .store(new.refresh.seconds(), Ordering::Relaxed);
+        // Sample now instead of waiting out the previous interval.
+        if let Some(worker) = &app.worker {
+            worker.unpark();
+        }
+    }
+    let dark = new.theme.is_dark(system_uses_dark_theme());
+    if dark != app.dark {
+        app.dark = dark;
+        app.rebuild_resources();
+        apply_title_bar_theme(hwnd, dark);
+    }
+    if let Some(menus) = &app.menus {
+        update_menu_checks(menus, &new);
+    }
+    invalidate(hwnd);
 }
 
 /// Height of `draw`'s content at `width`, measured without showing anything.
@@ -455,7 +656,15 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
         bottom: 0,
     };
     // SAFETY: `frame` is a valid in/out RECT.
-    unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) };
+    unsafe {
+        AdjustWindowRectExForDpi(
+            &mut frame,
+            WS_OVERLAPPEDWINDOW,
+            i32::from(app.menus.is_some()),
+            0,
+            dpi,
+        )
+    };
     let extra_width = frame.right - frame.left - client_width;
     let extra_height = frame.bottom - frame.top;
 
@@ -630,12 +839,19 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_SETTINGCHANGE => {
-            let dark = system_uses_dark_theme();
+            let dark = app.settings.theme.is_dark(system_uses_dark_theme());
             if dark != app.dark {
                 app.dark = dark;
                 app.rebuild_resources();
                 apply_title_bar_theme(hwnd, dark);
                 invalidate(hwnd);
+            }
+            0
+        }
+        WM_COMMAND => {
+            let id = (wparam & 0xFFFF) as u32;
+            if let Some(settings) = settings_for_command(app.settings, id) {
+                apply_settings(hwnd, app, settings, id == ID_RESET);
             }
             0
         }
@@ -1046,7 +1262,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         painter.text(
             resources.body,
             value_color,
-            &format_celsius(temperature.celsius),
+            &format_temperature(temperature.celsius, app.settings.unit),
             &mut rect,
             SINGLE_LINE | DT_RIGHT,
         );
@@ -1212,9 +1428,11 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         );
         y += height + s(8);
     }
-    let footer =
-        "Reads this PC's sensors locally. Nothing is sent anywhere. Refreshes every second.";
-    let footer_height = painter.wrapped_height(resources.small, footer, right - left);
+    let footer = format!(
+        "Reads this PC's sensors locally. Nothing is sent anywhere. {}",
+        app.settings.refresh.footer_text()
+    );
+    let footer_height = painter.wrapped_height(resources.small, &footer, right - left);
     let mut rect = RECT {
         left,
         top: y,
@@ -1224,7 +1442,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     painter.text(
         resources.small,
         palette.muted,
-        footer,
+        &footer,
         &mut rect,
         DT_WORDBREAK,
     );

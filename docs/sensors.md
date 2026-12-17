@@ -115,7 +115,17 @@ simplicity:
 - **Kernel drivers** for embedded-controller or SuperIO access (for example
   WinRing0 or PawnIO). They need administrator rights, must be signed, and have
   been a source of privilege-escalation vulnerabilities.
-- **Administrator elevation.** Not needed for the sources above.
+- **Administrator elevation.** Tested and not used. The terminal tool was run once
+  normally and once from an elevated prompt (High integrity level) on the
+  development machine. The reports matched in everything compared: the same 13
+  thermal zones with 11 valid readings, the same device, GPU and NPU names, and
+  the fan still "n/a" because the firmware reports no speed. Elevation alone does
+  not unlock embedded-controller or fan data; that needs a kernel driver, which is
+  excluded above. Offering "run as administrator" would also mean relaunching the
+  program with a different privilege level, which the privacy rules forbid
+  (no launching other processes). So there is no such setting. Revisit it only if
+  a specific sensor is shown to need it on real hardware, with the owner's
+  approval.
 - **Vendor-specific WMI or private interfaces.** They differ per manufacturer and
   cannot be tested without that hardware. They may be added as separate, optional
   providers later.

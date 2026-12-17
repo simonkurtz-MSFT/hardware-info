@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the whole machine) and memory (working set and private). It reads only the
   program's own process through `kernel32.dll`, so the import allowlist and the
   privacy guarantees are unchanged.
+- A **Settings** menu in the window: refresh interval (1, 2 or 5 seconds),
+  temperature unit (Celsius or Fahrenheit), theme (match Windows, light or dark)
+  and Reset to defaults. The choices are saved as three values under
+  `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
+  `tests/privacy.rs` now confines every registry and file write to
+  `src/settings_store.rs`; no import allowlist was widened.
 
 ### Changed
 
@@ -47,3 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A temperature group with no identified sensor (typically CPU, GPU and NPU) is
   left out of the window and the terminal text instead of showing a "no sensor
   identified" line. The explanatory note remains. `--json` is unchanged.
+- The "No data at rest" privacy guarantee now reads "No sensor data at rest":
+  readings and device details are still never written, and the only thing saved
+  is the three display settings above. No run-as-administrator option was added:
+  running the terminal tool elevated gave identical output on the development
+  machine (see `docs/sensors.md`).

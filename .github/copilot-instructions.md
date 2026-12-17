@@ -24,7 +24,11 @@ diagnostics":
 - network access of any kind (sockets, HTTP, DNS, update checks, telemetry,
   crash reporting, license checks), or any dependency that brings it in;
 - launching other processes, loading libraries dynamically, or opening URLs;
-- persisting or exporting data beyond what the user explicitly prints.
+- persisting or exporting data beyond what the user explicitly prints. The one
+  owner-approved exception is the window's three display settings (refresh
+  interval, temperature unit, theme), saved by `src/settings_store.rs` under
+  `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
+  registry or file write to that file. Never persist readings or device details.
 
 `tests/privacy.rs` enforces this: it allowlists crates in `Cargo.lock`, forbids
 network `windows-sys` features, scans `src/` for forbidden APIs, and parses each
@@ -44,6 +48,10 @@ and the changelog.
   `// SAFETY:` comment (enforced by clippy).
 - No elevated privileges and no kernel drivers. If a sensor needs them, show the
   value as unavailable and explain why; do not guess or fabricate readings.
+  Elevation was tested and unlocked no reading on the development hardware (see
+  `docs/sensors.md`), and relaunching elevated would break the no-process-launch
+  rule, so do not add a run-as-administrator option without the owner's approval
+  and evidence that a specific sensor needs it.
 - Validate before committing, using the same commands as CI:
 
   ```powershell

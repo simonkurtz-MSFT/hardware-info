@@ -115,6 +115,60 @@ fn sources_contain_no_network_or_process_launching_code() {
     assert!(violations.is_empty(), "forbidden code: {violations:#?}");
 }
 
+/// APIs that write to the registry or the file system. Only the settings
+/// store may use them, and it saves three user preferences, never readings.
+const WRITE_TOKENS: &[&str] = &[
+    "RegSetValue",
+    "RegSetKeyValue",
+    "RegCreateKey",
+    "RegDeleteKey",
+    "RegDeleteValue",
+    "std::fs",
+    "File::create",
+    "OpenOptions",
+    "WriteFile",
+];
+const WRITE_ALLOWED_IN: &str = "settings_store.rs";
+
+#[test]
+fn only_the_settings_store_writes_anything() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        if file
+            .file_name()
+            .is_some_and(|name| name == WRITE_ALLOWED_IN)
+        {
+            continue;
+        }
+        let text = read(&file);
+        for token in WRITE_TOKENS {
+            if text.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "writes outside {WRITE_ALLOWED_IN}: {violations:#?}"
+    );
+}
+
+#[test]
+fn the_settings_store_writes_only_its_own_key() {
+    let text = read(&manifest_dir().join("src").join(WRITE_ALLOWED_IN));
+    assert!(
+        text.contains("const KEY: &str = \"Software\\\\Hardware Info\";"),
+        "the settings key changed; review what the store writes"
+    );
+    // Only the current user's hive, so no other account or machine setting.
+    assert!(!text.contains("HKEY_LOCAL_MACHINE"));
+    assert!(!text.contains("HKEY_CLASSES_ROOT"));
+    assert!(!text.contains("std::fs"));
+}
+
 fn u16_at(data: &[u8], offset: usize) -> usize {
     usize::from(u16::from_le_bytes([data[offset], data[offset + 1]]))
 }

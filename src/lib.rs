@@ -9,6 +9,7 @@ pub mod device;
 pub mod fan;
 pub mod model;
 pub mod report;
+pub mod settings;
 pub mod system;
 pub mod temperature;
 pub mod usage;
@@ -22,6 +23,9 @@ pub mod process;
 
 #[cfg(windows)]
 pub mod sampler;
+
+#[cfg(windows)]
+pub mod settings_store;
 
 #[cfg(windows)]
 pub mod ui;
