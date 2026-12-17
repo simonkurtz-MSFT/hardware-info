@@ -5,6 +5,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod device;
 pub mod fan;
 pub mod model;
 pub mod report;

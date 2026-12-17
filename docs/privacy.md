@@ -21,6 +21,8 @@ yourself without trusting this document.
 | --- | --- |
 | Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only) | Temperatures |
 | Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read) | CPU name |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read) | Device make and model |
+| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names) | GPU and NPU names |
 | Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read) | Light or dark window |
 | Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call | Fan speed |
 | `GetNativeSystemInfo`, `GetActiveProcessorCount` | Architecture and processor count |

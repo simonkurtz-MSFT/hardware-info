@@ -40,7 +40,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::model::{Snapshot, SystemInfo};
-use crate::report::{architecture_text, fan_explanation, format_celsius, format_rpm};
+use crate::report::{fan_explanation, format_celsius, format_rpm, system_rows};
 use crate::sampler::Sampler;
 use crate::system;
 use crate::view::{Heat, bar_fraction, heat};
@@ -637,6 +637,11 @@ impl Painter {
     }
 
     fn text(&self, font: HFONT, color: COLORREF, text: &str, rect: &mut RECT, flags: u32) {
+        // DrawTextW reads through the pointer even for a zero length, and an
+        // empty Vec's pointer is dangling.
+        if text.is_empty() {
+            return;
+        }
         let utf16: Vec<u16> = text.encode_utf16().collect();
         // SAFETY: the font is valid; the buffer is valid for `len` elements.
         unsafe {
@@ -724,40 +729,60 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         &mut rect,
         SINGLE_LINE,
     );
-    y += s(36);
-    let mut rect = RECT {
-        left,
-        top: y,
-        right,
-        bottom: y + s(22),
-    };
-    painter.text(
-        resources.body,
-        palette.muted,
-        &app.info.cpu_name,
-        &mut rect,
-        SINGLE_LINE | DT_END_ELLIPSIS,
+    y += s(40);
+
+    // System card.
+    let rows = system_rows(&app.info);
+    let system_row_height = s(26);
+    let card_height = inner_pad + rows.len() as i32 * system_row_height + inner_pad - s(6);
+    painter.card(
+        &RECT {
+            left,
+            top: y,
+            right,
+            bottom: y + card_height,
+        },
+        resources,
+        s(10),
     );
-    y += s(22);
-    let details = format!(
-        "{} logical processors \u{b7} {}",
-        app.info.logical_processors,
-        architecture_text(&app.info)
-    );
-    let mut rect = RECT {
-        left,
-        top: y,
-        right,
-        bottom: y + s(22),
-    };
-    painter.text(
-        resources.body,
-        palette.muted,
-        &details,
-        &mut rect,
-        SINGLE_LINE | DT_END_ELLIPSIS,
-    );
-    y += s(22) + s(16);
+    let label_width = s(110);
+    let mut row_top = y + inner_pad - s(2);
+    for row in &rows {
+        let line = RECT {
+            left: inner_left,
+            top: row_top,
+            right: inner_right,
+            bottom: row_top + system_row_height,
+        };
+        let mut rect = RECT {
+            right: inner_left + label_width,
+            ..line
+        };
+        painter.text(
+            resources.body,
+            palette.muted,
+            row.label,
+            &mut rect,
+            SINGLE_LINE | DT_END_ELLIPSIS,
+        );
+        let mut rect = RECT {
+            left: inner_left + label_width,
+            ..line
+        };
+        painter.text(
+            resources.body,
+            if row.missing {
+                palette.muted
+            } else {
+                palette.text
+            },
+            &row.value,
+            &mut rect,
+            SINGLE_LINE | DT_END_ELLIPSIS,
+        );
+        row_top += system_row_height;
+    }
+    y += card_height + s(16);
 
     // Temperatures card.
     let temps = &app.snapshot.temperatures;

@@ -3,8 +3,9 @@
 ## What it is
 
 A tiny, native Windows 11 app that shows your computer's **temperatures and fan
-speeds** in a small window, or as text/JSON in a terminal. It is built for x64
-and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
+speeds**, plus the **device make and model and the CPU, GPU and NPU names**, in a
+small window or as text/JSON in a terminal. It is built for x64 and ARM64, is a
+few hundred kilobytes, and uses a few megabytes of memory.
 
 **It never touches the network.** There is no telemetry, no update check, no
 account and no cloud. Everything is read locally and shown on screen.
@@ -21,7 +22,9 @@ Use it when you want a quick, trustworthy look at how hot the machine is running
 > **Know the limits before you rely on it.** Windows has no standard fan-speed
 > interface, so many systems, including the Surface laptop this was developed on,
 > will show **"n/a" for fans**. Temperatures come from ACPI thermal zones whose
-> names the firmware chooses, so a zone is not necessarily "the CPU". See
+> names the firmware chooses, so a zone is not necessarily "the CPU". The device
+> make and model are whatever the firmware reports, and some firmware leaves
+> placeholder text there; the app says so instead of guessing. See
 > [Sensors and limitations](docs/sensors.md) for exactly what is and is not read.
 
 ## How to get started
@@ -41,14 +44,19 @@ cargo run --release --bin hardware-info-cli    # a one-shot report in the termin
 The first build downloads the pinned Rust toolchain (`rust-toolchain.toml`) and the
 single dependency, then compiles in under a minute.
 
-**Expected result:** the window lists each thermal zone with a colored bar and a
-value in °C, a "Hottest" summary, and a Fans section. The terminal tool prints the
-same data, for example:
+**Expected result:** the window opens with a System card (device, CPU, GPU, NPU,
+architecture), then lists each thermal zone with a colored bar and a value in °C,
+a "Hottest" summary, and a Fans section. A component Windows does not list shows
+as "not detected". The terminal tool prints the same data, for example:
 
 ```text
 Hardware Info 0.1.0
+Device:        874_GOA Product Name DV
+               Placeholder from firmware, not a real model.
 CPU:           Intel(R) Core(TM) Ultra 7 165U
 Processors:    14 logical
+GPU:           Intel(R) Graphics
+NPU:           Intel(R) AI Boost
 Architecture:  x64 (native)
 
 Temperatures
@@ -87,7 +95,9 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 
 | Area | Status |
 | --- | --- |
-| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
+| x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
+| Device make and model | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings. |
+| GPU and NPU names | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed. |
 | ARM64 | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories. |
 | Fan RPM reporting | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM. |
 | Screen readers | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output. |
@@ -102,7 +112,7 @@ cargo test --locked
 
 | Path | Purpose |
 | --- | --- |
-| `src/model.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions. |
+| `src/model.rs`, `device.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions. |
 | `src/win.rs`, `system.rs`, `sampler.rs`, `ui.rs` | Windows-specific code; `unsafe` is confined here, each block with a `SAFETY` comment. |
 | `src/main.rs` | The window executable. |
 | `src/bin/cli.rs` | The terminal executable. |

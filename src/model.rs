@@ -1,5 +1,7 @@
 //! Plain data types shared by the sensor readers and the renderers.
 
+use crate::device::DeviceInfo;
+
 /// One temperature sensor. `celsius` is `None` when the platform reported a
 /// value that is not a plausible temperature (for example a sentinel).
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +23,13 @@ pub struct Fan {
 /// Static facts about the machine, read once at startup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemInfo {
+    pub device: DeviceInfo,
     pub cpu_name: String,
     pub logical_processors: u32,
+    /// Display adapters (GPUs). Empty when Windows lists none.
+    pub gpus: Vec<String>,
+    /// Neural processing units. Empty when Windows lists none.
+    pub npus: Vec<String>,
     /// Architecture this program was compiled for.
     pub build_arch: Arch,
     /// Architecture of the machine; differs from `build_arch` under emulation.

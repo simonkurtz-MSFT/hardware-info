@@ -20,5 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Privacy guardrails in `tests/privacy.rs`: crate allowlist, forbidden
   `windows-sys` features, forbidden source APIs and an import-table allowlist for
   both executables, with documentation in `docs/privacy.md`.
+- Device make and model, GPU names and NPU names, shown in a new System card in
+  the window and in the text and `--json` output of `hardware-info-cli`. They are
+  read from the firmware registry key and the Windows `Display` and
+  `ComputeAccelerator` device classes using libraries the app already imports, so
+  the privacy allowlists are unchanged. A component Windows does not list is
+  shown as "not detected", and firmware placeholder text is flagged as such.
 - CI for Windows x64 (format, lint, test, build) and an ARM64 cross-build, and
   Dependabot with an eight-day cooldown.

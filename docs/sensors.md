@@ -44,6 +44,37 @@ appears if your firmware implements `_FST` with a real RPM.
 The RPM parser is unit-tested against buffers built from the ACPI specification
 layout, but it has not been observed returning a real RPM on hardware.
 
+## Device, CPU, GPU and NPU names
+
+These are read once at startup and are informational; none needs administrator
+rights or a driver.
+
+| Item | Source | Notes |
+| --- | --- | --- |
+| Device make and model | Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS`: `SystemManufacturer`, `SystemProductName`, `SystemFamily` | These are the SMBIOS strings the firmware supplies. |
+| CPU | Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0`: `ProcessorNameString` | |
+| GPU | Present devices of the Windows `Display` setup class, via `setupapi.dll` | One line per adapter. The virtual "Remote Display Adapter" that Windows adds to remote desktop sessions is hidden because it is not a GPU. |
+| NPU | Present devices of the Windows `ComputeAccelerator` setup class, via `setupapi.dll` | Windows lists neural processing units here once their driver is installed. |
+
+**Make and model are only as good as the firmware.** Some manufacturers, and many
+pre-release or white-box machines, leave template text such as
+`To be filled by O.E.M.` or `System Product Name` in these fields. When the
+manufacturer or model looks like that, the app still shows what the firmware said
+and adds a note that it is a placeholder; it never substitutes a guess. If a field
+is empty the device shows "not reported by firmware". Some makers (for example
+Lenovo) store the marketing name in `SystemFamily` rather than the model, so the
+family is appended in parentheses when it adds information.
+
+**"not detected"** means Windows does not list that kind of device. For an NPU this
+can mean the machine has none, or that its driver is not installed, or that the
+vendor registers it under a different device class. No name is inferred from the
+CPU model.
+
+On the development machine (Intel Core Ultra 7 165U) the GPU is reported as
+`Intel(R) Graphics` and the NPU as `Intel(R) AI Boost`, and the firmware's make and
+model are template text (`874_GOA Product Name DV`). Other vendors' NPUs and
+multi-GPU machines have not been observed.
+
 ## Deliberately not used
 
 These could reveal more sensors but are excluded to protect privacy, security and

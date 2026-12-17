@@ -15,7 +15,10 @@ fn text_report_has_the_expected_sections() {
     let text = String::from_utf8_lossy(&output.stdout);
     for heading in [
         "Hardware Info",
+        "Device:",
         "CPU:",
+        "GPU:",
+        "NPU:",
         "Architecture:",
         "Temperatures",
         "Fans",
@@ -34,7 +37,10 @@ fn json_report_is_a_single_object_with_all_sections() {
     assert!(line.starts_with('{') && line.ends_with('}'));
     for key in [
         "\"version\"",
+        "\"device\"",
         "\"cpu\"",
+        "\"gpus\"",
+        "\"npus\"",
         "\"temperatures\"",
         "\"fans\"",
         "\"warnings\"",

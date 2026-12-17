@@ -31,6 +31,77 @@ pub fn architecture_text(info: &SystemInfo) -> String {
     }
 }
 
+/// Shown when the firmware reports no make or model.
+pub const DEVICE_NOT_REPORTED: &str = "not reported by firmware";
+/// Shown when Windows lists no such component.
+pub const NOT_DETECTED: &str = "not detected";
+/// Shown under a device name that looks like an unfilled factory template.
+pub const PLACEHOLDER_NOTE: &str = "Placeholder from firmware, not a real model.";
+
+/// One labelled line of the system description.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// Empty for a continuation of the row above, such as a second GPU.
+    pub label: &'static str,
+    pub value: String,
+    /// True when `value` says that nothing was found, so it can be dimmed.
+    pub missing: bool,
+}
+
+impl Row {
+    fn found(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            value: value.into(),
+            missing: false,
+        }
+    }
+
+    fn missing(label: &'static str, value: &str) -> Self {
+        Self {
+            label,
+            value: value.to_string(),
+            missing: true,
+        }
+    }
+}
+
+/// Rows for a list of components, or one `not detected` row when it is empty.
+fn component_rows(label: &'static str, names: &[String]) -> Vec<Row> {
+    if names.is_empty() {
+        return vec![Row::missing(label, NOT_DETECTED)];
+    }
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Row::found(if i == 0 { label } else { "" }, name.as_str()))
+        .collect()
+}
+
+/// The lines that describe the machine, shared by the text report and the
+/// window so they cannot disagree.
+pub fn system_rows(info: &SystemInfo) -> Vec<Row> {
+    let mut rows = Vec::new();
+    match info.device.display_name() {
+        Some(name) => {
+            rows.push(Row::found("Device", name));
+            if info.device.placeholder {
+                rows.push(Row::missing("", PLACEHOLDER_NOTE));
+            }
+        }
+        None => rows.push(Row::missing("Device", DEVICE_NOT_REPORTED)),
+    }
+    rows.push(Row::found("CPU", info.cpu_name.as_str()));
+    rows.push(Row::found(
+        "Processors",
+        format!("{} logical", info.logical_processors),
+    ));
+    rows.extend(component_rows("GPU", &info.gpus));
+    rows.extend(component_rows("NPU", &info.npus));
+    rows.push(Row::found("Architecture", architecture_text(info)));
+    rows
+}
+
 /// Explains why no fan speed is shown, or `None` when at least one is.
 pub fn fan_explanation(snapshot: &Snapshot) -> Option<&'static str> {
     if snapshot.has_fan_speed() {
@@ -46,12 +117,13 @@ pub fn fan_explanation(snapshot: &Snapshot) -> Option<&'static str> {
 pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
     let mut out = String::new();
     out.push_str(&format!("Hardware Info {version}\n"));
-    out.push_str(&format!("CPU:           {}\n", info.cpu_name));
-    out.push_str(&format!(
-        "Processors:    {} logical\n",
-        info.logical_processors
-    ));
-    out.push_str(&format!("Architecture:  {}\n", architecture_text(info)));
+    for row in system_rows(info) {
+        if row.label.is_empty() {
+            out.push_str(&format!("{:<15}{}\n", "", row.value));
+        } else {
+            out.push_str(&format!("{:<15}{}\n", format!("{}:", row.label), row.value));
+        }
+    }
 
     out.push_str("\nTemperatures\n");
     if snapshot.temperatures.is_empty() {
@@ -118,6 +190,17 @@ fn json_number(value: Option<f64>) -> String {
     }
 }
 
+fn json_option(value: &Option<String>) -> String {
+    value
+        .as_deref()
+        .map_or_else(|| "null".to_string(), json_string)
+}
+
+fn json_list(values: &[String]) -> String {
+    let items: Vec<String> = values.iter().map(|v| json_string(v)).collect();
+    format!("[{}]", items.join(","))
+}
+
 /// Machine-readable report on a single line.
 pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
     let temperatures: Vec<String> = snapshot
@@ -143,12 +226,18 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
     let warnings: Vec<String> = snapshot.warnings.iter().map(|w| json_string(w)).collect();
 
     format!(
-        "{{\"version\":{},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
         json_string(version),
+        json_option(&info.device.manufacturer),
+        json_option(&info.device.model),
+        json_option(&info.device.family),
+        info.device.placeholder,
         json_string(&info.cpu_name),
         info.logical_processors,
         json_string(info.build_arch.name()),
         json_string(info.native_arch.name()),
+        json_list(&info.gpus),
+        json_list(&info.npus),
         temperatures.join(","),
         fans.join(","),
         warnings.join(","),
@@ -158,15 +247,26 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::DeviceInfo;
     use crate::model::{Arch, Fan, Temperature};
 
     fn info() -> SystemInfo {
         SystemInfo {
+            device: DeviceInfo::from_firmware(Some("Contoso"), Some("Laptop 7"), None),
             cpu_name: "Test CPU".into(),
             logical_processors: 8,
+            gpus: vec!["Test GPU".into()],
+            npus: vec!["Test NPU".into()],
             build_arch: Arch::X64,
             native_arch: Arch::X64,
         }
+    }
+
+    fn values(rows: &[Row], label: &str) -> Vec<String> {
+        rows.iter()
+            .filter(|row| row.label == label)
+            .map(|row| row.value.clone())
+            .collect()
     }
 
     fn temp(id: &str, label: &str, celsius: Option<f64>) -> Temperature {
@@ -216,6 +316,46 @@ mod tests {
     }
 
     #[test]
+    fn system_rows_name_every_component() {
+        let rows = system_rows(&info());
+        assert_eq!(values(&rows, "Device"), ["Contoso Laptop 7"]);
+        assert_eq!(values(&rows, "CPU"), ["Test CPU"]);
+        assert_eq!(values(&rows, "GPU"), ["Test GPU"]);
+        assert_eq!(values(&rows, "NPU"), ["Test NPU"]);
+        assert!(rows.iter().all(|row| !row.missing));
+    }
+
+    #[test]
+    fn system_rows_say_so_when_a_component_is_absent() {
+        let mut machine = info();
+        machine.device = DeviceInfo::default();
+        machine.gpus.clear();
+        machine.npus.clear();
+        let rows = system_rows(&machine);
+        assert_eq!(values(&rows, "Device"), [DEVICE_NOT_REPORTED]);
+        assert_eq!(values(&rows, "GPU"), [NOT_DETECTED]);
+        assert_eq!(values(&rows, "NPU"), [NOT_DETECTED]);
+        let missing = rows.iter().filter(|row| row.missing).count();
+        assert_eq!(missing, 3);
+    }
+
+    #[test]
+    fn system_rows_list_each_adapter_and_flag_a_placeholder_model() {
+        let mut machine = info();
+        machine.gpus = vec!["GPU A".into(), "GPU B".into()];
+        machine.device = DeviceInfo::from_firmware(Some("OEM"), Some("System Product Name"), None);
+        let rows = system_rows(&machine);
+        let gpu_rows: Vec<_> = rows
+            .iter()
+            .filter(|r| r.value.starts_with("GPU "))
+            .collect();
+        assert_eq!(gpu_rows.len(), 2);
+        assert_eq!(gpu_rows[0].label, "GPU");
+        assert_eq!(gpu_rows[1].label, "");
+        assert!(rows.iter().any(|row| row.value == PLACEHOLDER_NOTE));
+    }
+
+    #[test]
     fn text_report_lists_sensors_and_the_hottest_zone() {
         let snapshot = Snapshot {
             temperatures: vec![
@@ -227,7 +367,10 @@ mod tests {
         };
         let text = render_text(&info(), &snapshot, "9.9.9");
         assert!(text.contains("Hardware Info 9.9.9"));
-        assert!(text.contains("Test CPU"));
+        assert!(text.contains("Device:        Contoso Laptop 7"));
+        assert!(text.contains("CPU:           Test CPU"));
+        assert!(text.contains("GPU:           Test GPU"));
+        assert!(text.contains("NPU:           Test NPU"));
         assert!(text.contains("TZ01"));
         assert!(text.contains("n/a"));
         assert!(text.contains("Hottest: 57.2 \u{b0}C (TZ02)"));
@@ -255,5 +398,23 @@ mod tests {
         assert!(json.contains("\"rpm\":null"));
         assert!(json.contains("\"warnings\":[\"w\"]"));
         assert!(json.starts_with('{') && json.ends_with('}'));
+    }
+
+    #[test]
+    fn json_report_describes_the_device_and_accelerators() {
+        let json = render_json(&info(), &Snapshot::default(), "1.0.0");
+        assert!(json.contains(
+            "\"device\":{\"manufacturer\":\"Contoso\",\"model\":\"Laptop 7\",\"family\":null,\"placeholder\":false}"
+        ));
+        assert!(json.contains("\"gpus\":[\"Test GPU\"]"));
+        assert!(json.contains("\"npus\":[\"Test NPU\"]"));
+
+        let mut bare = info();
+        bare.device = DeviceInfo::default();
+        bare.gpus.clear();
+        bare.npus.clear();
+        let json = render_json(&bare, &Snapshot::default(), "1.0.0");
+        assert!(json.contains("\"manufacturer\":null,\"model\":null"));
+        assert!(json.contains("\"gpus\":[],\"npus\":[]"));
     }
 }
