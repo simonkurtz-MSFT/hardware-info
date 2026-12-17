@@ -17,13 +17,15 @@ window shows the short name (`TZ01`) and `--json` includes the full path. Zones
 often correspond to places like the CPU package, skin, battery or charger, but the
 mapping is vendor-specific.
 
-**"Hottest"** is the highest valid zone. It is a useful overall indicator, but it
-is **not guaranteed to be the CPU die temperature**.
+**"Hottest"** is the highest valid zone, shown as one line in the terminal text and
+in `--json`. It is a useful overall indicator, but it is **not guaranteed to be
+the CPU die temperature**. The window does not show it.
 
 ### Grouping by System, CPU, GPU and NPU
 
-The window and both terminal formats list zones in four groups, and `--json` gives
-each zone a `group` of `system`, `cpu`, `gpu` or `npu`.
+The window and both terminal formats list zones in groups, and `--json` gives
+each zone a `group` of `system`, `cpu`, `gpu` or `npu`. A group with no zones is
+left out rather than shown empty.
 
 Windows does not say which component a zone measures, and no unprivileged Windows
 interface reports a CPU, GPU or NPU temperature separately (the only temperature
@@ -41,10 +43,11 @@ zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 Each path segment is checked from the zone's own name outward, so
 `\_SB.PCI0.GFX0.TZ01` is a GPU zone because it sits under `GFX0`. The app never
 guesses from a sensor's position or value, and a group with no identified sensor
-shows "no sensor identified" instead of borrowing a reading.
+is left out instead of borrowing a reading. When CPU, GPU or NPU is left out, a
+short note explains that Windows does not say what a zone measures.
 
 **Expect System to hold most zones.** On the development machine (a Surface laptop)
-all thirteen zones have anonymous names, so CPU, GPU and NPU are empty. The
+all thirteen zones have anonymous names, so only System is shown. The
 name-based assignment is unit-tested, but it has not been observed on hardware
 whose firmware names its zones. Treat a CPU, GPU or NPU zone as the firmware's
 label, not a guarantee, and the System group as "not attributed", not "not the CPU".

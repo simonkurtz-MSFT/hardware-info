@@ -11,10 +11,14 @@ pub mod model;
 pub mod report;
 pub mod system;
 pub mod temperature;
+pub mod usage;
 pub mod view;
 
 #[cfg(windows)]
 mod win;
+
+#[cfg(windows)]
+pub mod process;
 
 #[cfg(windows)]
 pub mod sampler;

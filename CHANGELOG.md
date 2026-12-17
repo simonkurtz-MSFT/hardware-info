@@ -20,8 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Temperatures grouped under System, CPU, GPU and NPU in the window and in the
   terminal text, with a `group` field per sensor in `--json`. A zone is placed
   under CPU, GPU or NPU only when its firmware name says so; everything else is
-  System, and a group with no identified sensor says "no sensor identified"
-  because Windows does not report which component a zone measures.
+  System. Windows does not report which component a zone measures.
 - Privacy guardrails in `tests/privacy.rs`: crate allowlist, forbidden
   `windows-sys` features, forbidden source APIs and an import-table allowlist for
   both executables, with documentation in `docs/privacy.md`.
@@ -33,3 +32,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shown as "not detected", and firmware placeholder text is flagged as such.
 - CI for Windows x64 (format, lint, test, build) and an ARM64 cross-build, and
   Dependabot with an eight-day cooldown.
+- A "This app" card in the window showing Hardware Info's own CPU use (share of
+  the whole machine) and memory (working set and private). It reads only the
+  program's own process through `kernel32.dll`, so the import allowlist and the
+  privacy guarantees are unchanged.
+
+### Changed
+
+- The window opens taller, up to 90% of the screen's usable height and centered,
+  and shows a native scrollbar when the content is taller than that.
+- The window no longer repeats the "Hardware Info" title inside its content (it
+  stays in the title bar) and no longer shows a "Hottest" summary beside
+  Temperatures. The terminal tool keeps its one-line "Hottest" summary.
+- A temperature group with no identified sensor (typically CPU, GPU and NPU) is
+  left out of the window and the terminal text instead of showing a "no sensor
+  identified" line. The explanatory note remains. `--json` is unchanged.

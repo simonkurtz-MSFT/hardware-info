@@ -47,12 +47,13 @@ cargo run --release --bin hardware-info-cli    # a one-shot report in the termin
 The first build downloads the pinned Rust toolchain (`rust-toolchain.toml`) and the
 single dependency, then compiles in under a minute.
 
-**Expected result:** the window opens with a System card (device, CPU, GPU, NPU,
-architecture), then a Temperatures card that groups each thermal zone under
-System, CPU, GPU or NPU with a colored bar and a value in °C, a "Hottest"
-summary, and a Fans section. A component Windows does not list shows as "not
-detected", and a group with no identified sensor says so. The terminal tool
-prints the same data, for example:
+**Expected result:** the window opens tall enough to show most of its content,
+with a System card (device, CPU, GPU, NPU, architecture), a Temperatures card
+that groups each thermal zone under System, CPU, GPU or NPU with a colored bar
+and a value in °C, a Fans section, and a "This app" card with Hardware Info's own
+CPU and memory use. A group with no identified sensor is left out, and a component
+Windows does not list shows as "not detected". The terminal tool prints the same
+data (minus the "This app" card), for example:
 
 ```text
 Hardware Info 0.1.0
@@ -65,15 +66,12 @@ NPU:           Intel(R) AI Boost
 Architecture:  x64 (native)
 
 Temperatures
-  System  Hottest 64.1 °C
+  System
     TPOL        n/a
-    TZ01    54.6 °C
-    TZ02    63.6 °C
+    TZ01    54.1 °C
+    TZ02    62.7 °C
     ...
-  CPU     no sensor identified
-  GPU     no sensor identified
-  NPU     no sensor identified
-  Hottest: 63.6 °C (TZ07)
+  Hottest: 62.7 °C (TZ07)
   Windows does not say which component a zone measures. A zone is listed under CPU, GPU or NPU only when its firmware name says so; the rest are System.
 
 Fans
@@ -98,7 +96,13 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 
 - It refreshes every second, follows the Windows light/dark setting, and scales
   with your display DPI.
-- Scroll with the mouse wheel, arrow keys, Page Up/Down, Home and End.
+- It opens tall enough to show as much as fits, up to 90% of the screen's usable
+  height, and centered. If the content is taller than the window, a scrollbar
+  appears. Scroll with it, the mouse wheel, arrow keys, Page Up/Down, Home or End.
+- The "This app" card shows Hardware Info's own CPU use (as a share of the whole
+  machine, like Task Manager) and memory (working set, and private memory in
+  brackets). CPU reads "measuring" for the first second and after the window is
+  restored from minimized.
 - Sampling pauses while the window is minimized, so an idle window costs almost
   nothing.
 
@@ -107,10 +111,11 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 | Area | Status |
 | --- | --- |
 | x64 on an Intel Core Ultra 7 165U laptop, Windows 11 | Built, unit/integration tested, and run: 13 thermal zones listed (11 with valid readings), CPU, GPU ("Intel(R) Graphics") and NPU ("Intel(R) AI Boost") named, window rendered, 0 TCP/UDP endpoints, about 6 MB private memory. |
-| Temperature grouping | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and CPU, GPU and NPU show "no sensor identified". The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones. |
+| Temperature grouping | On the development machine every zone has an anonymous name (`TZ01`...), so all land in System and the CPU, GPU and NPU groups are left out. The CPU, GPU and NPU assignment from firmware names is unit-tested but has **not** been seen on hardware that names its zones. |
 | Device make and model | On the development machine the firmware reports template text ("874_GOA Product Name DV"), which the app flags as a placeholder. A real make and model has **not** been seen on hardware; the join logic is unit-tested with typical strings. |
 | GPU and NPU names | Read from Windows' device list (Display and Compute accelerator classes) on the x64 machine above. Other vendors' NPUs and multi-GPU systems have **not** been observed. |
 | ARM64 | Cross-compiled and linked (machine type verified); **not executed** because no ARM64 hardware was available. CI cross-builds it but hosted ARM64 runners are unavailable to private repositories. |
+| Window height, scrollbar and "This app" card | Run and screenshotted on the x64 machine at 150% display scaling in the light theme: the window opened at 90% of the usable height with a working scrollbar, and the card showed about 0.0 to 0.3% CPU and about 22 MB working set (6.5 MB private). The scrollbar uses the standard Windows control, so in the dark theme it is **not** dark-themed (that would need a library the privacy allowlist excludes), and other DPI scales and small screens have **not** been checked. |
 | Fan RPM reporting | Plumbing verified on hardware that exposes a fan device without a speed. The RPM parser is unit-tested against ACPI-specification buffers; it has **not** been seen returning a real RPM. |
 | Screen readers | The window is custom-drawn and exposes no accessibility tree. Use the terminal tool (`hardware-info-cli`) for accessible output. |
 

@@ -22,9 +22,10 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::UI::Controls::SetScrollInfo;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-    SetProcessDpiAwarenessContext,
+    GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_DOWN, VK_END, VK_HOME, VK_NEXT, VK_PRIOR, VK_UP,
@@ -32,16 +33,20 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetWindowLongPtrW, IDC_ARROW,
-    LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SIZE_MINIMIZED,
-    SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP, WM_DESTROY,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
+    LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM,
+    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
+    SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXVSCROLL,
+    SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WM_APP, WM_DESTROY, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY,
+    WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use crate::model::{Group, Snapshot, SystemInfo};
+use crate::process::ProcessMeter;
 use crate::report::{
-    fan_explanation, format_celsius, format_rpm, group_explanation, group_status, system_rows,
+    fan_explanation, format_celsius, format_rpm, group_explanation, process_rows, system_rows,
+    visible_groups,
 };
 use crate::sampler::Sampler;
 use crate::system;
@@ -52,11 +57,15 @@ const WM_APP_SAMPLE: u32 = WM_APP + 1;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 const WHEEL_DELTA: i32 = 120;
 
-/// Design size in device-independent pixels (96 DPI).
+/// Design size in device-independent pixels (96 DPI). The window is created at
+/// this size and then fitted to its content, see `fit_window`.
 const START_WIDTH: i32 = 520;
 const START_HEIGHT: i32 = 760;
 const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
+/// The window may start up to this share of the work area's height; beyond
+/// that the content scrolls.
+const MAX_START_HEIGHT_PERCENT: i32 = 90;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -101,7 +110,6 @@ const DARK: Palette = Palette {
 
 /// GDI objects that depend on the theme or the DPI; rebuilt when either changes.
 struct Resources {
-    title: HFONT,
     heading: HFONT,
     group: HFONT,
     body: HFONT,
@@ -118,7 +126,6 @@ struct Resources {
 impl Resources {
     fn new(dpi: u32, palette: &Palette) -> Self {
         Self {
-            title: font(dpi, 24, FW_SEMIBOLD),
             heading: font(dpi, 16, FW_SEMIBOLD),
             group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
@@ -145,7 +152,6 @@ impl Resources {
 impl Drop for Resources {
     fn drop(&mut self) {
         for object in [
-            self.title,
             self.heading,
             self.group,
             self.body,
@@ -219,6 +225,8 @@ struct App {
     resources: Option<Resources>,
     scroll: i32,
     content_height: i32,
+    /// `(content height, page height, position)` last given to the scroll bar.
+    scrollbar: (i32, i32, i32),
 }
 
 impl App {
@@ -241,9 +249,14 @@ pub fn run() -> i32 {
         stop: AtomicBool::new(false),
         paused: AtomicBool::new(false),
     });
+    let info = system::detect();
+    let logical_processors = info.logical_processors;
+    // Reading once before the window exists lets it open already filled in,
+    // and lets `initial_placement` size it to its real content.
+    let first_snapshot = Sampler::new().sample();
     let app = Box::new(App {
-        info: system::detect(),
-        snapshot: Snapshot::default(),
+        info,
+        snapshot: first_snapshot,
         shared: Arc::clone(&shared),
         worker: None,
         dark: system_uses_dark_theme(),
@@ -251,6 +264,7 @@ pub fn run() -> i32 {
         resources: None,
         scroll: 0,
         content_height: 0,
+        scrollbar: (0, 0, 0),
     });
     let app_ptr = Box::into_raw(app);
 
@@ -279,7 +293,7 @@ pub fn run() -> i32 {
             0,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             START_WIDTH,
@@ -294,7 +308,23 @@ pub fn run() -> i32 {
         return 1;
     }
 
-    apply_initial_size(hwnd);
+    // SAFETY: nothing else touches the App yet, and the shared borrow ends
+    // before any call that could re-enter the window procedure.
+    let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
+    // SAFETY: as above; the window procedure is not running.
+    unsafe { (*app_ptr).content_height = content };
+    // SAFETY: repositions a live, still hidden window owned by this thread.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
     apply_title_bar_theme(hwnd, system_uses_dark_theme());
 
     let hwnd_value = hwnd as usize;
@@ -302,7 +332,7 @@ pub fn run() -> i32 {
     let spawned = thread::Builder::new()
         .name("sampler".into())
         .stack_size(256 * 1024)
-        .spawn(move || sampling_loop(hwnd_value, &worker_shared));
+        .spawn(move || sampling_loop(hwnd_value, &worker_shared, logical_processors));
     if let Ok(handle) = spawned {
         // SAFETY: the window procedure only runs on this thread, from the
         // message loop below, so nothing else touches the App right now.
@@ -325,15 +355,19 @@ pub fn run() -> i32 {
     message.wParam as i32
 }
 
-fn sampling_loop(hwnd: usize, shared: &Shared) {
+fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
     // Created here because the sensor handles must stay on one thread.
     let mut sampler = Sampler::new();
+    let mut meter = ProcessMeter::new(logical_processors);
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
             thread::park();
+            // Do not average CPU use over the time spent minimized.
+            meter.reset();
             continue;
         }
-        let snapshot = sampler.sample();
+        let mut snapshot = sampler.sample();
+        snapshot.process = meter.read();
         *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
@@ -374,10 +408,32 @@ fn apply_title_bar_theme(hwnd: HWND, dark: bool) {
     };
 }
 
-/// Sizes the window for the monitor's DPI, never taller than the work area.
-fn apply_initial_size(hwnd: HWND) {
-    // SAFETY: plain query on a live window.
-    let dpi = unsafe { GetDpiForWindow(hwnd) };
+/// Height of `draw`'s content at `width`, measured without showing anything.
+fn measure_content(app: &App, width: i32) -> i32 {
+    // SAFETY: a screen-compatible memory DC is created, used and deleted here.
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let height = draw(
+            dc,
+            RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: 1,
+            },
+            app,
+        );
+        DeleteDC(dc);
+        height
+    }
+}
+
+/// Works out where the window should open: wide enough for its design width,
+/// as tall as its content needs, and no taller than a share of the work area
+/// so the rest scrolls. Returns `(x, y, outer width, outer height, content
+/// height)` in pixels, centered in the work area.
+fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
+    let dpi = app.dpi;
     let mut work = RECT {
         left: 0,
         top: 0,
@@ -386,32 +442,83 @@ fn apply_initial_size(hwnd: HWND) {
     };
     // SAFETY: `work` is a valid RECT out-pointer.
     unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) };
+    let (work_width, work_height) = (work.right - work.left, work.bottom - work.top);
 
-    let work_height = work.bottom - work.top;
-    let mut height = scale(START_HEIGHT, dpi);
-    if work_height > 0 {
-        height = height.min(work_height * 9 / 10);
-    }
+    let client_width = scale(START_WIDTH, dpi);
+    let content = measure_content(app, client_width);
+
+    // What the frame and title bar add around a client area.
     let mut frame = RECT {
         left: 0,
         top: 0,
-        right: scale(START_WIDTH, dpi),
-        bottom: height,
+        right: client_width,
+        bottom: 0,
     };
     // SAFETY: `frame` is a valid in/out RECT.
     unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) };
-    // SAFETY: repositions a live window owned by this thread.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            null_mut(),
-            0,
-            0,
-            frame.right - frame.left,
-            frame.bottom - frame.top,
-            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-        )
+    let extra_width = frame.right - frame.left - client_width;
+    let extra_height = frame.bottom - frame.top;
+
+    let min_client = scale(MIN_HEIGHT, dpi);
+    let max_client = if work_height > 0 {
+        (work_height * MAX_START_HEIGHT_PERCENT / 100 - extra_height).max(min_client)
+    } else {
+        scale(START_HEIGHT, dpi)
     };
+    let client_height = content.clamp(min_client, max_client);
+
+    // The scroll bar takes width from the client area, which the frame
+    // calculation does not include, so add it when the content will scroll.
+    let scroll_bar = if content > client_height {
+        // SAFETY: plain query with no pointer arguments.
+        unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) }
+    } else {
+        0
+    };
+    let width = client_width + extra_width + scroll_bar;
+    let height = client_height + extra_height;
+    let x = work.left + ((work_width - width) / 2).max(0);
+    let y = work.top + ((work_height - height) / 2).max(0);
+    (x, y, width, height, content)
+}
+
+/// The scroll bar state to apply if it differs from what was last applied.
+/// Kept separate from [`apply_scrollbar`] because applying it can send
+/// messages straight back to the window procedure.
+fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
+    let state = (app.content_height, client_height(hwnd), app.scroll);
+    if state == app.scrollbar {
+        return None;
+    }
+    app.scrollbar = state;
+    Some(SCROLLINFO {
+        cbSize: size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+        nMin: 0,
+        nMax: (state.0 - 1).max(0),
+        nPage: state.1.max(0) as u32,
+        nPos: state.2,
+        nTrackPos: 0,
+    })
+}
+
+/// Pushes the current scroll range and position to the scroll bar. Call it as
+/// the last thing a message handler does: it fetches the `App` itself because
+/// applying a change can re-enter the window procedure.
+fn sync_scrollbar(hwnd: HWND) {
+    let pending = app_from_window(hwnd).and_then(|app| pending_scrollbar(hwnd, app));
+    if let Some(info) = pending {
+        apply_scrollbar(hwnd, &info);
+    }
+}
+
+/// Shows, hides or moves the scroll bar. Windows hides it by itself when the
+/// page covers the whole range. A change in visibility resizes the client area
+/// and re-enters the window procedure, so never call this while holding a
+/// borrow of the `App`; use [`sync_scrollbar`].
+fn apply_scrollbar(hwnd: HWND, info: &SCROLLINFO) {
+    // SAFETY: `info` is a fully initialized SCROLLINFO for a live window.
+    unsafe { SetScrollInfo(hwnd, SB_VERT, info, 1) };
 }
 
 fn app_from_window<'a>(hwnd: HWND) -> Option<&'a mut App> {
@@ -462,6 +569,7 @@ unsafe extern "system" fn window_proc(
     match message {
         WM_PAINT => {
             paint(hwnd, app);
+            sync_scrollbar(hwnd);
             0
         }
         WM_ERASEBKGND => 1,
@@ -490,6 +598,7 @@ unsafe extern "system" fn window_proc(
                 }
                 clamp_scroll(hwnd, app);
                 invalidate(hwnd);
+                sync_scrollbar(hwnd);
             }
             0
         }
@@ -533,6 +642,26 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEWHEEL => {
             let delta = i32::from(((wparam >> 16) & 0xFFFF) as u16 as i16);
             scroll_by(hwnd, app, -delta * scale(48, app.dpi) / WHEEL_DELTA);
+            sync_scrollbar(hwnd);
+            0
+        }
+        WM_VSCROLL => {
+            let page = client_height(hwnd) * 9 / 10;
+            let line = scale(48, app.dpi);
+            let target = match (wparam & 0xFFFF) as _ {
+                SB_LINEUP => app.scroll - line,
+                SB_LINEDOWN => app.scroll + line,
+                SB_PAGEUP => app.scroll - page,
+                SB_PAGEDOWN => app.scroll + page,
+                // The position is the high word of wparam; windows this small
+                // never exceed its 16-bit range.
+                SB_THUMBTRACK | SB_THUMBPOSITION => ((wparam >> 16) & 0xFFFF) as i32,
+                SB_TOP => 0,
+                SB_BOTTOM => app.content_height,
+                _ => return 0,
+            };
+            scroll_by(hwnd, app, target - app.scroll);
+            sync_scrollbar(hwnd);
             0
         }
         WM_KEYDOWN => {
@@ -547,6 +676,7 @@ unsafe extern "system" fn window_proc(
                 VK_END => scroll_by(hwnd, app, app.content_height),
                 _ => {}
             }
+            sync_scrollbar(hwnd);
             0
         }
         WM_DESTROY => {
@@ -720,22 +850,6 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     let row_height = s(32);
     let mut y = margin - app.scroll;
 
-    // Header.
-    let mut rect = RECT {
-        left,
-        top: y,
-        right,
-        bottom: y + s(34),
-    };
-    painter.text(
-        resources.title,
-        palette.text,
-        "Hardware Info",
-        &mut rect,
-        SINGLE_LINE,
-    );
-    y += s(40);
-
     // System card.
     let rows = system_rows(&app.info);
     let system_row_height = s(26);
@@ -796,11 +910,9 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         Sensor(&'a crate::model::Temperature),
     }
     let mut lines = Vec::new();
-    if !temps.is_empty() {
-        for group in Group::ALL {
-            lines.push(Line::Group(group));
-            lines.extend(app.snapshot.in_group(group).map(Line::Sensor));
-        }
+    for group in visible_groups(&app.snapshot) {
+        lines.push(Line::Group(group));
+        lines.extend(app.snapshot.in_group(group).map(Line::Sensor));
     }
     let group_height = s(32);
     let group_note = group_explanation(&app.snapshot);
@@ -844,17 +956,6 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         &mut rect,
         SINGLE_LINE,
     );
-    if let Some(hottest) = app.snapshot.hottest() {
-        let summary = format!("Hottest {}", format_celsius(hottest.celsius));
-        let mut rect = header;
-        painter.text(
-            resources.body,
-            palette.muted,
-            &summary,
-            &mut rect,
-            SINGLE_LINE | DT_RIGHT,
-        );
-    }
 
     let mut row_top = y + inner_pad + s(28);
     if temps.is_empty() {
@@ -879,27 +980,18 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     for line in &lines {
         let temperature = match line {
             Line::Group(group) => {
-                let header_row = RECT {
+                let mut rect = RECT {
                     left: inner_left,
                     top: row_top + s(6),
                     right: inner_right,
                     bottom: row_top + group_height,
                 };
-                let mut rect = header_row;
                 painter.text(
                     resources.group,
                     palette.text,
                     group.name(),
                     &mut rect,
                     SINGLE_LINE,
-                );
-                let mut rect = header_row;
-                painter.text(
-                    resources.body,
-                    palette.muted,
-                    &group_status(&app.snapshot, *group),
-                    &mut rect,
-                    SINGLE_LINE | DT_RIGHT,
                 );
                 row_top += group_height;
                 continue;
@@ -1044,6 +1136,62 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
     }
     y += card_height + s(16);
+
+    // This app card: the process's own CPU and memory use.
+    let usage = process_rows(app.snapshot.process.as_ref());
+    if !usage.is_empty() {
+        let card_height = inner_pad + s(28) + usage.len() as i32 * row_height + inner_pad - s(4);
+        painter.card(
+            &RECT {
+                left,
+                top: y,
+                right,
+                bottom: y + card_height,
+            },
+            resources,
+            s(10),
+        );
+        let mut rect = RECT {
+            left: inner_left,
+            top: y + inner_pad,
+            right: inner_right,
+            bottom: y + inner_pad + s(28),
+        };
+        painter.text(
+            resources.heading,
+            palette.text,
+            "This app",
+            &mut rect,
+            SINGLE_LINE,
+        );
+        let mut row_top = y + inner_pad + s(28);
+        for usage_row in &usage {
+            let row = RECT {
+                left: inner_left,
+                top: row_top,
+                right: inner_right,
+                bottom: row_top + row_height,
+            };
+            let mut rect = row;
+            painter.text(
+                resources.body,
+                palette.text,
+                usage_row.label,
+                &mut rect,
+                SINGLE_LINE,
+            );
+            let mut rect = row;
+            painter.text(
+                resources.body,
+                palette.muted,
+                &usage_row.value,
+                &mut rect,
+                SINGLE_LINE | DT_RIGHT,
+            );
+            row_top += row_height;
+        }
+        y += card_height + s(16);
+    }
 
     // Warnings and footer.
     for warning in &app.snapshot.warnings {

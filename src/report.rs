@@ -1,6 +1,7 @@
 //! Text and JSON renderings of a snapshot. Pure functions: no I/O.
 
-use crate::model::{Group, Snapshot, SystemInfo};
+use crate::model::{Group, ProcessUsage, Snapshot, SystemInfo};
+use crate::usage::{format_cpu, format_memory};
 
 /// Formats a temperature for display, or `n/a` when there is no valid reading.
 pub fn format_celsius(celsius: Option<f64>) -> String {
@@ -113,18 +114,25 @@ pub fn fan_explanation(snapshot: &Snapshot) -> Option<&'static str> {
     }
 }
 
-/// Status text shown beside a temperature group's name.
-pub const NO_SENSOR: &str = "no sensor identified";
+/// Rows describing this program's own resource use, or `n/a` rows when it
+/// could not be read.
+pub fn process_rows(usage: Option<&ProcessUsage>) -> Vec<Row> {
+    match usage {
+        Some(usage) => vec![
+            Row::found("CPU", format_cpu(usage.cpu_tenths)),
+            Row::found("Memory", format_memory(usage)),
+        ],
+        None => vec![Row::missing("CPU", "n/a"), Row::missing("Memory", "n/a")],
+    }
+}
 
-/// What to show beside a group's name: its hottest reading, or why it has none.
-pub fn group_status(snapshot: &Snapshot, group: Group) -> String {
-    if snapshot.in_group(group).next().is_none() {
-        return NO_SENSOR.to_string();
-    }
-    match snapshot.hottest_in(group) {
-        Some(hottest) => format!("Hottest {}", format_celsius(hottest.celsius)),
-        None => "no valid readings".to_string(),
-    }
+/// The groups that have at least one sensor, in display order. Empty groups
+/// are left out rather than shown as empty headings.
+pub fn visible_groups(snapshot: &Snapshot) -> Vec<Group> {
+    Group::ALL
+        .into_iter()
+        .filter(|&group| snapshot.in_group(group).next().is_some())
+        .collect()
 }
 
 /// Explains how sensors were assigned to groups, or `None` when there are no
@@ -166,12 +174,8 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
             .map(|t| t.label.chars().count())
             .max()
             .unwrap_or(0);
-        for group in Group::ALL {
-            out.push_str(&format!(
-                "  {:<8}{}\n",
-                group.name(),
-                group_status(snapshot, group)
-            ));
+        for group in visible_groups(snapshot) {
+            out.push_str(&format!("  {}\n", group.name()));
             for temperature in snapshot.in_group(group) {
                 out.push_str(&format!(
                     "    {:<width$}  {:>9}\n",
@@ -437,30 +441,53 @@ mod tests {
     }
 
     #[test]
-    fn text_report_groups_sensors_and_says_which_groups_are_empty() {
+    fn text_report_groups_sensors_and_leaves_out_empty_groups() {
         let text = render_text(&info(), &grouped_snapshot(), "1.0.0");
-        let order: Vec<usize> = [
-            "System  ", "TZ01", "CPU     ", "CPUZ", "GPU     ", "NPU     ",
-        ]
-        .iter()
-        .map(|needle| text.find(needle).unwrap_or_else(|| panic!("{needle}")))
-        .collect();
+        let order: Vec<usize> = ["  System\n", "TZ01", "  CPU\n", "CPUZ"]
+            .iter()
+            .map(|needle| text.find(needle).unwrap_or_else(|| panic!("{needle}")))
+            .collect();
         assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
-        assert!(text.contains("System  Hottest 41.0 \u{b0}C"));
-        assert!(text.contains("CPU     Hottest 70.0 \u{b0}C"));
-        assert!(text.contains("GPU     no sensor identified"));
-        assert!(text.contains("NPU     no sensor identified"));
+        assert!(!text.contains("  GPU\n"), "{text}");
+        assert!(!text.contains("  NPU\n"), "{text}");
+        assert!(!text.contains("no sensor identified"), "{text}");
         assert!(text.contains("Windows does not say which component"));
     }
 
     #[test]
-    fn group_status_distinguishes_empty_from_unreadable() {
-        let snapshot = Snapshot {
+    fn only_groups_with_sensors_are_visible() {
+        assert_eq!(visible_groups(&Snapshot::default()), []);
+        assert_eq!(
+            visible_groups(&grouped_snapshot()),
+            [Group::System, Group::Cpu]
+        );
+        let gpu_only = Snapshot {
             temperatures: vec![grouped("\\_TZ.GFXZ", "GFXZ", None, Group::Gpu)],
             ..Snapshot::default()
         };
-        assert_eq!(group_status(&snapshot, Group::Gpu), "no valid readings");
-        assert_eq!(group_status(&snapshot, Group::Cpu), NO_SENSOR);
+        assert_eq!(visible_groups(&gpu_only), [Group::Gpu]);
+    }
+
+    #[test]
+    fn process_rows_show_cpu_and_memory_or_n_a() {
+        let usage = ProcessUsage {
+            cpu_tenths: Some(4),
+            working_set_tenth_mb: 201,
+            private_tenth_mb: 62,
+        };
+        let rows = process_rows(Some(&usage));
+        assert_eq!(values(&rows, "CPU"), ["0.4%"]);
+        assert_eq!(values(&rows, "Memory"), ["20.1 MB (6.2 MB private)"]);
+
+        let first = ProcessUsage {
+            cpu_tenths: None,
+            ..usage
+        };
+        assert_eq!(values(&process_rows(Some(&first)), "CPU"), ["measuring"]);
+
+        let unread = process_rows(None);
+        assert_eq!(values(&unread, "CPU"), ["n/a"]);
+        assert!(unread.iter().all(|row| row.missing));
     }
 
     #[test]
@@ -493,6 +520,7 @@ mod tests {
                 rpm: None,
             }],
             warnings: vec!["w".into()],
+            process: None,
         };
         let json = render_json(&info(), &snapshot, "1.0.0");
         assert!(json.contains("\"id\":\"\\\\_SB.TZ01\""));

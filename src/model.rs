@@ -103,13 +103,17 @@ impl Arch {
     }
 }
 
-/// The highest valid temperature among `temperatures`.
-fn hottest_of<'a>(temperatures: impl Iterator<Item = &'a Temperature>) -> Option<&'a Temperature> {
-    temperatures.filter(|t| t.celsius.is_some()).max_by(|a, b| {
-        a.celsius
-            .partial_cmp(&b.celsius)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    })
+/// How much CPU and memory this program itself is using, already rounded to
+/// the precision shown so that an unchanged display compares equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessUsage {
+    /// Tenths of a percent of the whole machine's CPU capacity, or `None`
+    /// until a second reading exists to measure against.
+    pub cpu_tenths: Option<u32>,
+    /// Working set, in tenths of a megabyte.
+    pub working_set_tenth_mb: u32,
+    /// Private (committed) memory, in tenths of a megabyte.
+    pub private_tenth_mb: u32,
 }
 
 /// Everything read in one sampling pass.
@@ -117,6 +121,8 @@ fn hottest_of<'a>(temperatures: impl Iterator<Item = &'a Temperature>) -> Option
 pub struct Snapshot {
     pub temperatures: Vec<Temperature>,
     pub fans: Vec<Fan>,
+    /// This program's own resource use. Only the window measures it.
+    pub process: Option<ProcessUsage>,
     /// Human-readable problems encountered while sampling. Never contains
     /// anything beyond local diagnostic text.
     pub warnings: Vec<String>,
@@ -125,17 +131,19 @@ pub struct Snapshot {
 impl Snapshot {
     /// The highest valid temperature, if any sensor reported one.
     pub fn hottest(&self) -> Option<&Temperature> {
-        hottest_of(self.temperatures.iter())
+        self.temperatures
+            .iter()
+            .filter(|t| t.celsius.is_some())
+            .max_by(|a, b| {
+                a.celsius
+                    .partial_cmp(&b.celsius)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
     }
 
     /// The sensors attributed to `group`, in display order.
     pub fn in_group(&self, group: Group) -> impl Iterator<Item = &Temperature> {
         self.temperatures.iter().filter(move |t| t.group == group)
-    }
-
-    /// The highest valid temperature within `group`.
-    pub fn hottest_in(&self, group: Group) -> Option<&Temperature> {
-        hottest_of(self.in_group(group))
     }
 
     /// True when at least one fan reported a speed.
