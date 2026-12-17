@@ -26,7 +26,7 @@ diagnostics":
 - launching other processes, loading libraries dynamically, or opening URLs;
 - persisting or exporting data beyond what the user explicitly prints. The one
   owner-approved exception is the window's three display settings (refresh
-  interval, temperature unit, theme), saved by `src/settings_store.rs` under
+  interval, temperature unit, theme), saved by `src/ui/settings_store.rs` under
   `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
   registry or file write to that file. Never persist readings or device details.
 
@@ -44,8 +44,13 @@ and the changelog.
   dependency is `windows-sys`; do not add crates without approval.
 - Keep pure logic (conversion, parsing, formatting, layout decisions) in safe,
   platform-independent modules with unit tests. Confine `unsafe` to thin FFI
-  layers (`win.rs`, `ui.rs` and the `platform` modules), each block with a
+  layers (`src/lib/win.rs`, the Windows readers in `src/lib/`, and
+  `src/ui/window.rs`, `process.rs` and `settings_store.rs`), each block with a
   `// SAFETY:` comment (enforced by clippy).
+- Source layout: code both executables need (sensor readers, the data model,
+  shared presentation logic) goes in `src/lib/`; code only the window needs goes
+  in `src/ui/`; code only the terminal tool needs goes in `src/cli/`. The
+  window and the terminal tool depend on the library and never on each other.
 - No elevated privileges and no kernel drivers. If a sensor needs them, show the
   value as unavailable and explain why; do not guess or fabricate readings.
   Elevation was tested and unlocked no reading (see

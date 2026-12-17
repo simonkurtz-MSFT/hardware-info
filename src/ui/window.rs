@@ -44,18 +44,19 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
-use crate::model::{Group, Snapshot, SystemInfo};
-use crate::process::ProcessMeter;
-use crate::report::{
-    fan_explanation, format_rpm, format_temperature, group_explanation, process_rows, system_rows,
-    visible_groups,
+use hardware_info::model::{Group, Snapshot, SystemInfo};
+use hardware_info::report::{
+    fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
 };
-use crate::sampler::Sampler;
+use hardware_info::sampler::Sampler;
+use hardware_info::system;
+use hardware_info::win::wide;
+
+use crate::process::ProcessMeter;
 use crate::settings::{RefreshInterval, Settings, TemperatureUnit, Theme};
 use crate::settings_store;
-use crate::system;
-use crate::view::{Heat, bar_fraction, heat};
-use crate::win::wide;
+use crate::usage::{ProcessUsage, process_rows};
+use crate::view::{Heat, bar_fraction, format_temperature, heat};
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
 const WHEEL_DELTA: i32 = 120;
@@ -218,9 +219,16 @@ fn scale(value: i32, dpi: u32) -> i32 {
     (value * dpi as i32 + 48) / 96
 }
 
+/// One sampling pass plus this program's own resource use, which only the
+/// window measures.
+struct Sample {
+    snapshot: Snapshot,
+    process: Option<ProcessUsage>,
+}
+
 /// State shared with the sampling thread.
 struct Shared {
-    latest: Mutex<Option<Snapshot>>,
+    latest: Mutex<Option<Sample>>,
     stop: AtomicBool,
     paused: AtomicBool,
     /// Seconds between samples; the Settings menu changes it while running.
@@ -237,6 +245,7 @@ struct Menus {
 struct App {
     info: SystemInfo,
     snapshot: Snapshot,
+    process: Option<ProcessUsage>,
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
@@ -285,6 +294,7 @@ pub fn run() -> i32 {
     let app = Box::new(App {
         info,
         snapshot: first_snapshot,
+        process: None,
         shared: Arc::clone(&shared),
         worker: None,
         settings,
@@ -401,9 +411,10 @@ fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
             meter.reset();
             continue;
         }
-        let mut snapshot = sampler.sample();
-        snapshot.process = meter.read();
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot);
+        let snapshot = sampler.sample();
+        let process = meter.read();
+        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Sample { snapshot, process });
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
         let seconds = shared.interval_secs.load(Ordering::Relaxed);
@@ -789,10 +800,11 @@ unsafe extern "system" fn window_proc(
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .take();
-            if let Some(snapshot) = latest {
+            if let Some(sample) = latest {
                 // Skip repainting when nothing visible changed.
-                if snapshot != app.snapshot {
-                    app.snapshot = snapshot;
+                if sample.snapshot != app.snapshot || sample.process != app.process {
+                    app.snapshot = sample.snapshot;
+                    app.process = sample.process;
                     invalidate(hwnd);
                 }
             }
@@ -1123,7 +1135,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     let temps = &app.snapshot.temperatures;
     enum Line<'a> {
         Group(Group),
-        Sensor(&'a crate::model::Temperature),
+        Sensor(&'a hardware_info::model::Temperature),
     }
     let mut lines = Vec::new();
     for group in visible_groups(&app.snapshot) {
@@ -1354,7 +1366,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     y += card_height + s(16);
 
     // This app card: the process's own CPU and memory use.
-    let usage = process_rows(app.snapshot.process.as_ref());
+    let usage = process_rows(app.process.as_ref());
     if !usage.is_empty() {
         let card_height = inner_pad + s(28) + usage.len() as i32 * row_height + inner_pad - s(4);
         painter.card(

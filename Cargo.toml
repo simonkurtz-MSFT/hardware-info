@@ -8,19 +8,21 @@ license = "MIT"
 repository = "https://github.com/simonkurtz-MSFT/hardware-info"
 publish = false
 
+# Sensor reading and presentation logic shared by both executables.
 [lib]
 name = "hardware_info"
-path = "src/lib.rs"
+path = "src/lib/lib.rs"
 
 # Window application: no console, so double-click does not flash a terminal.
 [[bin]]
 name = "hardware-info"
-path = "src/main.rs"
+path = "src/ui/main.rs"
 
-# Console companion for scripts and terminals; shares all logic with the window.
+# Console companion for scripts and terminals; shares all sensor logic with the
+# window through the library and has no window code.
 [[bin]]
 name = "hardware-info-cli"
-path = "src/bin/cli.rs"
+path = "src/cli/main.rs"
 
 # windows-sys is the only runtime dependency, by design: no networking, async
 # runtime, serialization, or logging crates. tests/privacy.rs enforces this.

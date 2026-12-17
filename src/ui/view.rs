@@ -1,5 +1,15 @@
 //! Display decisions for the window, kept free of any drawing code.
 
+use crate::settings::TemperatureUnit;
+
+/// Formats a Celsius reading in the chosen unit, or `n/a` when there is none.
+pub fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
+    match celsius {
+        Some(value) => format!("{:.1} {}", unit.convert_celsius(value), unit.symbol()),
+        None => "n/a".to_string(),
+    }
+}
+
 /// How hot a temperature is, for color coding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Heat {
@@ -31,6 +41,20 @@ pub fn bar_fraction(celsius: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formats_temperatures_in_the_chosen_unit_and_missing_readings() {
+        assert_eq!(
+            format_temperature(Some(54.7), TemperatureUnit::Celsius),
+            "54.7 \u{b0}C"
+        );
+        assert_eq!(
+            format_temperature(Some(54.7), TemperatureUnit::Fahrenheit),
+            "130.5 \u{b0}F"
+        );
+        assert_eq!(format_temperature(None, TemperatureUnit::Celsius), "n/a");
+        assert_eq!(format_temperature(None, TemperatureUnit::Fahrenheit), "n/a");
+    }
 
     #[test]
     fn heat_changes_exactly_at_the_thresholds() {

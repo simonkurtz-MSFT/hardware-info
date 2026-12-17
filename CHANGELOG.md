@@ -41,10 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and Reset to defaults. The choices are saved as three values under
   `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
   `tests/privacy.rs` now confines every registry and file write to
-  `src/settings_store.rs`; no import allowlist was widened.
+  `src/ui/settings_store.rs`; no import allowlist was widened.
 
 ### Changed
 
+- The source tree is split by who needs the code: `src/lib/` for what the window
+  and the terminal tool share, `src/ui/` for the window and `src/cli/` for the
+  terminal tool, which can no longer depend on each other. Behavior, binary
+  sizes and the privacy allowlists are unchanged.
 - The window opens taller, up to 90% of the screen's usable height and centered,
   and shows a native scrollbar when the content is taller than that.
 - The window no longer repeats the "Hardware Info" title inside its content (it

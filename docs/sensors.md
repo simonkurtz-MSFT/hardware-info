@@ -131,7 +131,7 @@ simplicity:
 ## Adding a sensor source
 
 1. Put units, parsing and labeling in a pure, unit-tested function (see
-   `temperature.rs` and `fan.rs`).
+   `src/lib/temperature.rs` and `src/lib/fan.rs`).
 2. Keep the Windows API calls in a small `platform` module with `SAFETY` comments.
 3. Return the shared `model` types from `Sampler`.
 4. Confirm it needs no network, no process launching, no dynamic loading, no

@@ -1,8 +1,6 @@
 //! The window's display preferences. Pure logic: `settings_store` reads and
 //! writes them, and nothing else is ever persisted.
 
-use std::time::Duration;
-
 /// How often the window re-reads the sensors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefreshInterval {
@@ -20,10 +18,6 @@ impl RefreshInterval {
             Self::TwoSeconds => 2,
             Self::FiveSeconds => 5,
         }
-    }
-
-    pub fn duration(self) -> Duration {
-        Duration::from_secs(u64::from(self.seconds()))
     }
 
     pub fn from_seconds(seconds: u32) -> Option<Self> {
@@ -59,7 +53,7 @@ pub enum TemperatureUnit {
 impl TemperatureUnit {
     pub const ALL: [Self; 2] = [Self::Celsius, Self::Fahrenheit];
 
-    pub fn from_celsius(self, celsius: f64) -> f64 {
+    pub fn convert_celsius(self, celsius: f64) -> f64 {
         match self {
             Self::Celsius => celsius,
             Self::Fahrenheit => celsius * 9.0 / 5.0 + 32.0,
@@ -187,7 +181,7 @@ mod tests {
     #[test]
     fn defaults_match_the_original_behavior() {
         let settings = Settings::default();
-        assert_eq!(settings.refresh.duration(), Duration::from_secs(1));
+        assert_eq!(settings.refresh.seconds(), 1);
         assert_eq!(settings.unit, TemperatureUnit::Celsius);
         assert_eq!(settings.theme, Theme::System);
     }
@@ -224,10 +218,10 @@ mod tests {
     #[test]
     fn fahrenheit_conversion_is_exact_at_known_points() {
         let f = TemperatureUnit::Fahrenheit;
-        assert_eq!(f.from_celsius(0.0), 32.0);
-        assert_eq!(f.from_celsius(100.0), 212.0);
-        assert_eq!(f.from_celsius(-40.0), -40.0);
-        assert_eq!(TemperatureUnit::Celsius.from_celsius(54.7), 54.7);
+        assert_eq!(f.convert_celsius(0.0), 32.0);
+        assert_eq!(f.convert_celsius(100.0), 212.0);
+        assert_eq!(f.convert_celsius(-40.0), -40.0);
+        assert_eq!(TemperatureUnit::Celsius.convert_celsius(54.7), 54.7);
     }
 
     #[test]

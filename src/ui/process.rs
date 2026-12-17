@@ -11,8 +11,7 @@ use windows_sys::Win32::System::ProcessStatus::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
 
-use crate::model::ProcessUsage;
-use crate::usage::{cpu_tenths, tenth_mb};
+use crate::usage::{ProcessUsage, cpu_tenths, tenth_mb};
 
 fn filetime_100ns(time: &FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)

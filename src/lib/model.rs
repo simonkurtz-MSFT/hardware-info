@@ -103,26 +103,11 @@ impl Arch {
     }
 }
 
-/// How much CPU and memory this program itself is using, already rounded to
-/// the precision shown so that an unchanged display compares equal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProcessUsage {
-    /// Tenths of a percent of the whole machine's CPU capacity, or `None`
-    /// until a second reading exists to measure against.
-    pub cpu_tenths: Option<u32>,
-    /// Working set, in tenths of a megabyte.
-    pub working_set_tenth_mb: u32,
-    /// Private (committed) memory, in tenths of a megabyte.
-    pub private_tenth_mb: u32,
-}
-
 /// Everything read in one sampling pass.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub temperatures: Vec<Temperature>,
     pub fans: Vec<Fan>,
-    /// This program's own resource use. Only the window measures it.
-    pub process: Option<ProcessUsage>,
     /// Human-readable problems encountered while sampling. Never contains
     /// anything beyond local diagnostic text.
     pub warnings: Vec<String>,

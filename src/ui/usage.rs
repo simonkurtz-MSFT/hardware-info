@@ -1,9 +1,22 @@
 //! Arithmetic and formatting for this program's own CPU and memory use. Pure
 //! functions; the Windows readers live in `process.rs`.
 
-use crate::model::ProcessUsage;
+use hardware_info::report::Row;
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
+
+/// How much CPU and memory this program itself is using, already rounded to
+/// the precision shown so that an unchanged display compares equal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProcessUsage {
+    /// Tenths of a percent of the whole machine's CPU capacity, or `None`
+    /// until a second reading exists to measure against.
+    pub cpu_tenths: Option<u32>,
+    /// Working set, in tenths of a megabyte.
+    pub working_set_tenth_mb: u32,
+    /// Private (committed) memory, in tenths of a megabyte.
+    pub private_tenth_mb: u32,
+}
 
 /// Tenths of a percent of the whole machine's CPU capacity used by a process.
 ///
@@ -53,11 +66,30 @@ pub fn format_memory(usage: &ProcessUsage) -> String {
     )
 }
 
+/// Rows describing this program's own resource use, or `n/a` rows when it
+/// could not be read.
+pub fn process_rows(usage: Option<&ProcessUsage>) -> Vec<Row> {
+    match usage {
+        Some(usage) => vec![
+            Row::found("CPU", format_cpu(usage.cpu_tenths)),
+            Row::found("Memory", format_memory(usage)),
+        ],
+        None => vec![Row::missing("CPU", "n/a"), Row::missing("Memory", "n/a")],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SECOND: u64 = 10_000_000;
+
+    fn values(rows: &[Row], label: &str) -> Vec<String> {
+        rows.iter()
+            .filter(|row| row.label == label)
+            .map(|row| row.value.clone())
+            .collect()
+    }
 
     #[test]
     fn cpu_is_a_share_of_the_whole_machine() {
@@ -94,5 +126,27 @@ mod tests {
             private_tenth_mb: 62,
         };
         assert_eq!(format_memory(&usage), "20.1 MB (6.2 MB private)");
+    }
+
+    #[test]
+    fn process_rows_show_cpu_and_memory_or_n_a() {
+        let usage = ProcessUsage {
+            cpu_tenths: Some(4),
+            working_set_tenth_mb: 201,
+            private_tenth_mb: 62,
+        };
+        let rows = process_rows(Some(&usage));
+        assert_eq!(values(&rows, "CPU"), ["0.4%"]);
+        assert_eq!(values(&rows, "Memory"), ["20.1 MB (6.2 MB private)"]);
+
+        let first = ProcessUsage {
+            cpu_tenths: None,
+            ..usage
+        };
+        assert_eq!(values(&process_rows(Some(&first)), "CPU"), ["measuring"]);
+
+        let unread = process_rows(None);
+        assert_eq!(values(&unread, "CPU"), ["n/a"]);
+        assert!(unread.iter().all(|row| row.missing));
     }
 }

@@ -64,7 +64,7 @@ terminal tool ignores them and reads and writes nothing.
 4. Either built executable imports any DLL outside a short allowlist of core
    Windows libraries. A network library such as `ws2_32.dll`, `winhttp.dll` or
    `wininet.dll` is therefore rejected even if the source scan missed it.
-5. Any source file other than `src/settings_store.rs` uses a registry-write or
+5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
    file-write API, or `settings_store.rs` changes its key, touches another
    registry hive or uses the file system.
 

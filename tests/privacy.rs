@@ -158,7 +158,21 @@ fn only_the_settings_store_writes_anything() {
 
 #[test]
 fn the_settings_store_writes_only_its_own_key() {
-    let text = read(&manifest_dir().join("src").join(WRITE_ALLOWED_IN));
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let stores: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            file.file_name()
+                .is_some_and(|name| name == WRITE_ALLOWED_IN)
+        })
+        .collect();
+    assert_eq!(
+        stores.len(),
+        1,
+        "expected exactly one {WRITE_ALLOWED_IN}: {stores:?}"
+    );
+    let text = read(stores[0]);
     assert!(
         text.contains("const KEY: &str = \"Software\\\\Hardware Info\";"),
         "the settings key changed; review what the store writes"

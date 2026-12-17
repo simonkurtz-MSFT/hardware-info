@@ -133,14 +133,18 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-| Path                                                                            | Purpose                                                                                       |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `src/model.rs`, `device.rs`, `temperature.rs`, `fan.rs`, `report.rs`, `view.rs` | Pure logic with unit tests: units, parsing, formatting, display decisions.                    |
-| `src/win.rs`, `system.rs`, `sampler.rs`, `ui.rs`                                | Windows-specific code; `unsafe` is confined here, each block with a `SAFETY` comment.         |
-| `src/main.rs`                                                                   | The window executable.                                                                        |
-| `src/bin/cli.rs`                                                                | The terminal executable.                                                                      |
-| `tests/privacy.rs`                                                              | Fails if a dependency, API feature, source token or imported DLL could enable network access. |
-| `tests/cli.rs`                                                                  | End-to-end checks of the terminal executable.                                                 |
+| Path               | Purpose                                                                                                                                                                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/lib/`         | The `hardware_info` library both executables share: the data model, the sensor readers (`temperature.rs`, `fan.rs`, `system.rs`, `device.rs`, `sampler.rs`), shared presentation logic (`report.rs`) and the FFI helpers (`win.rs`). |
+| `src/ui/`          | The window executable `hardware-info`: the Win32 window (`window.rs`), display decisions (`view.rs`), settings and their registry store (`settings.rs`, `settings_store.rs`) and the "This app" meter (`process.rs`, `usage.rs`).    |
+| `src/cli/`         | The terminal executable `hardware-info-cli`: `main.rs` and the text and JSON renderers (`render.rs`).                                                                                                                                |
+| `tests/privacy.rs` | Fails if a dependency, API feature, source token or imported DLL could enable network access.                                                                                                                                        |
+| `tests/cli.rs`     | End-to-end checks of the terminal executable.                                                                                                                                                                                        |
+
+The window and the terminal tool each depend on the library and never on each
+other. Pure logic has unit tests beside it; `unsafe` is confined to the thin
+Windows layers (`win.rs`, the sensor readers, `window.rs`, `process.rs` and
+`settings_store.rs`), each block with a `SAFETY` comment.
 
 Project conventions, including the privacy rules every change must respect, are
 in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes are

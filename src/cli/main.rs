@@ -1,4 +1,10 @@
 //! Console front end: prints one report and exits.
+#![deny(unsafe_code)]
+// Off Windows only the stub `run` exists, so the renderers would otherwise warn
+// about being unused.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+mod render;
 
 use std::process::ExitCode;
 
@@ -38,14 +44,14 @@ fn main() -> ExitCode {
 
 #[cfg(windows)]
 fn run(json: bool) -> ExitCode {
-    use hardware_info::{report, sampler::Sampler, system};
+    use hardware_info::{sampler::Sampler, system};
 
     let info = system::detect();
     let snapshot = Sampler::new().sample();
     let text = if json {
-        report::render_json(&info, &snapshot, hardware_info::VERSION)
+        render::render_json(&info, &snapshot, hardware_info::VERSION)
     } else {
-        report::render_text(&info, &snapshot, hardware_info::VERSION)
+        render::render_text(&info, &snapshot, hardware_info::VERSION)
     };
     println!("{}", text.trim_end());
     ExitCode::SUCCESS

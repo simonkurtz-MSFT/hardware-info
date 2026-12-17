@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Registry::{
 };
 
 use crate::settings::Settings;
-use crate::win::wide;
+use hardware_info::win::wide;
 
 const KEY: &str = "Software\\Hardware Info";
 const REFRESH_VALUE: &str = "RefreshSeconds";
