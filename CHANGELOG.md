@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The window executable identifies itself as **Hardware Info** in Windows file
+  properties and taskbar settings. Its filename stays `hardware-info.exe`.
 - The **This app** card uses the theme's blue accent for **Private** and its
   memory value, without changing the font weight.
 - The minimum supported Rust version (`rust-version`) is now 1.89 (was 1.85),

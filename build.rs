@@ -1,7 +1,99 @@
-//! Compile the dashboard SVGs to solid rounded rectangles, not runtime XML.
+//! Compile the dashboard artwork and the window executable's Windows metadata.
 #![forbid(unsafe_code)]
 
-use std::{env, fs, path::PathBuf};
+use std::path::{Path, PathBuf};
+use std::{env, fs, process::Command};
+
+fn resource_compiler() -> PathBuf {
+    let path = env::var_os("PATH").unwrap_or_default();
+    if let Some(rc) = env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("rc.exe"))
+        .find(|file| file.is_file())
+    {
+        return rc;
+    }
+    // Outside a Developer shell, use the SDK's host tools even for a cross-build.
+    let host = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "x64"
+    };
+    let kits =
+        PathBuf::from(env::var_os("ProgramFiles(x86)").expect("Windows SDK install location"))
+            .join(r"Windows Kits\10\bin");
+    fs::read_dir(kits)
+        .expect("install the Windows SDK or put its rc.exe on PATH")
+        .map(|dir| {
+            dir.expect("read SDK directory")
+                .path()
+                .join(host)
+                .join("rc.exe")
+        })
+        .filter(|file| file.is_file())
+        .max()
+        .expect("Windows SDK rc.exe not found; try a Visual Studio Developer shell")
+}
+
+fn window_metadata(out: &Path) {
+    let version = env!("CARGO_PKG_VERSION");
+    let [major, minor, patch] = [
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    ]
+    .map(|part| {
+        part.parse::<u16>()
+            .expect("Windows version component exceeds 65535")
+    });
+    let flags = if env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        0
+    } else {
+        2
+    }; // VS_FF_PRERELEASE
+    let author = env!("CARGO_PKG_AUTHORS");
+    let source = format!(
+        r#"
+1 VERSIONINFO
+FILEVERSION {major},{minor},{patch},0
+PRODUCTVERSION {major},{minor},{patch},0
+FILEFLAGSMASK 0x3f
+FILEFLAGS {flags}
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "{author}"
+            VALUE "FileDescription", "Hardware Info"
+            VALUE "FileVersion", "{version}"
+            VALUE "InternalName", "hardware-info"
+            VALUE "OriginalFilename", "hardware-info.exe"
+            VALUE "ProductName", "Hardware Info"
+            VALUE "ProductVersion", "{version}"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END
+"#
+    );
+    fs::write(out.join("window.rc"), source).expect("write window version resource");
+    let status = Command::new(resource_compiler())
+        .current_dir(out)
+        .args(["/nologo", "/c65001", "window.rc"])
+        .status()
+        .expect("run Windows SDK resource compiler");
+    assert!(status.success(), "rc.exe failed: {status}");
+    println!(
+        "cargo:rustc-link-arg-bin=hardware-info={}",
+        out.join("window.res").display()
+    );
+}
 
 fn layer(line: &str) -> Option<[u8; 8]> {
     let mut attrs = line
@@ -39,6 +131,12 @@ fn layer(line: &str) -> Option<[u8; 8]> {
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    if env::var("TARGET")
+        .expect("Cargo target")
+        .ends_with("-windows-msvc")
+    {
+        window_metadata(&out);
+    }
     for name in [
         "system",
         "temperatures",

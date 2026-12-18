@@ -35,8 +35,10 @@ Use it when you want a quick, trustworthy look at how hot the machine is running
 ## How to get started
 
 You need Windows 11 (x64 or ARM64), [Rust via rustup](https://rustup.rs), and the
-Visual Studio Build Tools with the **Desktop development with C++** workload (add
-the **ARM64 build tools** component to build for ARM64 from an x64 PC).
+Visual Studio Build Tools with the **Desktop development with C++** workload and
+Windows SDK (add the **ARM64 build tools** component to build for ARM64 from an
+x64 PC). If the SDK is installed in a custom location, use a Visual Studio
+Developer shell so `rc.exe` is on `PATH`.
 
 ```powershell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
@@ -157,7 +159,8 @@ You can switch between Settings and About with a single click.
   If the icon is missing, open **Taskbar settings > Other system tray icons**
   and turn on **Hardware Info** or **Hidden icon menu**. With both off, Windows
   can accept the icon without displaying it anywhere. Windows can remember
-  different choices for copies of the executable in different folders.
+  different choices for copies of the executable in different folders. Older
+  entries may still be listed as `hardware-info.exe`.
   You can also launch Hardware Info again with the same privileges to restore
   a window hidden in the tray instead of starting a second monitor. This works
   even when the icon can't be reached, but not for copies predating this feature.

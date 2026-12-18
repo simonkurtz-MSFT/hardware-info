@@ -26,6 +26,13 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Check the app name Windows reads from the release executable
+        shell: pwsh
+        run: |
+          $info = (Get-Item target\release\hardware-info.exe).VersionInfo
+          if ($info.FileDescription -cne 'Hardware Info' -or $info.ProductName -cne 'Hardware Info') {
+            throw 'Missing or incorrect Windows app name'
+          }
 
   # Hosted ARM64 Windows runners are not available to private repositories, so
   # this job cross-compiles and lints for ARM64 but cannot execute the result.
