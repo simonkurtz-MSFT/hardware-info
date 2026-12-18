@@ -32,16 +32,17 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MINMAXINFO, MSG, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
-    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
-    SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN, SPI_GETWORKAREA, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    DestroyIcon, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
+    SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
+    SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN,
+    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Group, Snapshot, SystemInfo};
@@ -53,16 +54,20 @@ use hardware_info::system;
 use hardware_info::win::wide;
 
 use crate::elevation;
-use crate::gdi::{brush, client_point, draw_text, fill_rounded, font, pen, scale};
+use crate::gdi::{app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale};
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::process::ProcessMeter;
-use crate::settings::Settings;
+use crate::settings::{MinimizeTo, Settings};
 use crate::settings_store;
+use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_NOTE, ProcessUsage, process_rows};
 use crate::view::{Area, Heat, bar_fraction, centered_origin, format_temperature, heat};
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
+/// Posted to itself when the window is minimized, so that hiding it to the
+/// tray happens outside the size message that announced the minimizing.
+const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
@@ -224,6 +229,11 @@ struct App {
     open_menu: Option<BarMenu>,
     /// The bar item the mouse is over.
     bar_hot: Option<BarMenu>,
+    /// The icon shown in the notification area while the window is hidden
+    /// there, or null. Owned by the App until it is taken out of the tray.
+    tray_icon: HICON,
+    /// The message Explorer sends when its taskbar is created again.
+    taskbar_created: u32,
 }
 
 impl App {
@@ -280,6 +290,8 @@ pub fn run() -> i32 {
         menu_popup: null_mut(),
         open_menu: None,
         bar_hot: None,
+        tray_icon: null_mut(),
+        taskbar_created: 0,
     });
     let app_ptr = Box::into_raw(app);
 
@@ -294,6 +306,12 @@ pub fn run() -> i32 {
     class.style = CS_HREDRAW | CS_VREDRAW;
     class.lpfnWndProc = Some(window_proc);
     class.hInstance = instance;
+    // The icons live as long as the window class, which is the whole run, so
+    // they are not freed.
+    // SAFETY: plain queries with no pointer arguments.
+    let (large, small) = unsafe { (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CXSMICON)) };
+    class.hIcon = app_icon(large);
+    class.hIconSm = app_icon(small);
     // SAFETY: loads a shared system cursor; no ownership is transferred.
     class.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
     class.lpszClassName = class_name.as_ptr();
@@ -328,6 +346,8 @@ pub fn run() -> i32 {
     let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
     // SAFETY: as above; the window procedure is not running.
     unsafe { (*app_ptr).content_height = content };
+    // SAFETY: as above.
+    unsafe { (*app_ptr).taskbar_created = tray::taskbar_created_message(hwnd) };
     // SAFETY: repositions a live, still hidden window owned by this thread.
     unsafe {
         SetWindowPos(
@@ -520,6 +540,81 @@ fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
     invalidate(hwnd);
 }
 
+/// Takes the notification-area icon out, if it is shown, and frees it.
+fn drop_tray_icon(hwnd: HWND, app: &mut App) {
+    let icon = std::mem::replace(&mut app.tray_icon, null_mut());
+    if icon.is_null() {
+        return;
+    }
+    tray::remove(hwnd);
+    // SAFETY: the icon was made by `hide_to_tray`, is no longer shown, and is
+    // destroyed exactly once.
+    unsafe { DestroyIcon(icon) };
+}
+
+/// Hides the just-minimized window and leaves an icon in the notification
+/// area to bring it back. If Windows will not show the icon the window stays
+/// minimized on the taskbar, so it can never be lost.
+fn hide_to_tray(hwnd: HWND) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    // The user may have restored the window since this was requested.
+    // SAFETY: plain query on a live window.
+    let minimized = unsafe { IsIconic(hwnd) } != 0;
+    if app.settings.minimize_to != MinimizeTo::SystemTray || !app.tray_icon.is_null() || !minimized
+    {
+        return;
+    }
+    // SAFETY: plain query with no pointer arguments.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, app.dpi) };
+    let icon = app_icon(size);
+    if icon.is_null() {
+        return;
+    }
+    if !tray::add(hwnd, icon) {
+        // SAFETY: the icon was just made, was never shown, and is destroyed once.
+        unsafe { DestroyIcon(icon) };
+        return;
+    }
+    app.tray_icon = icon;
+    // Hiding sends messages back to this window, so `app` is not used again.
+    // SAFETY: hides a live window owned by this thread.
+    unsafe { ShowWindow(hwnd, SW_HIDE) };
+}
+
+/// Brings the window back from the notification area.
+fn restore_from_tray(hwnd: HWND) {
+    if let Some(app) = app_from_window(hwnd) {
+        drop_tray_icon(hwnd, app);
+    }
+    // Showing the window sends messages back to this one, so no borrow of the
+    // `App` is held here.
+    // SAFETY: shows and activates a live window owned by this thread.
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+}
+
+/// Acts on what the user did to the notification-area icon. Does not take the
+/// `App`: the icon's menu runs a nested message loop that re-enters the
+/// window procedure.
+fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    match tray::decode(wparam, lparam) {
+        tray::Event::Restore => restore_from_tray(hwnd),
+        tray::Event::Menu { x, y } => match tray::show_menu(hwnd, x, y) {
+            Some(TrayCommand::Show) => restore_from_tray(hwnd),
+            // SAFETY: posting to a live window; closing it ends the program.
+            Some(TrayCommand::Exit) => unsafe {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            },
+            None => {}
+        },
+        tray::Event::Ignore => {}
+    }
+}
+
 /// Height of `draw`'s content at `width`, measured without showing anything.
 fn measure_content(app: &App, width: i32) -> i32 {
     // SAFETY: a screen-compatible memory DC is created, used and deleted here.
@@ -694,6 +789,14 @@ unsafe extern "system" fn window_proc(
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
 
+    // Explorer restarted and every notification icon is gone: put ours back.
+    if message == app.taskbar_created && message != 0 {
+        if !app.tray_icon.is_null() {
+            tray::add(hwnd, app.tray_icon);
+        }
+        return 0;
+    }
+
     match message {
         WM_PAINT => {
             paint(hwnd, app);
@@ -727,7 +830,14 @@ unsafe extern "system" fn window_proc(
             menu_window::close(app.menu_popup);
             let minimized = wparam == SIZE_MINIMIZED as usize;
             app.shared.paused.store(minimized, Ordering::Relaxed);
-            if !minimized {
+            if minimized {
+                if app.settings.minimize_to == MinimizeTo::SystemTray {
+                    // SAFETY: posting to this live window.
+                    unsafe { PostMessageW(hwnd, WM_HIDE_TO_TRAY, 0, 0) };
+                }
+            } else {
+                // Back on screen by any route, so the tray icon has no job left.
+                drop_tray_icon(hwnd, app);
                 if let Some(worker) = &app.worker {
                     worker.unpark();
                 }
@@ -735,6 +845,14 @@ unsafe extern "system" fn window_proc(
                 invalidate(hwnd);
                 sync_scrollbar(hwnd);
             }
+            0
+        }
+        WM_HIDE_TO_TRAY => {
+            hide_to_tray(hwnd);
+            0
+        }
+        WM_TRAY => {
+            on_tray_event(hwnd, wparam, lparam);
             0
         }
         WM_GETMINMAXINFO => {
@@ -909,6 +1027,7 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_DESTROY => {
+            drop_tray_icon(hwnd, app);
             app.shared.stop.store(true, Ordering::Relaxed);
             if let Some(worker) = &app.worker {
                 worker.unpark();

@@ -1,7 +1,7 @@
 //! The Settings menu as data and geometry, kept free of any drawing or window
 //! code so its behavior can be unit tested.
 
-use crate::settings::{RefreshInterval, RunAs, Settings, TemperatureUnit, Theme};
+use crate::settings::{MinimizeTo, RefreshInterval, RunAs, Settings, TemperatureUnit, Theme};
 use crate::view::Area;
 
 /// Menu command IDs: each group is a contiguous run, one ID per choice in the
@@ -10,6 +10,7 @@ const ID_REFRESH: u32 = 1100;
 const ID_UNIT: u32 = 1200;
 const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
+const ID_MINIMIZE: u32 = 1500;
 pub const ID_RESET: u32 = 1900;
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
@@ -18,6 +19,8 @@ const BAR_ITEM_LEFT: i32 = 12;
 const BAR_ITEM_GAP: i32 = 4;
 const BAR_ITEM_INSET: i32 = 4;
 const POPUP_PADDING: i32 = 6;
+/// The least a drop-down is squeezed to on a small screen, in percent.
+const MIN_FIT_PERCENT: i32 = 70;
 
 /// One of the menus in the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +171,17 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: v.menu_label(),
         checked: *v == settings.run_as,
     }));
+    entries.push(Entry::Heading("Minimize to"));
+    entries.extend(
+        MinimizeTo::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Entry::Choice {
+                id: ID_MINIMIZE + i as u32,
+                label: v.menu_label(),
+                checked: *v == settings.minimize_to,
+            }),
+    );
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -208,6 +222,12 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if let Some(i) = index(ID_RUN_AS, RunAs::ALL.len()) {
         return Some(Settings {
             run_as: RunAs::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_MINIMIZE, MinimizeTo::ALL.len()) {
+        return Some(Settings {
+            minimize_to: MinimizeTo::ALL[i],
             ..current
         });
     }
@@ -285,6 +305,17 @@ pub fn step(entries: &[Entry], current: Option<usize>, forward: bool) -> Option<
         .find(|&i| entries[i].is_selectable())
 }
 
+/// The share of its natural height, in percent, to draw a drop-down at so that
+/// it fits a work area `work_height` tall. Rows are squeezed at most to
+/// [`MIN_FIT_PERCENT`] so that text stays readable; beyond that the drop-down
+/// is simply kept as high on the screen as it can be.
+pub fn fit_percent(height: i32, work_height: i32) -> i32 {
+    if height <= 0 || work_height <= 0 || height <= work_height {
+        return 100;
+    }
+    (work_height * 100 / height).clamp(MIN_FIT_PERCENT, 100)
+}
+
 /// Where the top-left corner of a `width` by `height` drop-down goes: at
 /// `anchor`, moved only as far as needed to stay inside `work`.
 pub fn popup_origin(anchor: (i32, i32), width: i32, height: i32, work: Area) -> (i32, i32) {
@@ -297,7 +328,7 @@ pub fn popup_origin(anchor: (i32, i32), width: i32, height: i32, work: Area) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{RefreshInterval, RunAs, TemperatureUnit, Theme};
+    use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
 
     fn identity(value: i32) -> i32 {
         value
@@ -325,7 +356,8 @@ mod tests {
                 "Every second",
                 "Celsius (\u{b0}C)",
                 "Match Windows",
-                "Administrator"
+                "Administrator",
+                "Taskbar"
             ]
         );
         let changed = Settings {
@@ -333,6 +365,7 @@ mod tests {
             unit: TemperatureUnit::Fahrenheit,
             theme: Theme::Dark,
             run_as: RunAs::StandardUser,
+            minimize_to: MinimizeTo::SystemTray,
         };
         assert_eq!(
             checked_labels(&changed),
@@ -340,7 +373,8 @@ mod tests {
                 "Every 5 seconds",
                 "Fahrenheit (\u{b0}F)",
                 "Dark",
-                "Standard user"
+                "Standard user",
+                "System tray"
             ]
         );
     }
@@ -372,15 +406,20 @@ mod tests {
             unit: TemperatureUnit::Fahrenheit,
             theme: Theme::Light,
             run_as: RunAs::Administrator,
+            minimize_to: MinimizeTo::Taskbar,
         };
         let dark = settings_for_command(current, ID_THEME + 2).unwrap();
         assert_eq!(dark.theme, Theme::Dark);
         assert_eq!(dark.refresh, current.refresh);
         assert_eq!(dark.unit, current.unit);
         assert_eq!(dark.run_as, current.run_as);
+        assert_eq!(dark.minimize_to, current.minimize_to);
         let standard = settings_for_command(current, ID_RUN_AS + 1).unwrap();
         assert_eq!(standard.run_as, RunAs::StandardUser);
         assert_eq!(standard.theme, current.theme);
+        let tray = settings_for_command(current, ID_MINIMIZE + 1).unwrap();
+        assert_eq!(tray.minimize_to, MinimizeTo::SystemTray);
+        assert_eq!(tray.run_as, current.run_as);
         assert_eq!(
             settings_for_command(current, ID_RESET),
             Some(Settings::default())
@@ -405,6 +444,10 @@ mod tests {
         );
         assert_eq!(
             settings_for_command(current, ID_RUN_AS + RunAs::ALL.len() as u32),
+            None
+        );
+        assert_eq!(
+            settings_for_command(current, ID_MINIMIZE + MinimizeTo::ALL.len() as u32),
             None
         );
     }
@@ -471,6 +514,16 @@ mod tests {
         assert_eq!(popup_origin((900, 50), 250, 400, work), (750, 50));
         assert_eq!(popup_origin((100, 600), 250, 400, work), (100, 400));
         assert_eq!(popup_origin((100, 50), 250, 900, work), (100, 0));
+    }
+
+    #[test]
+    fn a_tall_drop_down_is_squeezed_only_as_far_as_needed_and_no_further_than_the_floor() {
+        assert_eq!(fit_percent(600, 800), 100, "fits already");
+        assert_eq!(fit_percent(600, 600), 100, "fits exactly");
+        assert_eq!(fit_percent(800, 600), 75);
+        assert_eq!(fit_percent(1000, 600), 70, "never below the floor");
+        assert_eq!(fit_percent(600, 0), 100, "no work area known");
+        assert_eq!(fit_percent(0, 600), 100);
     }
 
     #[test]

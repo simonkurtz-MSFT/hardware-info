@@ -16,7 +16,7 @@ yourself without trusting this document.
   The About menu therefore shows the GitHub address as plain text, not a link.
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
-  your four settings (see [What it writes](#what-it-writes)). No files are
+  your five settings (see [What it writes](#what-it-writes)). No files are
   written.
 - **No identifying data.** The Processor, Memory and Mainboard details are
   descriptive only. The program never reads serial numbers, asset tags, unique
@@ -99,10 +99,33 @@ library or driver for more readings is **not** part of this and would need a
 separate approval, because the checks below can only vouch for this program's own
 code, not for what a library it loads does.
 
+## System tray icon
+
+The **Settings > Minimize to** choice (Taskbar by default) can send a minimized
+window to the notification area instead. It is purely visual and local. Only
+while the window is hidden that way, `src/ui/tray.rs`:
+
+1. Asks Explorer, through `Shell_NotifyIconW`, to add one icon (add, then set the
+   modern message format), with a fixed tooltip, "Hardware Info". Explorer sends
+   clicks on it back to this program's own window as ordinary window messages.
+2. Removes the icon again when the window is restored, closed or exits.
+3. Shows a small standard Windows menu (Show Hardware Info, Exit) on a right click.
+4. Lets Explorer's "taskbar was re-created" broadcast reach an elevated window
+   (one `ChangeWindowMessageFilterEx` call, for that one message), so the icon
+   can be added back if Explorer restarts.
+
+It never shows balloon or toast notifications, which would hand text from the
+program to the shell; never registers a persistent identity for the icon; and
+launches, opens, loads and sends nothing. `shell32.dll` and `user32.dll` were
+already imported (for the elevation relaunch and the window), so the import
+allowlist did not change; the checks below confine the Shell API to the handful
+of names the tray needs, in that one file. This use was added at the owner's
+request for a minimize-to-tray feature.
+
 ## What it writes
 
 Only the window's settings, and only when you change one in the
-**Settings** menu: four DWORD values under
+**Settings** menu: five DWORD values under
 `HKEY_CURRENT_USER\Software\Hardware Info`.
 
 | Value                | Meaning                                                         |
@@ -111,6 +134,7 @@ Only the window's settings, and only when you change one in the
 | `TemperatureUnit`    | 0 for Celsius, 1 for Fahrenheit                                 |
 | `Theme`              | 0 to match Windows, 1 for light, 2 for dark                     |
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
+| `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 
 They hold preferences only, never readings or anything about the machine, and
 only the current user's own registry hive is touched. **Settings > Reset to
@@ -130,9 +154,16 @@ terminal tool ignores them and reads and writes nothing.
    API. The single exception is the one `ShellExecuteW` call in
    `src/ui/elevation.rs`, which a second test pins: exactly one call, the
    `runas` verb, the program's own path from `GetModuleFileNameW` and no
-   arguments. Any other use of the Shell API, anywhere, fails.
+   arguments. The only other use of the Shell API allowed is the fixed list of
+   names `src/ui/tray.rs` imports (add, set the version of and delete one
+   notification-area icon); a third test pins that list, the four
+   `Shell_NotifyIconW` calls, the tooltip and the absence of balloon
+   notifications, and a fourth confines `ChangeWindowMessageFilterEx` to one
+   call for the taskbar-created message. Any other use of the Shell API,
+   anywhere, fails.
 4. Either built executable imports any DLL outside a short allowlist of core
-   Windows libraries (which now includes `shell32.dll`, for that one call). A
+   Windows libraries (which now includes `shell32.dll`, for the elevation
+   relaunch and the tray icon). A
    network library such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` is
    therefore rejected even if the source scan missed it.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
@@ -154,7 +185,10 @@ as intended. The elevation guards were exercised by adding a parameter to the
 `ShellExecuteW` call and by adding a `ShellExecuteExW` use in another file; both
 failed as intended. The identity-data guard (item 6) and the SMBIOS offset pin
 (item 8) were exercised by adding a serial-number token to a source file and an
-extra field read to the parser; both failed as intended.
+extra field read to the parser; both failed as intended. The tray guards were
+exercised by importing a balloon-notification flag in `tray.rs`, importing a
+Shell name in `window.rs` and adding a second message-filter call; all three
+failed as intended.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's
 explicit approval, a note on this page and a changelog entry.
@@ -177,7 +211,7 @@ dumpbin /imports target\release\hardware-info.exe
 ```
 
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
-`ntdll`, `shell32` (the elevation relaunch) and `api-ms-win-core-*`.
+`ntdll`, `shell32` (the elevation relaunch and the tray icon) and `api-ms-win-core-*`.
 
 See exactly what the program has saved (nothing until you change a setting, and
 nothing at all after **Settings > Reset to defaults**):

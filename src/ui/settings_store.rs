@@ -1,5 +1,5 @@
 //! Saves the window's settings in one small registry key of the current user
-//! (`HKEY_CURRENT_USER\Software\Hardware Info`): four DWORD values, written
+//! (`HKEY_CURRENT_USER\Software\Hardware Info`): five DWORD values, written
 //! only when the user changes a setting and removed by "Reset to defaults".
 //!
 //! This is the only code in the program that writes anything, and
@@ -23,6 +23,7 @@ const REFRESH_VALUE: &str = "RefreshSeconds";
 const UNIT_VALUE: &str = "TemperatureUnit";
 const THEME_VALUE: &str = "Theme";
 const RUN_AS_VALUE: &str = "RunAsAdministrator";
+const MINIMIZE_VALUE: &str = "MinimizeToTray";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
 
@@ -47,6 +48,7 @@ fn load_from(key: &str) -> Settings {
         read_dword(key, UNIT_VALUE),
         read_dword(key, THEME_VALUE),
         read_dword(key, RUN_AS_VALUE),
+        read_dword(key, MINIMIZE_VALUE),
     )
 }
 
@@ -91,12 +93,13 @@ fn save_to(key: &str, settings: &Settings) -> bool {
     if status != 0 {
         return false;
     }
-    let (refresh, unit, theme, run_as) = settings.to_stored();
+    let (refresh, unit, theme, run_as, minimize_to) = settings.to_stored();
     let written = [
         (REFRESH_VALUE, refresh),
         (UNIT_VALUE, unit),
         (THEME_VALUE, theme),
         (RUN_AS_VALUE, run_as),
+        (MINIMIZE_VALUE, minimize_to),
     ]
     .into_iter()
     .fold(true, |ok, (name, value)| {
@@ -134,7 +137,7 @@ fn clear_at(key: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{RefreshInterval, RunAs, TemperatureUnit, Theme};
+    use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
 
     /// A throwaway top-level key per test, so tests never touch the real saved
     /// settings and cannot interfere with each other when run in parallel.
@@ -150,6 +153,7 @@ mod tests {
             unit: TemperatureUnit::Fahrenheit,
             theme: Theme::Dark,
             run_as: RunAs::StandardUser,
+            minimize_to: MinimizeTo::SystemTray,
         };
         assert!(save_to(&key, &settings));
         assert_eq!(load_from(&key), settings);

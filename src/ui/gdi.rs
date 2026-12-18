@@ -1,15 +1,17 @@
 //! Small GDI and message helpers shared by the main window and its Settings
-//! drop-down.
+//! drop-down, and the program's icon as a Windows icon handle.
 #![allow(unsafe_code)]
 
 use windows_sys::Win32::Foundation::{COLORREF, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DT_NOPREFIX, DrawTextW, FF_DONTCARE, GetStockObject, HBRUSH,
-    HDC, HFONT, HGDIOBJ, HPEN, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID, RoundRect, SelectObject,
-    SetTextColor,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateFontW, CreatePen, CreateSolidBrush,
+    DEFAULT_CHARSET, DEFAULT_PITCH, DT_NOPREFIX, DeleteObject, DrawTextW, FF_DONTCARE,
+    GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID,
+    RoundRect, SelectObject, SetTextColor,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
 
+use crate::icon;
 use hardware_info::win::wide;
 
 /// Scales a 96-DPI length to the given DPI, rounding to nearest.
@@ -77,6 +79,39 @@ pub fn draw_text(dc: HDC, font: HFONT, color: COLORREF, text: &str, rect: &mut R
             rect,
             flags | DT_NOPREFIX,
         );
+    }
+}
+
+/// The program's icon at `size` by `size` pixels, or null if Windows could not
+/// make it. The caller owns it and frees it with `DestroyIcon`.
+pub fn app_icon(size: i32) -> HICON {
+    let Ok(side) = usize::try_from(size) else {
+        return std::ptr::null_mut();
+    };
+    if side == 0 {
+        return std::ptr::null_mut();
+    }
+    let pixels = icon::render(side);
+    // A monochrome mask has one bit per pixel in rows padded to 16 bits. It is
+    // ignored for a color bitmap that carries alpha, but it must exist.
+    let mask = vec![0u8; side.div_ceil(16) * 2 * side];
+    // SAFETY: both buffers cover exactly the bitmaps described: `size` by
+    // `size` pixels of 32 bits, and `size` rows of the mask. The bitmaps are
+    // copied by CreateIconIndirect, so they are deleted straight afterwards.
+    unsafe {
+        let color = CreateBitmap(size, size, 1, 32, pixels.as_ptr().cast());
+        let hole = CreateBitmap(size, size, 1, 1, mask.as_ptr().cast());
+        let info = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: hole,
+            hbmColor: color,
+        };
+        let icon = CreateIconIndirect(&info);
+        DeleteObject(color as HGDIOBJ);
+        DeleteObject(hole as HGDIOBJ);
+        icon
     }
 }
 

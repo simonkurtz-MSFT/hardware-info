@@ -11,8 +11,9 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 
 /// DLLs the executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
-/// `shell32.dll` was added, with the owner's approval, solely for the single
-/// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt.
+/// `shell32.dll` was added, with the owner's approval, for the single
+/// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt, and is
+/// also used by `tray.rs` to show one notification-area icon.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
     "user32.dll",
@@ -187,17 +188,40 @@ fn the_only_process_started_is_this_program_through_the_uac_prompt() {
     assert!(!compact.contains("env::args"));
 }
 
-/// The Shell API surface is large (it can open documents and URLs), so nothing
-/// but the one reviewed import may use it.
+/// The Shell API surface is large (it can open documents and URLs), so only
+/// two reviewed uses of it exist: the single launch in `elevation.rs`, and the
+/// handful of names `tray.rs` needs to draw one notification-area icon. Any
+/// other file, or any other name, fails.
 #[test]
-fn the_only_shell_api_used_is_shell_execute() {
+fn only_reviewed_shell_apis_are_used() {
     const ALLOWED_IMPORT: &str = "use windows_sys::Win32::UI::Shell::ShellExecuteW;";
     let mut files = Vec::new();
     rust_sources(&manifest_dir().join("src"), &mut files);
 
     let mut violations = Vec::new();
     for file in files {
-        for line in read(&file).lines() {
+        let text = read(&file);
+        if is_file_named(&file, TRAY_FILE) {
+            let mut names = shell_imports(&text);
+            names.sort_unstable();
+            let mut allowed = TRAY_SHELL_NAMES.to_vec();
+            allowed.sort_unstable();
+            if names != allowed {
+                violations.push(format!(
+                    "{} imports {names:?}, expected {allowed:?}",
+                    file.display()
+                ));
+            }
+            // One import statement and no use of the Shell path in code.
+            if text.matches("UI::Shell").count() != 1 {
+                violations.push(format!(
+                    "{}: Shell path used outside its import",
+                    file.display()
+                ));
+            }
+            continue;
+        }
+        for line in text.lines() {
             if !line.contains("UI::Shell") {
                 continue;
             }
@@ -210,6 +234,124 @@ fn the_only_shell_api_used_is_shell_execute() {
         violations.is_empty(),
         "unreviewed Shell API: {violations:#?}"
     );
+}
+
+/// The only source file that may talk to the notification area, and the only
+/// names it may import from the Shell: add, version and delete one icon.
+const TRAY_FILE: &str = "tray.rs";
+const TRAY_SHELL_NAMES: &[&str] = &[
+    "NIF_ICON",
+    "NIF_MESSAGE",
+    "NIF_SHOWTIP",
+    "NIF_TIP",
+    "NIM_ADD",
+    "NIM_DELETE",
+    "NIM_SETVERSION",
+    "NIN_SELECT",
+    "NOTIFYICONDATAW",
+    "NOTIFYICON_VERSION_4",
+    "Shell_NotifyIconW",
+];
+
+/// The names a source file imports in `use windows_sys::Win32::UI::Shell::{..};`.
+fn shell_imports(text: &str) -> Vec<&str> {
+    let Some(start) = text.find("UI::Shell::{") else {
+        return Vec::new();
+    };
+    let rest = &text[start + "UI::Shell::{".len()..];
+    let end = rest
+        .find("};")
+        .expect("the import statement ends with `};`");
+    rest[..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn tray_source() -> String {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let modules: Vec<_> = files
+        .iter()
+        .filter(|file| is_file_named(file, TRAY_FILE))
+        .collect();
+    assert_eq!(
+        modules.len(),
+        1,
+        "expected exactly one {TRAY_FILE}: {modules:?}"
+    );
+    read(modules[0])
+}
+
+/// The tray shows one local icon and nothing more: no balloon notifications
+/// (which carry text from the program to the shell's notification center), no
+/// other message than add, version and delete, and one fixed tooltip.
+#[test]
+fn the_tray_only_adds_versions_and_deletes_one_local_icon() {
+    let text = tray_source();
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+
+    // `add` makes three calls and `remove` one.
+    assert_eq!(compact.matches("Shell_NotifyIconW(").count(), 4);
+    assert_eq!(compact.matches("Shell_NotifyIconW(NIM_ADD,").count(), 1);
+    assert_eq!(
+        compact.matches("Shell_NotifyIconW(NIM_SETVERSION,").count(),
+        1
+    );
+    assert_eq!(compact.matches("Shell_NotifyIconW(NIM_DELETE,").count(), 2);
+    for forbidden in [
+        "NIM_MODIFY",
+        "NIM_SETFOCUS",
+        "NIF_INFO",
+        "NIF_GUID",
+        "szInfo",
+        "dwInfoFlags",
+        "hBalloonIcon",
+        "guidItem",
+    ] {
+        assert!(!compact.contains(forbidden), "tray.rs uses `{forbidden}`");
+    }
+    // Events come back only to this program's own window.
+    assert!(compact.contains("data.uCallbackMessage=WM_TRAY;"));
+    assert!(compact.contains("constTIP:&str=\"HardwareInfo\";"));
+}
+
+/// Letting one message past the integrity filter is what lets an elevated
+/// window hear Explorer's "taskbar was recreated" broadcast. It is confined
+/// to that one registered message.
+#[test]
+fn only_the_tray_changes_a_message_filter_and_only_for_the_taskbar_message() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        if is_file_named(&file, TRAY_FILE) {
+            continue;
+        }
+        assert!(
+            !read(&file).contains("ChangeWindowMessageFilter"),
+            "{} changes a message filter",
+            file.display()
+        );
+    }
+
+    let text = tray_source();
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+    // The import plus one call, and no variant other than the `Ex` one.
+    assert_eq!(compact.matches("ChangeWindowMessageFilter").count(), 2);
+    assert_eq!(
+        compact
+            .matches("ChangeWindowMessageFilterEx(hwnd,message,MSGFLT_ALLOW,null_mut())")
+            .count(),
+        1
+    );
+    assert_eq!(compact.matches("RegisterWindowMessageW(").count(), 1);
+    assert_eq!(compact.matches("wide(").count(), 3, "three strings");
+    assert!(compact.contains("letname=wide(\"TaskbarCreated\");"));
 }
 
 /// APIs that write to the registry or the file system. Only the settings

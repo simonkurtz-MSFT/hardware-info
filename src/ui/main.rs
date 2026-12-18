@@ -5,6 +5,7 @@
 // unit tests still run) would otherwise warn about being unused.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod icon;
 mod menu;
 mod settings;
 mod usage;
@@ -20,6 +21,8 @@ mod menu_window;
 mod process;
 #[cfg(windows)]
 mod settings_store;
+#[cfg(windows)]
+mod tray;
 #[cfg(windows)]
 mod window;
 

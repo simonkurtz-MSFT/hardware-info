@@ -29,9 +29,13 @@ diagnostics":
   prompt) to relaunch this same executable elevated, with the `runas` verb, its
   own path and no arguments. `tests/privacy.rs` pins that call and rejects any
   other process launch or Shell API use. Never extend it to run anything else;
+  the one other Shell API use is the notification-area icon behind the "Minimize
+  to" setting: `src/ui/tray.rs` may import only the names that add, set the
+  version of and delete one icon (`Shell_NotifyIconW` and its flags), never show
+  balloon notifications, and `tests/privacy.rs` pins that list;
 - persisting or exporting data beyond what the user explicitly prints. The one
-  owner-approved exception is the window's four settings (refresh interval,
-  temperature unit, theme, run as), saved by `src/ui/settings_store.rs` under
+  owner-approved exception is the window's five settings (refresh interval,
+  temperature unit, theme, run as, minimize to), saved by `src/ui/settings_store.rs` under
   `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
   registry or file write to that file. Never persist readings or device details;
 - reading data that identifies the machine, its parts or its user: serial
@@ -58,8 +62,8 @@ and the changelog.
 - Keep pure logic (conversion, parsing, formatting, layout decisions) in safe,
   platform-independent modules with unit tests. Confine `unsafe` to thin FFI
   layers (`src/lib/win.rs`, the Windows readers in `src/lib/`, and
-  `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs`, `elevation.rs`
-  and `settings_store.rs`), each block with a
+  `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs`, `elevation.rs`,
+  `tray.rs` and `settings_store.rs`), each block with a
   `// SAFETY:` comment (enforced by clippy).
 - Source layout: code both executables need (sensor readers, the data model,
   shared presentation logic) goes in `src/lib/`; code only the window needs goes

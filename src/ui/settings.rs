@@ -167,12 +167,46 @@ impl RunAs {
     }
 }
 
+/// Where the window goes when it is minimized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinimizeTo {
+    /// Stay on the taskbar, as every Windows program does by default.
+    Taskbar,
+    /// Leave the taskbar and wait as an icon in the notification area, which
+    /// brings the window back when clicked.
+    SystemTray,
+}
+
+impl MinimizeTo {
+    pub const ALL: [Self; 2] = [Self::Taskbar, Self::SystemTray];
+
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Taskbar => "Taskbar",
+            Self::SystemTray => "System tray",
+        }
+    }
+
+    /// Saved as the value of `MinimizeToTray`: 1 for yes, 0 for no.
+    fn stored(self) -> u32 {
+        match self {
+            Self::Taskbar => 0,
+            Self::SystemTray => 1,
+        }
+    }
+
+    fn from_stored(value: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.stored() == value)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
     pub refresh: RefreshInterval,
     pub unit: TemperatureUnit,
     pub theme: Theme,
     pub run_as: RunAs,
+    pub minimize_to: MinimizeTo,
 }
 
 impl Default for Settings {
@@ -182,13 +216,14 @@ impl Default for Settings {
             unit: TemperatureUnit::Celsius,
             theme: Theme::System,
             run_as: RunAs::Administrator,
+            minimize_to: MinimizeTo::Taskbar,
         }
     }
 }
 
-/// The numbers a [`Settings`] is stored as: refresh seconds, unit, theme and
-/// run-as choice.
-pub type Stored = (u32, u32, u32, u32);
+/// The numbers a [`Settings`] is stored as: refresh seconds, unit, theme,
+/// run-as choice and minimize-to choice.
+pub type Stored = (u32, u32, u32, u32, u32);
 
 impl Settings {
     pub fn to_stored(self) -> Stored {
@@ -197,6 +232,7 @@ impl Settings {
             self.unit.stored(),
             self.theme.stored(),
             self.run_as.stored(),
+            self.minimize_to.stored(),
         )
     }
 
@@ -208,6 +244,7 @@ impl Settings {
         unit: Option<u32>,
         theme: Option<u32>,
         run_as: Option<u32>,
+        minimize_to: Option<u32>,
     ) -> Self {
         let default = Self::default();
         Self {
@@ -221,6 +258,9 @@ impl Settings {
             run_as: run_as
                 .and_then(RunAs::from_stored)
                 .unwrap_or(default.run_as),
+            minimize_to: minimize_to
+                .and_then(MinimizeTo::from_stored)
+                .unwrap_or(default.minimize_to),
         }
     }
 }
@@ -236,6 +276,7 @@ mod tests {
         assert_eq!(settings.unit, TemperatureUnit::Celsius);
         assert_eq!(settings.theme, Theme::System);
         assert_eq!(settings.run_as, RunAs::Administrator);
+        assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
     }
 
     #[test]
@@ -244,17 +285,20 @@ mod tests {
             for unit in TemperatureUnit::ALL {
                 for theme in Theme::ALL {
                     for run_as in RunAs::ALL {
-                        let settings = Settings {
-                            refresh,
-                            unit,
-                            theme,
-                            run_as,
-                        };
-                        let (r, u, t, a) = settings.to_stored();
-                        assert_eq!(
-                            Settings::from_stored(Some(r), Some(u), Some(t), Some(a)),
-                            settings
-                        );
+                        for minimize_to in MinimizeTo::ALL {
+                            let settings = Settings {
+                                refresh,
+                                unit,
+                                theme,
+                                run_as,
+                                minimize_to,
+                            };
+                            let (r, u, t, a, m) = settings.to_stored();
+                            assert_eq!(
+                                Settings::from_stored(Some(r), Some(u), Some(t), Some(a), Some(m)),
+                                settings
+                            );
+                        }
                     }
                 }
             }
@@ -263,13 +307,14 @@ mod tests {
 
     #[test]
     fn unknown_or_missing_values_fall_back_one_by_one() {
-        let restored = Settings::from_stored(Some(7), Some(1), None, Some(0));
+        let restored = Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1));
         assert_eq!(restored.refresh, RefreshInterval::OneSecond);
         assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
         assert_eq!(restored.theme, Theme::System);
         assert_eq!(restored.run_as, RunAs::StandardUser);
+        assert_eq!(restored.minimize_to, MinimizeTo::SystemTray);
         assert_eq!(
-            Settings::from_stored(None, Some(99), Some(99), Some(99)),
+            Settings::from_stored(None, Some(99), Some(99), Some(99), Some(99)),
             Settings::default()
         );
     }
@@ -289,10 +334,31 @@ mod tests {
     }
 
     #[test]
+    fn minimize_to_is_saved_as_a_yes_or_no_value() {
+        let saved = |minimize_to| {
+            Settings {
+                minimize_to,
+                ..Settings::default()
+            }
+            .to_stored()
+            .4
+        };
+        assert_eq!(saved(MinimizeTo::SystemTray), 1);
+        assert_eq!(saved(MinimizeTo::Taskbar), 0);
+    }
+
+    #[test]
     fn settings_saved_before_run_as_existed_ask_for_administrator() {
-        let restored = Settings::from_stored(Some(2), Some(0), Some(1), None);
+        let restored = Settings::from_stored(Some(2), Some(0), Some(1), None, None);
         assert_eq!(restored.run_as, RunAs::Administrator);
         assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
+    }
+
+    #[test]
+    fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
+        let restored = Settings::from_stored(Some(2), Some(0), Some(1), Some(0), None);
+        assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
+        assert_eq!(restored.run_as, RunAs::StandardUser);
     }
 
     #[test]

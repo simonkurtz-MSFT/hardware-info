@@ -42,8 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged.
 - A **Settings** menu in the window: refresh interval (1, 2 or 5 seconds),
   temperature unit (Celsius or Fahrenheit), theme (match Windows, light or dark)
-  and Reset to defaults. The choices are saved as four values (the three display
-  choices plus the run-as choice below) under
+  and Reset to defaults. The choices are saved as five values (the three display
+  choices plus the run-as and minimize-to choices below) under
   `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
   `tests/privacy.rs` now confines every registry and file write to
   `src/ui/settings_store.rs`; no import allowlist was widened for this.
@@ -63,6 +63,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on hardware. The x64 release executable grew by about 1.5 KB and ARM64 by about
   1.5 KB, and the window now loads `shell32.dll`, which raised its working set by
   roughly 3 MB and its private memory by roughly 0.3 MB on the x64 machine.
+- A **Minimize to** setting (Taskbar by default, or System tray). With System
+  tray, minimizing hides the window and leaves one icon in the notification area:
+  a click restores the window, and a right click offers Show Hardware Info and
+  Exit. The icon exists only while the window is hidden, sampling pauses as for
+  any minimized window, the close button still exits, and if Windows will not
+  show the icon the window stays minimized on the taskbar. If Explorer restarts,
+  the icon is added again. The setting is saved as a fifth value,
+  `MinimizeToTray` (0 or 1), and Reset to defaults removes it with the others.
+  The icon's menu is the standard Windows menu, so it is not dark in the dark
+  theme. Verified with posted messages only on x64; a real click, the icon's look
+  in the notification area, the elevated case and ARM64 have not been run (see
+  the README's verification status).
+- A program icon, used for the window, the taskbar and the tray: a white
+  thermometer on a rounded blue square, drawn from shapes at the size Windows
+  asks for (`src/ui/icon.rs`) rather than stored as a resource, so it adds no
+  file and stays sharp at every display scale.
 - **Processor**, **Memory** and **Mainboard and BIOS** details, in new cards in
   the window and as new sections in the terminal text and new `processor`,
   `memory` and `mainboard` keys in `--json` (existing keys are unchanged). The
@@ -123,9 +139,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A temperature group with no identified sensor (typically CPU, GPU and NPU) is
   left out of the window and the terminal text instead of showing a "no sensor
   identified" line. The explanatory note remains. `--json` is unchanged.
+- The Settings drop-down gained a **Minimize to** group, so it is taller. On a
+  screen too short for it, its rows are squeezed (to at most 70% of their height)
+  so the whole drop-down stays inside the monitor's work area instead of running
+  off the bottom.
 - The "No data at rest" privacy guarantee now reads "No sensor data at rest":
   readings and device details are still never written, and the only thing saved
-  is the four settings above.
+  is the five settings above.
 - The privacy guarantee "No elevation, no drivers" now reads "No kernel drivers,
   and no third-party code", and "No other processes" gained the one narrow
   exception below. Running the terminal tool elevated gave identical output, so
@@ -140,3 +160,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arguments, own path only) and rejects any other process launch or Shell API
   use. No library loading, driver, network access or new crate was added; see
   `docs/privacy.md`.
+- A second, narrow use of the Shell API, for the **Minimize to** tray icon
+  (requested by the owner as a feature; it widens the Shell API allowlist in
+  `tests/privacy.rs`, so the owner should confirm it). `src/ui/tray.rs` may
+  import only the names that add, set the version of and delete one
+  notification-area icon (`Shell_NotifyIconW` with `NIM_ADD`, `NIM_SETVERSION`
+  and `NIM_DELETE`), and the test pins that exact list, the four calls, the fixed
+  "Hardware Info" tooltip and the absence of balloon notifications, which would
+  carry text from the program to the shell. It also calls
+  `ChangeWindowMessageFilterEx` once, for Explorer's `TaskbarCreated` broadcast
+  only, so an elevated window hears it and can add its icon back; another test
+  confines that. No DLL was added (`shell32.dll` and `user32.dll` were already
+  imported, and the import allowlist is unchanged), nothing is launched, loaded
+  or sent, and no other file may use the Shell API.

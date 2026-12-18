@@ -113,6 +113,7 @@ struct Menu {
     colors: Colors,
     dpi: u32,
     width: i32,
+    height: i32,
     /// The highlighted row: under the mouse, or chosen with the keyboard.
     hot: Option<usize>,
     closing: bool,
@@ -189,11 +190,19 @@ pub fn open(
     select_first: bool,
 ) -> HWND {
     let s = |value: i32| gdi::scale(value, dpi);
-    let tops = menu::row_tops(&entries, s);
-    let (width, height) = (s(width), menu::popup_height(&tops, s));
+    let work = work_area_near(anchor);
+    // On a small screen the rows are squeezed so the whole drop-down fits,
+    // rather than running off the bottom of the work area.
+    let natural = menu::popup_height(&menu::row_tops(&entries, s), s);
+    let percent = work.map_or(100, |area| {
+        menu::fit_percent(natural, area.bottom - area.top)
+    });
+    let squeeze = |value: i32| s(value) * percent / 100;
+    let tops = menu::row_tops(&entries, squeeze);
+    let (width, height) = (s(width), menu::popup_height(&tops, squeeze));
 
-    let (x, y) = match work_area_near(anchor) {
-        Some(work) => menu::popup_origin(anchor, width, height, work),
+    let (x, y) = match work {
+        Some(area) => menu::popup_origin(anchor, width, height, area),
         None => anchor,
     };
     let hot = if select_first {
@@ -210,6 +219,7 @@ pub fn open(
         colors,
         dpi,
         width,
+        height,
         hot,
         closing: false,
         objects: None,
@@ -332,10 +342,6 @@ impl Menu {
         }
     }
 
-    fn height(&self) -> i32 {
-        menu::popup_height(&self.tops, |value| gdi::scale(value, self.dpi))
-    }
-
     /// Highlights the row after or before `from` (see [`menu::step`]).
     fn move_highlight(&mut self, hwnd: HWND, from: Option<usize>, forward: bool) -> Next {
         self.hot = menu::step(&self.entries, from, forward);
@@ -407,7 +413,7 @@ unsafe extern "system" fn menu_proc(
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let (x, y) = client_point(lparam);
-            if x < 0 || y < 0 || x >= menu.width || y >= menu.height() {
+            if x < 0 || y < 0 || x >= menu.width || y >= menu.height {
                 Next::Close
             } else {
                 Next::Nothing
