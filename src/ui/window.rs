@@ -55,7 +55,9 @@ use hardware_info::system;
 use hardware_info::win::wide;
 
 use crate::elevation;
-use crate::gdi::{app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale};
+use crate::gdi::{
+    DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
+};
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::process::ProcessMeter;
@@ -139,7 +141,7 @@ struct Resources {
     border: HBRUSH,
     border_pen: HPEN,
     accent: HBRUSH,
-    glyph_pen: HPEN,
+    icons: DashboardIcons,
     track: HBRUSH,
     cool: HBRUSH,
     warm: HBRUSH,
@@ -156,9 +158,9 @@ impl Resources {
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
-            border_pen: pen(palette.border, 1),
+            border_pen: pen(palette.border),
             accent: brush(palette.accent),
-            glyph_pen: pen(palette.accent, (dpi as i32 * 3 + 96) / 192),
+            icons: DashboardIcons::new(dpi),
             track: brush(palette.track),
             cool: brush(palette.cool),
             warm: brush(palette.warm),
@@ -186,7 +188,6 @@ impl Drop for Resources {
             self.card,
             self.border,
             self.border_pen,
-            self.glyph_pen,
             self.accent,
             self.track,
             self.cool,
@@ -1287,14 +1288,7 @@ impl Dashboard<'_> {
         };
         if bounds.bottom > 0 && bounds.top < p.visible_height {
             p.card(&bounds, r, s(16));
-            crate::gdi::card_glyph(
-                p.dc,
-                card,
-                header.left,
-                header.top + s(4),
-                s(22),
-                r.glyph_pen,
-            );
+            r.icons.card(p.dc, card, header.left, header.top + s(3));
             let mut title = RECT {
                 left: header.left + s(32),
                 ..header
@@ -1318,20 +1312,16 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(card) || self.hints.open == Some(card) {
                 fill_rounded(p.dc, &rect(button), r.track, s(10));
             }
-            let mut circle = RECT {
-                left: button.left + s(5),
-                right: button.left + s(25),
-                top: button.top + s(5),
-                bottom: button.top + s(25),
-            };
-            fill_rounded(p.dc, &circle, r.accent, s(20));
-            p.text(
-                r.group,
-                colors.card,
-                "i",
-                &mut circle,
-                SINGLE_LINE | DT_CENTER,
-            );
+            if !r.icons.info(p.dc, button.left + s(3), button.top + s(3)) {
+                // Keep the button visible even if Windows runs out of icon handles.
+                p.text(
+                    r.group,
+                    colors.accent,
+                    "i",
+                    &mut rect(button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            }
         }
         RECT {
             top: bounds.top + s(42),

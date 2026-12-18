@@ -9,9 +9,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID,
     RoundRect, SelectObject, SetTextColor,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, HICON, ICONINFO};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CreateIconIndirect, DI_NORMAL, DestroyIcon, DrawIconEx, HICON, ICONINFO,
+};
 
-use crate::icon;
+use crate::{glyph, icon, view::Card};
 use hardware_info::win::wide;
 
 /// Scales a 96-DPI length to the given DPI, rounding to nearest.
@@ -47,104 +49,69 @@ pub fn brush(color: COLORREF) -> HBRUSH {
     unsafe { CreateSolidBrush(color) }
 }
 
-pub fn pen(color: COLORREF, width: i32) -> HPEN {
+pub fn pen(color: COLORREF) -> HPEN {
     // SAFETY: plain value arguments.
-    unsafe { CreatePen(PS_SOLID, width, color) }
+    unsafe { CreatePen(PS_SOLID, 1, color) }
 }
 
-/// Small vector glyphs in a 24-unit square. All cards share one GDI pen.
-pub fn card_glyph(dc: HDC, card: crate::view::Card, x: i32, y: i32, size: i32, stroke: HPEN) {
-    use crate::view::Card;
-    use windows_sys::Win32::Graphics::Gdi::{Ellipse, LineTo, MoveToEx, NULL_BRUSH};
+/// The eight small icons are created with the other DPI-dependent resources,
+/// never while painting or sampling.
+pub struct DashboardIcons {
+    cards: [HICON; glyph::CARDS.len()],
+    info: HICON,
+    size: i32,
+}
 
-    let sx = |v: i32| x + (v * size + 12) / 24;
-    let sy = |v: i32| y + (v * size + 12) / 24;
-    // SAFETY: the DC and pen are live and the prior selections are restored below.
-    let (old_pen, old_brush) = unsafe {
-        (
-            SelectObject(dc, stroke),
-            SelectObject(dc, GetStockObject(NULL_BRUSH)),
-        )
-    };
-    let path = |points: &[(i32, i32)]| {
-        // SAFETY: these calls draw at integer coordinates in the current DC.
-        unsafe {
-            MoveToEx(dc, sx(points[0].0), sy(points[0].1), std::ptr::null_mut());
-            for &(px, py) in &points[1..] {
-                LineTo(dc, sx(px), sy(py));
-            }
+impl DashboardIcons {
+    pub fn new(dpi: u32) -> Self {
+        let size = scale(24, dpi);
+        let make = |data| icon_from_pixels(size, &glyph::render(data, size as usize));
+        let mut cards = [std::ptr::null_mut(); glyph::CARDS.len()];
+        for (card, data) in glyph::CARDS {
+            cards[card as usize] = make(data);
         }
-    };
-    let frame = |l, t, r, b| path(&[(l, t), (r, t), (r, b), (l, b), (l, t)]);
-    match card {
-        Card::System => {
-            frame(2, 4, 22, 17);
-            path(&[(12, 17), (12, 21)]);
-            path(&[(7, 21), (17, 21)]);
-        }
-        Card::Temperatures => {
-            path(&[
-                (7, 14),
-                (7, 4),
-                (9, 2),
-                (11, 2),
-                (13, 4),
-                (13, 14),
-                (15, 16),
-                (15, 19),
-                (12, 22),
-                (8, 22),
-                (5, 19),
-                (5, 16),
-                (7, 14),
-            ]);
-            path(&[(10, 9), (10, 19)]);
-            for t in [5, 10] {
-                path(&[(16, t), (20, t)]);
-            }
-        }
-        Card::Fans => {
-            let mut blade = [(11, 10), (8, 6), (9, 3), (14, 2), (16, 4), (13, 10)];
-            for _ in 0..4 {
-                path(&blade);
-                blade = blade.map(|(x, y)| (24 - y, x));
-            }
-            // SAFETY: draws the hub into the same DC with a stock hollow brush.
-            unsafe { Ellipse(dc, sx(9), sy(9), sx(15) + 1, sy(15) + 1) };
-        }
-        Card::Processor => {
-            frame(5, 5, 19, 19);
-            frame(9, 9, 15, 15);
-            for p in [8, 12, 16] {
-                for (a, b) in [(2, 5), (19, 22)] {
-                    path(&[(p, a), (p, b)]);
-                    path(&[(a, p), (b, p)]);
-                }
-            }
-        }
-        Card::Memory => {
-            frame(2, 6, 22, 17);
-            for p in [6, 10, 14, 18] {
-                path(&[(p, 9), (p, 14)]);
-                path(&[(p, 17), (p, 20)]);
-            }
-        }
-        Card::Mainboard => {
-            frame(3, 3, 21, 21);
-            frame(7, 7, 12, 12);
-            path(&[(17, 7), (17, 13)]);
-            path(&[(7, 17), (17, 17)]);
-        }
-        Card::App => {
-            frame(2, 4, 22, 20);
-            path(&[(2, 8), (22, 8)]);
-            path(&[(5, 14), (9, 14), (11, 11), (14, 17), (16, 14), (20, 14)]);
+        Self {
+            cards,
+            info: make(glyph::INFO),
+            size,
         }
     }
-    // SAFETY: restore the original GDI objects before the caller reuses the DC.
-    unsafe {
-        SelectObject(dc, old_pen);
-        SelectObject(dc, old_brush);
+
+    pub fn card(&self, dc: HDC, card: Card, x: i32, y: i32) {
+        self.draw(dc, self.cards[card as usize], x, y);
+    }
+
+    pub fn info(&self, dc: HDC, x: i32, y: i32) -> bool {
+        self.draw(dc, self.info, x, y)
+    }
+
+    fn draw(&self, dc: HDC, icon: HICON, x: i32, y: i32) -> bool {
+        // SAFETY: the paint pass owns the DC and the icon belongs to this cache.
+        !icon.is_null()
+            && unsafe {
+                DrawIconEx(
+                    dc,
+                    x,
+                    y,
+                    icon,
+                    self.size,
+                    self.size,
+                    0,
+                    std::ptr::null_mut(),
+                    DI_NORMAL,
+                ) != 0
+            }
+    }
+}
+
+impl Drop for DashboardIcons {
+    fn drop(&mut self) {
+        for icon in self.cards.into_iter().chain([self.info]) {
+            if !icon.is_null() {
+                // SAFETY: each non-shared icon is owned by this cache and destroyed once.
+                unsafe { DestroyIcon(icon) };
+            }
+        }
     }
 }
 
@@ -187,7 +154,12 @@ pub fn app_icon(size: i32) -> HICON {
     if side == 0 {
         return std::ptr::null_mut();
     }
-    let pixels = icon::render(side);
+    icon_from_pixels(size, &icon::render(side))
+}
+
+fn icon_from_pixels(size: i32, pixels: &[u32]) -> HICON {
+    let side = size as usize;
+    assert!(size > 0 && pixels.len() == side * side);
     // A monochrome mask has one bit per pixel in rows padded to 16 bits. It is
     // ignored for a color bitmap that carries alpha, but it must exist.
     let mask = vec![0u8; side.div_ceil(16) * 2 * side];

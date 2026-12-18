@@ -241,6 +241,13 @@ Windows layers (`win.rs`, the sensor and hardware readers, `window.rs`, `menu_wi
 `gdi.rs`, `process.rs`, `elevation.rs`, `tray.rs` and `settings_store.rs`), each block with a
 `SAFETY` comment.
 
+The dashboard icons are original SVGs in `src/ui/icons/`. `build.rs` accepts
+only the existing 48-unit view box and one solid rounded rectangle per line,
+with attributes in the order shown in the files. It embeds the layers in the
+window executable. `glyph.rs` smooths the edges at the display's scale, and
+`gdi.rs` caches the icons rather than redrawing the shapes on every refresh.
+No SVG library, external asset or network request is needed at runtime.
+
 Project conventions, including the privacy rules every change must respect, are
 in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes are
 recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the shared
