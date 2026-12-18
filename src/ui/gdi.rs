@@ -47,9 +47,105 @@ pub fn brush(color: COLORREF) -> HBRUSH {
     unsafe { CreateSolidBrush(color) }
 }
 
-pub fn pen(color: COLORREF) -> HPEN {
+pub fn pen(color: COLORREF, width: i32) -> HPEN {
     // SAFETY: plain value arguments.
-    unsafe { CreatePen(PS_SOLID, 1, color) }
+    unsafe { CreatePen(PS_SOLID, width, color) }
+}
+
+/// Small vector glyphs in a 24-unit square. All cards share one GDI pen.
+pub fn card_glyph(dc: HDC, card: crate::view::Card, x: i32, y: i32, size: i32, stroke: HPEN) {
+    use crate::view::Card;
+    use windows_sys::Win32::Graphics::Gdi::{Ellipse, LineTo, MoveToEx, NULL_BRUSH};
+
+    let sx = |v: i32| x + (v * size + 12) / 24;
+    let sy = |v: i32| y + (v * size + 12) / 24;
+    // SAFETY: the DC and pen are live and the prior selections are restored below.
+    let (old_pen, old_brush) = unsafe {
+        (
+            SelectObject(dc, stroke),
+            SelectObject(dc, GetStockObject(NULL_BRUSH)),
+        )
+    };
+    let path = |points: &[(i32, i32)]| {
+        // SAFETY: these calls draw at integer coordinates in the current DC.
+        unsafe {
+            MoveToEx(dc, sx(points[0].0), sy(points[0].1), std::ptr::null_mut());
+            for &(px, py) in &points[1..] {
+                LineTo(dc, sx(px), sy(py));
+            }
+        }
+    };
+    let frame = |l, t, r, b| path(&[(l, t), (r, t), (r, b), (l, b), (l, t)]);
+    match card {
+        Card::System => {
+            frame(2, 4, 22, 17);
+            path(&[(12, 17), (12, 21)]);
+            path(&[(7, 21), (17, 21)]);
+        }
+        Card::Temperatures => {
+            path(&[
+                (7, 14),
+                (7, 4),
+                (9, 2),
+                (11, 2),
+                (13, 4),
+                (13, 14),
+                (15, 16),
+                (15, 19),
+                (12, 22),
+                (8, 22),
+                (5, 19),
+                (5, 16),
+                (7, 14),
+            ]);
+            path(&[(10, 9), (10, 19)]);
+            for t in [5, 10] {
+                path(&[(16, t), (20, t)]);
+            }
+        }
+        Card::Fans => {
+            let mut blade = [(11, 10), (8, 6), (9, 3), (14, 2), (16, 4), (13, 10)];
+            for _ in 0..4 {
+                path(&blade);
+                blade = blade.map(|(x, y)| (24 - y, x));
+            }
+            // SAFETY: draws the hub into the same DC with a stock hollow brush.
+            unsafe { Ellipse(dc, sx(9), sy(9), sx(15) + 1, sy(15) + 1) };
+        }
+        Card::Processor => {
+            frame(5, 5, 19, 19);
+            frame(9, 9, 15, 15);
+            for p in [8, 12, 16] {
+                for (a, b) in [(2, 5), (19, 22)] {
+                    path(&[(p, a), (p, b)]);
+                    path(&[(a, p), (b, p)]);
+                }
+            }
+        }
+        Card::Memory => {
+            frame(2, 6, 22, 17);
+            for p in [6, 10, 14, 18] {
+                path(&[(p, 9), (p, 14)]);
+                path(&[(p, 17), (p, 20)]);
+            }
+        }
+        Card::Mainboard => {
+            frame(3, 3, 21, 21);
+            frame(7, 7, 12, 12);
+            path(&[(17, 7), (17, 13)]);
+            path(&[(7, 17), (17, 17)]);
+        }
+        Card::App => {
+            frame(2, 4, 22, 20);
+            path(&[(2, 8), (22, 8)]);
+            path(&[(5, 14), (9, 14), (11, 11), (14, 17), (16, 14), (20, 14)]);
+        }
+    }
+    // SAFETY: restore the original GDI objects before the caller reuses the DC.
+    unsafe {
+        SelectObject(dc, old_pen);
+        SelectObject(dc, old_brush);
+    }
 }
 
 /// The client position carried by a mouse message's `lparam`.

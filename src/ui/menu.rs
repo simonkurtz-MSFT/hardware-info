@@ -325,8 +325,53 @@ pub fn popup_origin(anchor: (i32, i32), width: i32, height: i32, work: Area) -> 
     )
 }
 
+/// When clamping would cover the bar items, flip above them or move beside
+/// them so both items remain reachable even with a tall Settings menu.
+pub fn clear_bar(origin: (i32, i32), width: i32, height: i32, bar: Area, work: Area) -> (i32, i32) {
+    let (x, y) = origin;
+    if y >= bar.bottom || y + height <= bar.top || x >= bar.right || x + width <= bar.left {
+        return origin;
+    }
+    if bar.top - height >= work.top {
+        (x, bar.top - height)
+    } else if bar.right + width <= work.right {
+        (bar.right, y)
+    } else if bar.left - width >= work.left {
+        (bar.left - width, y)
+    } else {
+        origin
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn menus_keep_both_bar_items_reachable_near_the_bottom_or_on_a_short_screen() {
+        let work = Area {
+            left: -1200,
+            top: 0,
+            right: 0,
+            bottom: 720,
+        };
+        let bar = Area {
+            left: -260,
+            top: 490,
+            right: -80,
+            bottom: 526,
+        };
+        for height in [120, 310, 680] {
+            let origin = popup_origin((bar.left, bar.bottom), 280, height, work);
+            let (x, y) = clear_bar(origin, 280, height, bar, work);
+            assert!(
+                x >= work.left
+                    && x + 280 <= work.right
+                    && y >= work.top
+                    && y + height <= work.bottom
+            );
+            assert!(y >= bar.bottom || y + height <= bar.top || x + 280 <= bar.left);
+        }
+    }
+
     use super::*;
     use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
 

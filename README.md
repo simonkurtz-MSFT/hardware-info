@@ -124,6 +124,13 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 
 ## Using the window
 
+The dashboard opens in two columns when space permits and stacks the cards
+when narrowed. Click a blue **i** beside a heading for details such as fan
+reading limitations, temperature grouping or memory accounting. Click it
+again, click outside the popup or press Escape to close it. Tab and Shift+Tab
+move between information buttons; Enter or Space toggles the selected note.
+You can switch between Settings and About with a single click.
+
 - It refreshes every second by default, follows the Windows light/dark setting,
   and scales with your display DPI. The **Settings** menu in the bar across the
   top (click it, or press F10 or Alt+S) changes those: the refresh interval
@@ -179,14 +186,21 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 - The "This app" card shows Hardware Info's own CPU use (as a share of the whole
   machine, like Task Manager) and, on one line, three memory figures in the order
   **Private / Shared / Total** (for example `5.4 MB / 15.2 MB / 20.6 MB`), all
-  measured in RAM right now: **Private** is memory only this app uses (what Task
-  Manager's Memory column shows), **Shared** is Windows code that other programs
-  use too, and **Total** is private plus shared. CPU reads "measuring" for the
+  measured in RAM right now: **Private** is memory only this app uses (like Task
+  Manager's Memory column), **Shared** is memory other programs can also use,
+  and **Total** is private plus shared. CPU reads "measuring" for the
   first second and after the window is restored from minimized.
 - Sampling pauses while the window is minimized, so an idle window costs almost
   nothing.
 
 ## Verification status
+
+The two-column dashboard and information popups were rendered off-screen on
+x64 with synthetic readings, in both themes and at display scales from 100%
+to 200%. Switching menus in both directions was exercised with simulated
+mouse messages on hidden windows, not a physical mouse. The window measurements
+and screenshots described below predate this layout. ARM64 was cross-built,
+not run.
 
 | Area                                         | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

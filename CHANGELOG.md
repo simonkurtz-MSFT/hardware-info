@@ -152,6 +152,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The app installs no drivers and loads no vendor libraries. The existing
   administrator option can now enable a read-only Surface Serial Hub query.
   The process-launch policy still has only the UAC exception below.
+- The dashboard uses two columns when wide and one when narrow. Native GDI
+  icons identify the cards; blue information buttons open contextual notes
+  without taking space from readings. Terminal output is unchanged.
+
+### Fixed
+
+- Clicking Settings or About while the other menu is open switches directly
+  to the selected menu instead of consuming the first click.
 
 ### Security
 

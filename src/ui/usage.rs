@@ -81,11 +81,9 @@ pub fn format_memory(usage: &ProcessUsage) -> String {
     )
 }
 
-/// Shown under the memory row so the three figures cannot be mistaken for one
-/// another, or for the totals other tools report.
-pub const MEMORY_NOTE: &str = "All three are what is in RAM right now. Private is memory only \
-     this app uses, which Task Manager shows as Memory. Shared is Windows code \
-     that other programs use too. Total is private plus shared.";
+/// Working-set explanation for the This app information button.
+pub const MEMORY_NOTE: &str = "Private is RAM used only by this app, like Task Manager's \
+     Memory column. Shared is RAM that other apps can also use. Total is private plus shared.";
 
 /// Rows describing this program itself: the rights it runs with, then its own
 /// resource use (or `n/a` rows when that could not be read).

@@ -27,8 +27,8 @@ use windows_sys::Win32::UI::HiDpi::{
     GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_F1, VK_F10, VK_HOME, VK_NEXT,
-    VK_PRIOR, VK_UP,
+    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
+    VK_F10, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -45,9 +45,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
-use hardware_info::model::{Group, Snapshot, SystemInfo};
+use hardware_info::model::{Snapshot, SystemInfo};
 use hardware_info::report::{
-    detail_sections, fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
+    PLACEHOLDER_NOTE, Row, fan_explanation, format_rpm, group_explanation, mainboard_rows,
+    memory_rows, processor_rows, system_rows, visible_groups,
 };
 use hardware_info::sampler::Sampler;
 use hardware_info::system;
@@ -62,7 +63,10 @@ use crate::settings::{MinimizeTo, Settings};
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_NOTE, ProcessUsage, process_rows};
-use crate::view::{Area, Heat, bar_fraction, centered_origin, format_temperature, heat};
+use crate::view::{
+    Area, Card, Columns, Heat, Hint, Hints, bar_fraction, centered_origin, format_temperature,
+    heat, hint_area,
+};
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
 /// Posted to itself when the window is minimized, so that hiding it to the
@@ -71,8 +75,8 @@ const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
-/// this size and then fitted to its content, see `fit_window`.
-const START_WIDTH: i32 = 520;
+/// this size and then fitted to its content, see `initial_placement`.
+const START_WIDTH: i32 = 980;
 const START_HEIGHT: i32 = 760;
 const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
@@ -92,12 +96,14 @@ struct Palette {
     text: COLORREF,
     muted: COLORREF,
     track: COLORREF,
+    accent: COLORREF,
     cool: COLORREF,
     warm: COLORREF,
     hot: COLORREF,
 }
 
 const LIGHT: Palette = Palette {
+    accent: rgb(0x00, 0x64, 0xB0),
     background: rgb(0xF3, 0xF3, 0xF3),
     card: rgb(0xFF, 0xFF, 0xFF),
     border: rgb(0xE0, 0xE0, 0xE0),
@@ -110,6 +116,7 @@ const LIGHT: Palette = Palette {
 };
 
 const DARK: Palette = Palette {
+    accent: rgb(0x74, 0xC3, 0xFF),
     background: rgb(0x20, 0x20, 0x20),
     card: rgb(0x2B, 0x2B, 0x2B),
     border: rgb(0x3D, 0x3D, 0x3D),
@@ -131,6 +138,8 @@ struct Resources {
     card: HBRUSH,
     border: HBRUSH,
     border_pen: HPEN,
+    accent: HBRUSH,
+    glyph_pen: HPEN,
     track: HBRUSH,
     cool: HBRUSH,
     warm: HBRUSH,
@@ -147,7 +156,9 @@ impl Resources {
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
-            border_pen: pen(palette.border),
+            border_pen: pen(palette.border, 1),
+            accent: brush(palette.accent),
+            glyph_pen: pen(palette.accent, (dpi as i32 * 3 + 96) / 192),
             track: brush(palette.track),
             cool: brush(palette.cool),
             warm: brush(palette.warm),
@@ -175,6 +186,8 @@ impl Drop for Resources {
             self.card,
             self.border,
             self.border_pen,
+            self.glyph_pen,
+            self.accent,
             self.track,
             self.cool,
             self.warm,
@@ -214,6 +227,7 @@ struct App {
     dark: bool,
     dpi: u32,
     resources: Option<Resources>,
+    hints: Hints,
     scroll: i32,
     content_height: i32,
     /// Top and bottom, in content coordinates, of the cards that show live
@@ -283,6 +297,7 @@ pub fn run() -> i32 {
         dark,
         dpi: 96,
         resources: None,
+        hints: Hints::default(),
         scroll: 0,
         content_height: 0,
         live_span: Cell::new((0, 0)),
@@ -464,6 +479,8 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
     let Some(app) = app_from_window(hwnd) else {
         return;
     };
+    app.hints.dismiss();
+    app.bar_hot = None;
     if !app.menu_popup.is_null() {
         let was_open = app.open_menu;
         menu_window::close(app.menu_popup);
@@ -629,6 +646,7 @@ fn measure_content(app: &App, width: i32) -> i32 {
                 bottom: 1,
             },
             app,
+            &mut Hints::default(),
         );
         DeleteDC(dc);
         height
@@ -662,19 +680,18 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
         bottom: screen_height,
     };
 
-    let client_width = scale(START_WIDTH, dpi);
-    let content = measure_content(app, client_width);
+    let design_width = scale(START_WIDTH, dpi);
 
     // What the frame and title bar add around a client area.
     let mut frame = RECT {
         left: 0,
         top: 0,
-        right: client_width,
+        right: design_width,
         bottom: 0,
     };
     // SAFETY: `frame` is a valid in/out RECT.
     unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) };
-    let extra_width = frame.right - frame.left - client_width;
+    let extra_width = frame.right - frame.left - design_width;
     let extra_height = frame.bottom - frame.top;
 
     let min_client = scale(MIN_HEIGHT, dpi);
@@ -683,17 +700,24 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
     } else {
         scale(START_HEIGHT, dpi)
     };
-    let client_height = content.clamp(min_client, max_client);
-
-    // The scroll bar takes width from the client area, which the frame
-    // calculation does not include, so add it when the content will scroll.
-    let scroll_bar = if content > client_height {
-        // SAFETY: plain query with no pointer arguments.
-        unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) }
+    let work_width = if work.right > work.left {
+        work.right - work.left
     } else {
-        0
+        screen_width
     };
-    let width = client_width + extra_width + scroll_bar;
+    let client_width = design_width.min((work_width - extra_width).max(1));
+    let mut content = measure_content(app, client_width);
+    let mut width = client_width + extra_width;
+    if content > max_client {
+        // SAFETY: plain query with no pointer arguments.
+        let bar = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) };
+        width = (width + bar).min(work_width);
+        let actual_width = width - extra_width - bar;
+        if actual_width < client_width {
+            content = measure_content(app, actual_width);
+        }
+    }
+    let client_height = content.clamp(min_client, max_client);
     let height = client_height + extra_height;
     let work_area = Area {
         left: work.left,
@@ -827,6 +851,8 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_SIZE => {
+            app.hints.dismiss();
+            app.hints.buttons.clear();
             menu_window::close(app.menu_popup);
             let minimized = wparam == SIZE_MINIMIZED as usize;
             app.shared.paused.store(minimized, Ordering::Relaxed);
@@ -904,6 +930,12 @@ unsafe extern "system" fn window_proc(
             let (x, y) = client_point(lparam);
             if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
                 toggle_menu(hwnd, menu, false);
+            } else if y >= scale(menu::BAR_HEIGHT, app.dpi) {
+                if app.hints.click(x, y) {
+                    invalidate(hwnd);
+                }
+            } else if app.hints.dismiss() {
+                invalidate(hwnd);
             }
             0
         }
@@ -938,12 +970,18 @@ unsafe extern "system" fn window_proc(
         }
         WM_ACTIVATE => {
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+                if app.hints.dismiss() {
+                    invalidate(hwnd);
+                }
                 menu_window::close(app.menu_popup);
             }
             // SAFETY: default handling for everything the window does on activation.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_CANCELMODE => {
+            if app.hints.dismiss() {
+                invalidate(hwnd);
+            }
             menu_window::close(app.menu_popup);
             // SAFETY: default handling.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
@@ -1015,6 +1053,29 @@ unsafe extern "system" fn window_proc(
             let page = client_height(hwnd) * 9 / 10;
             let line = scale(48, app.dpi);
             match wparam as u16 {
+                VK_TAB => {
+                    // SAFETY: reads only the Shift modifier for this keyboard event.
+                    let backwards = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+                    if let Some(button) = app.hints.tab(backwards) {
+                        let top = scale(menu::BAR_HEIGHT + 8, app.dpi);
+                        let bottom = client_height(hwnd) - scale(8, app.dpi);
+                        let delta = (button.top - top).min(0) + (button.bottom - bottom).max(0);
+                        let focused = app.hints.focused;
+                        scroll_by(hwnd, app, delta);
+                        app.hints.focused = focused;
+                        invalidate(hwnd);
+                    }
+                }
+                VK_RETURN | VK_SPACE if app.hints.focused.is_some() => {
+                    app.hints.open = if app.hints.open.is_some() {
+                        None
+                    } else {
+                        app.hints.focused
+                    };
+                    app.hints.popup = None;
+                    invalidate(hwnd);
+                }
+                VK_ESCAPE if app.hints.dismiss() => invalidate(hwnd),
                 VK_UP => scroll_by(hwnd, app, -line),
                 VK_DOWN => scroll_by(hwnd, app, line),
                 VK_PRIOR => scroll_by(hwnd, app, -page),
@@ -1086,6 +1147,11 @@ fn scroll_by(hwnd: HWND, app: &mut App, delta: i32) {
     app.scroll += delta;
     clamp_scroll(hwnd, app);
     if app.scroll != before {
+        app.hints.dismiss();
+        for hint in &mut app.hints.buttons {
+            hint.button.top += before - app.scroll;
+            hint.button.bottom += before - app.scroll;
+        }
         invalidate(hwnd);
     }
 }
@@ -1113,13 +1179,20 @@ fn paint(hwnd: HWND, app: &mut App) {
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let previous = SelectObject(memory, bitmap as HGDIOBJ);
 
-            app.content_height = draw(memory, client, app);
+            let mut hints = std::mem::take(&mut app.hints);
+            app.content_height = draw(memory, client, app, &mut hints);
+            let old_scroll = app.scroll;
+            clamp_scroll(hwnd, app);
+            if old_scroll != app.scroll {
+                hints.dismiss();
+                draw(memory, client, app, &mut hints);
+            }
+            app.hints = hints;
             BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
             SelectObject(memory, previous);
             DeleteObject(bitmap as HGDIOBJ);
             DeleteDC(memory);
         }
-        clamp_scroll(hwnd, app);
     }
 
     // SAFETY: matches the BeginPaint above.
@@ -1183,9 +1256,207 @@ impl Painter {
 
 const SINGLE_LINE: u32 = DT_SINGLELINE | DT_VCENTER;
 
+struct Dashboard<'a> {
+    painter: &'a Painter,
+    resources: &'a Resources,
+    palette: &'a Palette,
+    dpi: u32,
+    columns: Columns,
+    hints: &'a mut Hints,
+}
+
+fn rect(area: Area) -> RECT {
+    RECT {
+        left: area.left,
+        top: area.top,
+        right: area.right,
+        bottom: area.bottom,
+    }
+}
+
+impl Dashboard<'_> {
+    fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
+        let s = |v| scale(v, self.dpi);
+        let (p, r, colors) = (self.painter, self.resources, self.palette);
+        let bounds = rect(self.columns.place(card, s(42) + height + s(10)));
+        let header = RECT {
+            left: bounds.left + s(16),
+            right: bounds.right - s(16),
+            top: bounds.top + s(8),
+            bottom: bounds.top + s(38),
+        };
+        if bounds.bottom > 0 && bounds.top < p.visible_height {
+            p.card(&bounds, r, s(16));
+            crate::gdi::card_glyph(
+                p.dc,
+                card,
+                header.left,
+                header.top + s(4),
+                s(22),
+                r.glyph_pen,
+            );
+            let mut title = RECT {
+                left: header.left + s(32),
+                ..header
+            };
+            p.text(
+                r.heading,
+                colors.text,
+                card.title(),
+                &mut title,
+                SINGLE_LINE,
+            );
+        }
+        if let Some(text) = note {
+            let button = Area {
+                left: header.right - s(26),
+                right: header.right + s(4),
+                top: header.top,
+                bottom: header.bottom,
+            };
+            self.hints.buttons.push(Hint { card, button, text });
+            if self.hints.focused == Some(card) || self.hints.open == Some(card) {
+                fill_rounded(p.dc, &rect(button), r.track, s(10));
+            }
+            let mut circle = RECT {
+                left: button.left + s(5),
+                right: button.left + s(25),
+                top: button.top + s(5),
+                bottom: button.top + s(25),
+            };
+            fill_rounded(p.dc, &circle, r.accent, s(20));
+            p.text(
+                r.group,
+                colors.card,
+                "i",
+                &mut circle,
+                SINGLE_LINE | DT_CENTER,
+            );
+        }
+        RECT {
+            top: bounds.top + s(42),
+            bottom: bounds.bottom - s(10),
+            ..header
+        }
+    }
+
+    fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> RECT {
+        let dpi = self.dpi;
+        let s = |v| scale(v, dpi);
+        let p = self.painter;
+        let width = self.columns.width - 2 * s(16);
+        let font = if card == Card::App && width < s(344) {
+            self.resources.small
+        } else {
+            self.resources.body
+        };
+        let label_width = match card {
+            Card::System => s(100),
+            Card::App => {
+                let mut label = RECT::default();
+                p.text(
+                    font,
+                    0,
+                    crate::usage::MEMORY_LABEL,
+                    &mut label,
+                    DT_SINGLELINE | DT_CALCRECT,
+                );
+                label.right + s(6)
+            }
+            _ => s(124),
+        };
+        let heights: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let wrapped = p.wrapped_height(font, &row.value, width - label_width);
+                (wrapped + s(6)).max(s(26))
+            })
+            .collect();
+        let body = self.start(card, heights.iter().sum(), note);
+        let mut top = body.top;
+        for (row, height) in rows.iter().zip(heights) {
+            let mut label = RECT {
+                top: top + s(3),
+                right: body.left + label_width - s(6),
+                bottom: top + height,
+                ..body
+            };
+            let mut value = RECT {
+                left: body.left + label_width,
+                right: body.right,
+                ..label
+            };
+            p.text(
+                font,
+                self.palette.muted,
+                row.label,
+                &mut label,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            let color = if row.missing {
+                self.palette.muted
+            } else {
+                self.palette.text
+            };
+            let align = if card == Card::App { DT_RIGHT } else { 0 };
+            p.text(font, color, &row.value, &mut value, DT_WORDBREAK | align);
+            top += height;
+        }
+        body
+    }
+
+    fn popup(&mut self, client: RECT) {
+        let s = |v| scale(v, self.dpi);
+        let (p, r) = (self.painter, self.resources);
+        let Some(card) = self.hints.open.or(self.hints.focused) else {
+            return;
+        };
+        let bounds = Area {
+            left: s(8),
+            top: s(menu::BAR_HEIGHT),
+            right: client.right - s(8),
+            bottom: client.bottom - s(4),
+        };
+        let Some(hint) = self.hints.buttons.iter().find(|h| {
+            h.card == card && h.button.bottom > bounds.top && h.button.top < client.bottom
+        }) else {
+            self.hints.dismiss();
+            return;
+        };
+        if self.hints.open.is_none() {
+            return;
+        }
+        let pad = s(14);
+        let area = hint_area(hint.button, bounds, s(356), s(4), |width| {
+            p.wrapped_height(r.body, hint.text, width - 2 * pad) + 2 * pad
+        });
+        self.hints.popup = Some(area);
+        let mut box_rect = rect(area);
+        fill_rounded(p.dc, &box_rect, r.accent, s(14));
+        box_rect.left += s(1);
+        box_rect.right -= s(1);
+        box_rect.top += s(1);
+        box_rect.bottom -= s(1);
+        fill_rounded(p.dc, &box_rect, r.card, s(12));
+        let mut text = RECT {
+            left: area.left + pad,
+            top: area.top + pad,
+            right: area.right - pad,
+            bottom: area.bottom - pad,
+        };
+        p.text(
+            r.body,
+            self.palette.text,
+            hint.text,
+            &mut text,
+            DT_WORDBREAK,
+        );
+    }
+}
+
 /// Draws the whole view into `dc` and returns the full content height
 /// (independent of the current scroll offset).
-fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
+fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     let Some(resources) = app.resources.as_ref() else {
         return 0;
     };
@@ -1200,136 +1471,91 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     painter.fill(&client, resources.background);
 
-    let margin = s(20);
+    let margin = s(16);
     let left = margin;
     let right = (client.right - margin).max(left + s(100));
-    let inner_pad = s(16);
-    let inner_left = left + inner_pad;
-    let inner_right = (right - inner_pad).max(inner_left + s(60));
-    let row_height = s(32);
-    // The content starts below the menu bar, which stays put while it scrolls.
     let bar_height = s(menu::BAR_HEIGHT);
-    let mut y = bar_height + margin - app.scroll;
-
-    // System card.
-    let rows = system_rows(&app.info);
-    let system_row_height = s(26);
-    let card_height = inner_pad + rows.len() as i32 * system_row_height + inner_pad - s(6);
-    painter.card(
-        &RECT {
-            left,
-            top: y,
-            right,
-            bottom: y + card_height,
-        },
+    hints.buttons.clear();
+    hints.popup = None;
+    let mut board = Dashboard {
+        painter: &painter,
         resources,
-        s(10),
+        palette,
+        dpi: app.dpi,
+        hints,
+        columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
+    };
+    let mut system = system_rows(&app.info);
+    let placeholder = system
+        .iter()
+        .position(|row| row.missing && row.value == PLACEHOLDER_NOTE);
+    let note = placeholder.map(|i| {
+        system.remove(i);
+        PLACEHOLDER_NOTE
+    });
+    board.rows(Card::System, &system, note);
+
+    let row_height = s(26);
+    let fans = &app.snapshot.fans;
+    let mut row = board.start(
+        Card::Fans,
+        row_height * fans.len().max(1) as i32,
+        fan_explanation(&app.snapshot),
     );
-    let label_width = s(110);
-    let mut row_top = y + inner_pad - s(2);
-    for row in &rows {
-        let line = RECT {
-            left: inner_left,
-            top: row_top,
-            right: inner_right,
-            bottom: row_top + system_row_height,
-        };
-        let mut rect = RECT {
-            right: inner_left + label_width,
-            ..line
-        };
+    if fans.is_empty() {
         painter.text(
             resources.body,
             palette.muted,
-            row.label,
-            &mut rect,
-            SINGLE_LINE | DT_END_ELLIPSIS,
+            "Fan speed unavailable.",
+            &mut row,
+            SINGLE_LINE,
         );
-        let mut rect = RECT {
-            left: inner_left + label_width,
-            ..line
+    }
+    for fan in fans {
+        row.bottom = row.top + row_height;
+        let mut label = RECT {
+            right: row.right - s(100),
+            ..row
         };
         painter.text(
             resources.body,
-            if row.missing {
-                palette.muted
-            } else {
-                palette.text
-            },
-            &row.value,
-            &mut rect,
+            palette.text,
+            &fan.label,
+            &mut label,
             SINGLE_LINE | DT_END_ELLIPSIS,
         );
-        row_top += system_row_height;
-    }
-    y += card_height + s(16);
-
-    // Temperatures card.
-    let temps = &app.snapshot.temperatures;
-    enum Line<'a> {
-        Group(Group),
-        Sensor(&'a hardware_info::model::Temperature),
-    }
-    let mut lines = Vec::new();
-    for group in visible_groups(&app.snapshot) {
-        lines.push(Line::Group(group));
-        lines.extend(app.snapshot.in_group(group).map(Line::Sensor));
-    }
-    let group_height = s(32);
-    let group_note = group_explanation(&app.snapshot);
-    let group_note_height = group_note.map_or(0, |note| {
-        painter.wrapped_height(resources.body, note, inner_right - inner_left) + s(8)
-    });
-    let body_height = if temps.is_empty() {
-        s(28)
-    } else {
-        lines
-            .iter()
-            .map(|line| match line {
-                Line::Group(_) => group_height,
-                Line::Sensor(_) => row_height,
-            })
-            .sum::<i32>()
-    };
-    let card_height = inner_pad + s(28) + body_height + group_note_height + inner_pad - s(4);
-    painter.card(
-        &RECT {
-            left,
-            top: y,
-            right,
-            bottom: y + card_height,
-        },
-        resources,
-        s(10),
-    );
-
-    let header = RECT {
-        left: inner_left,
-        top: y + inner_pad,
-        right: inner_right,
-        bottom: y + inner_pad + s(28),
-    };
-    let mut rect = header;
-    painter.text(
-        resources.heading,
-        palette.text,
-        "Temperatures",
-        &mut rect,
-        SINGLE_LINE,
-    );
-
-    let mut row_top = y + inner_pad + s(28);
-    if temps.is_empty() {
-        let mut rect = RECT {
-            top: row_top,
-            bottom: row_top + s(28),
-            ..header
+        let color = if fan.rpm.is_some() {
+            palette.text
+        } else {
+            palette.muted
         };
+        painter.text(
+            resources.body,
+            color,
+            &format_rpm(fan.rpm),
+            &mut row,
+            SINGLE_LINE | DT_RIGHT,
+        );
+        row.top += row_height;
+    }
+
+    let groups = visible_groups(&app.snapshot);
+    let group_height = s(28);
+    let body_height = groups.len() as i32 * group_height
+        + app.snapshot.temperatures.len().max(1) as i32 * row_height;
+    let mut body = board.start(
+        Card::Temperatures,
+        body_height,
+        group_explanation(&app.snapshot),
+    );
+    let (inner_left, inner_right) = (body.left, body.right);
+    let mut row_top = body.top;
+    if groups.is_empty() {
         painter.text(
             resources.body,
             palette.muted,
             "No temperature sensors were found.",
-            &mut rect,
+            &mut body,
             SINGLE_LINE,
         );
     }
@@ -1338,316 +1564,98 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     let bar_left = inner_left + label_width + s(8);
     let bar_right = (inner_right - value_width - s(12)).max(bar_left + s(20));
     let bar_height = s(8);
-    for line in &lines {
-        let temperature = match line {
-            Line::Group(group) => {
-                let mut rect = RECT {
-                    left: inner_left,
-                    top: row_top + s(6),
-                    right: inner_right,
-                    bottom: row_top + group_height,
-                };
-                painter.text(
-                    resources.group,
-                    palette.text,
-                    group.name(),
-                    &mut rect,
-                    SINGLE_LINE,
-                );
-                row_top += group_height;
-                continue;
-            }
-            Line::Sensor(temperature) => temperature,
-        };
-        let row = RECT {
-            left: inner_left,
-            top: row_top,
-            right: inner_right,
-            bottom: row_top + row_height,
-        };
-
+    for group in groups {
         let mut rect = RECT {
-            right: inner_left + label_width,
-            ..row
-        };
-        painter.text(
-            resources.body,
-            palette.text,
-            &temperature.label,
-            &mut rect,
-            SINGLE_LINE | DT_END_ELLIPSIS,
-        );
-
-        let bar_top = row_top + (row_height - bar_height) / 2;
-        let track = RECT {
-            left: bar_left,
-            top: bar_top,
-            right: bar_right,
-            bottom: bar_top + bar_height,
-        };
-        painter.fill(&track, resources.track);
-        if let Some(celsius) = temperature.celsius {
-            let filled = ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
-            painter.fill(
-                &RECT {
-                    right: bar_left + filled,
-                    ..track
-                },
-                resources.heat_brush(heat(celsius)),
-            );
-        }
-
-        let value_color = match temperature.celsius.map(heat) {
-            Some(Heat::Cool) => palette.text,
-            Some(Heat::Warm) => palette.warm,
-            Some(Heat::Hot) => palette.hot,
-            None => palette.muted,
-        };
-        let mut rect = row;
-        painter.text(
-            resources.body,
-            value_color,
-            &format_temperature(temperature.celsius, app.settings.unit),
-            &mut rect,
-            SINGLE_LINE | DT_RIGHT,
-        );
-        row_top += row_height;
-    }
-    if let Some(note) = group_note {
-        let mut rect = RECT {
-            left: inner_left,
             top: row_top + s(4),
-            right: inner_right,
-            bottom: row_top + group_note_height,
+            bottom: row_top + group_height,
+            ..body
         };
-        painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
-    }
-    y += card_height + s(16);
-
-    // Fans card.
-    let fans = &app.snapshot.fans;
-    let explanation = fan_explanation(&app.snapshot);
-    let note_height = explanation.map_or(0, |note| {
-        painter.wrapped_height(resources.body, note, inner_right - inner_left) + s(8)
-    });
-    let card_height =
-        inner_pad + s(28) + fans.len() as i32 * row_height + note_height + inner_pad - s(4);
-    painter.card(
-        &RECT {
-            left,
-            top: y,
-            right,
-            bottom: y + card_height,
-        },
-        resources,
-        s(10),
-    );
-
-    let mut rect = RECT {
-        left: inner_left,
-        top: y + inner_pad,
-        right: inner_right,
-        bottom: y + inner_pad + s(28),
-    };
-    painter.text(
-        resources.heading,
-        palette.text,
-        "Fans",
-        &mut rect,
-        SINGLE_LINE,
-    );
-    let mut row_top = y + inner_pad + s(28);
-    for fan in fans {
-        let row = RECT {
-            left: inner_left,
-            top: row_top,
-            right: inner_right,
-            bottom: row_top + row_height,
-        };
-        let mut rect = row;
         painter.text(
-            resources.body,
+            resources.group,
             palette.text,
-            &fan.label,
-            &mut rect,
-            SINGLE_LINE | DT_END_ELLIPSIS,
-        );
-        let color = if fan.rpm.is_some() {
-            palette.text
-        } else {
-            palette.muted
-        };
-        let mut rect = row;
-        painter.text(
-            resources.body,
-            color,
-            &format_rpm(fan.rpm),
-            &mut rect,
-            SINGLE_LINE | DT_RIGHT,
-        );
-        row_top += row_height;
-    }
-    if let Some(note) = explanation {
-        let mut rect = RECT {
-            left: inner_left,
-            top: row_top + s(4),
-            right: inner_right,
-            bottom: row_top + note_height,
-        };
-        painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
-    }
-    y += card_height + s(16);
-
-    // Processor, memory and mainboard cards: a label column, then values that
-    // wrap onto further lines when they are long.
-    let value_left = inner_left + s(124);
-    let detail_row_height = s(26);
-    let mut live_span = (i32::MAX, i32::MIN);
-    for section in detail_sections(&app.info, &app.snapshot) {
-        let heights: Vec<i32> = section
-            .rows
-            .iter()
-            .map(|row| {
-                let wrapped =
-                    painter.wrapped_height(resources.body, &row.value, inner_right - value_left);
-                (wrapped + s(8)).max(detail_row_height)
-            })
-            .collect();
-        let card_height = inner_pad + s(28) + heights.iter().sum::<i32>() + inner_pad - s(4);
-        if section.live {
-            live_span = (
-                live_span.0.min(y + app.scroll),
-                live_span.1.max(y + card_height + app.scroll),
-            );
-        }
-        painter.card(
-            &RECT {
-                left,
-                top: y,
-                right,
-                bottom: y + card_height,
-            },
-            resources,
-            s(10),
-        );
-        let mut rect = RECT {
-            left: inner_left,
-            top: y + inner_pad,
-            right: inner_right,
-            bottom: y + inner_pad + s(28),
-        };
-        painter.text(
-            resources.heading,
-            palette.text,
-            section.heading,
+            group.name(),
             &mut rect,
             SINGLE_LINE,
         );
-        let mut row_top = y + inner_pad + s(28);
-        for (row, height) in section.rows.iter().zip(&heights) {
-            // Label and value start at the same top edge so that their first
-            // lines share a baseline, however far the value wraps.
-            let mut rect = RECT {
-                left: inner_left,
-                top: row_top + s(4),
-                right: value_left,
-                bottom: row_top + detail_row_height,
-            };
-            painter.text(
-                resources.body,
-                palette.muted,
-                row.label,
-                &mut rect,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
-            let mut rect = RECT {
-                left: value_left,
-                top: row_top + s(4),
-                right: inner_right,
-                bottom: row_top + height,
-            };
-            painter.text(
-                resources.body,
-                palette.text,
-                &row.value,
-                &mut rect,
-                DT_WORDBREAK,
-            );
-            row_top += height;
-        }
-        y += card_height + s(16);
-    }
-    app.live_span.set(live_span);
-
-    // This app card: the process's own CPU and memory use.
-    let usage = process_rows(app.process.as_ref(), app.elevated);
-    if !usage.is_empty() {
-        let memory_note = app.process.is_some().then_some(MEMORY_NOTE);
-        let note_height = memory_note.map_or(0, |note| {
-            painter.wrapped_height(resources.body, note, inner_right - inner_left) + s(8)
-        });
-        let card_height =
-            inner_pad + s(28) + usage.len() as i32 * row_height + note_height + inner_pad - s(4);
-        painter.card(
-            &RECT {
-                left,
-                top: y,
-                right,
-                bottom: y + card_height,
-            },
-            resources,
-            s(10),
-        );
-        let mut rect = RECT {
-            left: inner_left,
-            top: y + inner_pad,
-            right: inner_right,
-            bottom: y + inner_pad + s(28),
-        };
-        painter.text(
-            resources.heading,
-            palette.text,
-            "This app",
-            &mut rect,
-            SINGLE_LINE,
-        );
-        let mut row_top = y + inner_pad + s(28);
-        for usage_row in &usage {
+        row_top += group_height;
+        for temperature in app.snapshot.in_group(group) {
             let row = RECT {
                 left: inner_left,
                 top: row_top,
                 right: inner_right,
                 bottom: row_top + row_height,
             };
-            let mut rect = row;
+
+            let mut rect = RECT {
+                right: inner_left + label_width,
+                ..row
+            };
             painter.text(
                 resources.body,
                 palette.text,
-                usage_row.label,
+                &temperature.label,
                 &mut rect,
-                SINGLE_LINE,
+                SINGLE_LINE | DT_END_ELLIPSIS,
             );
+
+            let bar_top = row_top + (row_height - bar_height) / 2;
+            let track = RECT {
+                left: bar_left,
+                top: bar_top,
+                right: bar_right,
+                bottom: bar_top + bar_height,
+            };
+            painter.fill(&track, resources.track);
+            if let Some(celsius) = temperature.celsius {
+                let filled = ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
+                painter.fill(
+                    &RECT {
+                        right: bar_left + filled,
+                        ..track
+                    },
+                    resources.heat_brush(heat(celsius)),
+                );
+            }
+
+            let value_color = match temperature.celsius.map(heat) {
+                Some(Heat::Cool) => palette.text,
+                Some(Heat::Warm) => palette.warm,
+                Some(Heat::Hot) => palette.hot,
+                None => palette.muted,
+            };
             let mut rect = row;
             painter.text(
                 resources.body,
-                palette.muted,
-                &usage_row.value,
+                value_color,
+                &format_temperature(temperature.celsius, app.settings.unit),
                 &mut rect,
                 SINGLE_LINE | DT_RIGHT,
             );
             row_top += row_height;
         }
-        if let Some(note) = memory_note {
-            let mut rect = RECT {
-                left: inner_left,
-                top: row_top + s(4),
-                right: inner_right,
-                bottom: row_top + note_height,
-            };
-            painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
-        }
-        y += card_height + s(16);
     }
+
+    let mut live_span = (i32::MAX, i32::MIN);
+    for (card, rows) in [
+        (Card::Processor, processor_rows(&app.info, &app.snapshot)),
+        (Card::Memory, memory_rows(&app.info, &app.snapshot)),
+        (Card::Mainboard, mainboard_rows(&app.info)),
+    ] {
+        if !rows.is_empty() {
+            let body = board.rows(card, &rows, None);
+            if matches!(card, Card::Processor | Card::Memory) {
+                live_span.0 = live_span.0.min(body.top + app.scroll);
+                live_span.1 = live_span.1.max(body.bottom + app.scroll);
+            }
+        }
+    }
+    app.live_span.set(live_span);
+    board.rows(
+        Card::App,
+        &process_rows(app.process.as_ref(), app.elevated),
+        app.process.is_some().then_some(MEMORY_NOTE),
+    );
+    let mut y = board.columns.footer_top();
 
     // Warnings and footer.
     for warning in &app.snapshot.warnings {
@@ -1688,6 +1696,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     );
     y += footer_height + margin;
 
+    board.popup(client);
     draw_menu_bar(&painter, resources, palette, app, client.right);
 
     // Add the scroll offset back so the result is the absolute content height.

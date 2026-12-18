@@ -21,10 +21,11 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DT_END_ELLIPSIS, DT_SINGLELINE,
-    DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, FrameRect,
-    GetMonitorInfoW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITORINFO, MonitorFromPoint, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, TRANSPARENT,
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
+    DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FW_NORMAL,
+    FW_SEMIBOLD, FillRect, FrameRect, GetMonitorInfoW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, PAINTSTRUCT, SRCCOPY, ScreenToClient,
+    SelectObject, SetBkMode, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -116,6 +117,7 @@ struct Menu {
     height: i32,
     /// The highlighted row: under the mouse, or chosen with the keyboard.
     hot: Option<usize>,
+    pressed: bool,
     closing: bool,
     objects: Option<Objects>,
 }
@@ -202,7 +204,22 @@ pub fn open(
     let (width, height) = (s(width), menu::popup_height(&tops, squeeze));
 
     let (x, y) = match work {
-        Some(area) => menu::popup_origin(anchor, width, height, area),
+        Some(area) => {
+            let origin = menu::popup_origin(anchor, width, height, area);
+            let mut start = POINT { x: 0, y: 0 };
+            // SAFETY: start is writable and owner is a live window.
+            if unsafe { ClientToScreen(owner, &mut start) } != 0 {
+                let bar = Area {
+                    left: start.x + menu::bar_item(menu::BarMenu::Settings, s).left,
+                    right: start.x + menu::bar_item(menu::BarMenu::About, s).right,
+                    top: start.y,
+                    bottom: anchor.1,
+                };
+                menu::clear_bar(origin, width, height, bar, area)
+            } else {
+                origin
+            }
+        }
         None => anchor,
     };
     let hot = if select_first {
@@ -221,6 +238,7 @@ pub fn open(
         width,
         height,
         hot,
+        pressed: false,
         closing: false,
         objects: None,
     });
@@ -413,18 +431,41 @@ unsafe extern "system" fn menu_proc(
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let (x, y) = client_point(lparam);
-            if x < 0 || y < 0 || x >= menu.width || y >= menu.height {
+            if x >= 0 && y >= 0 && x < menu.width && y < menu.height {
+                menu.pressed = message == WM_LBUTTONDOWN;
+                Next::Nothing
+            } else if message == WM_LBUTTONDOWN {
+                // The popup owns capture, even over the owner's menu bar.
+                let mut point = POINT { x, y };
+                // SAFETY: both windows are live and point is a writable POINT.
+                let mapped = unsafe {
+                    ClientToScreen(hwnd, &mut point) != 0
+                        && ScreenToClient(menu.owner, &mut point) != 0
+                };
+                if mapped
+                    && menu::bar_menu_at(point.x, point.y, |v| gdi::scale(v, menu.dpi)).is_some()
+                {
+                    // Leave this popup open until the owner toggles it. That also
+                    // makes a second click on the same bar item close it.
+                    let position = ((point.y as LPARAM) << 16) | point.x as LPARAM;
+                    // SAFETY: only client coordinates are posted to the owner, never pointers.
+                    unsafe { PostMessageW(menu.owner, WM_LBUTTONDOWN, wparam, position) };
+                    Next::Nothing
+                } else {
+                    Next::Close
+                }
+            } else {
                 Next::Close
+            }
+        }
+        // Ignore the release of the click that opened or switched menus.
+        WM_LBUTTONUP => {
+            if std::mem::take(&mut menu.pressed) {
+                let (x, y) = client_point(lparam);
+                menu.choose(menu.row_at(x, y))
             } else {
                 Next::Nothing
             }
-        }
-        // Releasing over a row chooses it, as with a system menu. The release
-        // that ends the click which opened the drop-down lands on the bar, not
-        // on a row, so it chooses nothing.
-        WM_LBUTTONUP => {
-            let (x, y) = client_point(lparam);
-            menu.choose(menu.row_at(x, y))
         }
         WM_MENU_KEY => match wparam as u16 {
             VK_DOWN => menu.move_highlight(hwnd, menu.hot, true),
