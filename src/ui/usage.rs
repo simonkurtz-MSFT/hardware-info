@@ -71,10 +71,10 @@ pub fn format_megabytes(tenths: u32) -> String {
 /// Label of the single row that shows private, shared and total memory.
 pub const MEMORY_LABEL: &str = "Private / Shared / Total";
 
-/// `5.4 MB, 15.2 MB, 20.6 MB`: private, shared and total, in that order.
+/// `5.4 MB / 15.2 MB / 20.6 MB`: private, shared and total, in that order.
 pub fn format_memory(usage: &ProcessUsage) -> String {
     format!(
-        "{}, {}, {}",
+        "{} / {} / {}",
         format_megabytes(usage.private_tenth_mb),
         format_megabytes(usage.shared_tenth_mb()),
         format_megabytes(usage.total_tenth_mb)
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(values(&rows, "CPU"), ["0.4%"]);
         assert_eq!(
             values(&rows, "Private / Shared / Total"),
-            ["5.4 MB, 15.2 MB, 20.6 MB"]
+            ["5.4 MB / 15.2 MB / 20.6 MB"]
         );
         assert_eq!(rows.len(), 3, "privileges, CPU and one memory line");
 
