@@ -3,6 +3,7 @@
 use crate::fan::AcpiFans;
 use crate::live::{ProcessorClock, memory_use};
 use crate::model::Snapshot;
+use crate::surface_fan::SurfaceFans;
 use crate::temperature::{ThermalZones, build_temperatures};
 
 /// Owns the open sensor handles. Create it once and call [`Sampler::sample`]
@@ -10,6 +11,7 @@ use crate::temperature::{ThermalZones, build_temperatures};
 pub struct Sampler {
     zones: Result<ThermalZones, String>,
     fans: AcpiFans,
+    surface: Option<SurfaceFans>,
     clock: Option<ProcessorClock>,
 }
 
@@ -18,11 +20,23 @@ impl Sampler {
         Self {
             zones: ThermalZones::open(),
             fans: AcpiFans::open(),
+            surface: None,
             clock: ProcessorClock::open(),
         }
     }
 
     pub fn sample(&mut self) -> Snapshot {
+        let mut snapshot = self.sample_standard();
+        if !snapshot.has_fan_speed() {
+            self.surface
+                .get_or_insert_with(SurfaceFans::open)
+                .read(&mut snapshot);
+        }
+        snapshot
+    }
+
+    /// The window's initial layout must not wait on a Serial Hub request.
+    pub fn sample_standard(&mut self) -> Snapshot {
         let mut snapshot = Snapshot::default();
 
         match &mut self.zones {

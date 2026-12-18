@@ -25,6 +25,9 @@ pub mod live;
 #[cfg(windows)]
 pub mod sampler;
 
+#[cfg(any(windows, test))]
+mod surface_fan;
+
 #[cfg(windows)]
 pub mod win;
 

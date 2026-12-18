@@ -3,10 +3,39 @@
 
 use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+/// Whether this process has an elevated token, or `None` if Windows cannot say.
+pub fn is_elevated() -> Option<bool> {
+    let mut token: HANDLE = null_mut();
+    // SAFETY: the process pseudo-handle needs no closing and `token` is writable.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return None;
+    }
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut returned = 0;
+    // SAFETY: the token has query access and the pointer and size describe one TOKEN_ELEVATION.
+    let read = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            (&raw mut elevation).cast(),
+            size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    };
+    // SAFETY: the token was opened above and is closed exactly once.
+    unsafe { CloseHandle(token) };
+    (read != 0 && returned as usize == size_of::<TOKEN_ELEVATION>())
+        .then_some(elevation.TokenIsElevated != 0)
+}
 
 /// Encodes `text` as NUL-terminated UTF-16.
 pub fn wide(text: &str) -> Vec<u16> {

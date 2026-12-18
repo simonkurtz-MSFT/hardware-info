@@ -249,7 +249,13 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
             format!("{{\"label\":{},\"rpm\":{}}}", json_string(&f.label), rpm)
         })
         .collect();
-    let warnings: Vec<String> = snapshot.warnings.iter().map(|w| json_string(w)).collect();
+    let warnings: Vec<String> = snapshot
+        .warnings
+        .iter()
+        .map(String::as_str)
+        .chain(snapshot.fan_note)
+        .map(json_string)
+        .collect();
 
     format!(
         "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
@@ -392,7 +398,7 @@ mod tests {
         assert!(text.contains("TZ01"));
         assert!(text.contains("n/a"));
         assert!(text.contains("Hottest: 57.2 \u{b0}C (TZ02)"));
-        assert!(text.contains("No fan speed is exposed"));
+        assert!(text.contains("No fan speed is available"));
     }
 
     #[test]
@@ -407,6 +413,22 @@ mod tests {
         assert!(!text.contains("  NPU\n"), "{text}");
         assert!(!text.contains("no sensor identified"), "{text}");
         assert!(text.contains("Windows does not say which component"));
+    }
+
+    #[test]
+    fn reports_fan_guidance_once_in_text_and_alongside_other_json_warnings() {
+        let snapshot = Snapshot {
+            fan_note: Some("Administrator may help."),
+            warnings: vec!["Thermal zones unavailable.".into()],
+            ..Snapshot::default()
+        };
+        let text = render_text(&info(), &snapshot, "1.0.0");
+        assert!(text.contains("Fans\n  Administrator may help.\n"));
+        assert_eq!(text.matches("Administrator may help.").count(), 1);
+        let json = render_json(&info(), &snapshot, "1.0.0");
+        assert!(
+            json.contains(r#""warnings":["Thermal zones unavailable.","Administrator may help."]"#)
+        );
     }
 
     #[test]

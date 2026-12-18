@@ -71,8 +71,9 @@ and the changelog.
   window and the terminal tool depend on the library and never on each other.
 - No kernel drivers, and no reading that needs administrator rights may be
   guessed. The window asks for administrator rights by default through the
-  "Run as" setting (UAC prompt, applied at the next start), but elevation was
-  tested and unlocks no reading today (see `docs/sensors.md`). If a sensor needs
+  "Run as" setting (UAC prompt, applied at the next start). The Surface Serial
+  Hub fallback may only query fan count and tachometer RPM through a read-only
+  handle when already elevated (see `docs/sensors.md`). If a sensor needs
   rights it does not have, show the value as unavailable and explain why; do not
   guess or fabricate readings. Do not load vendor or third-party libraries or
   DLLs to read more sensors without the owner's explicit approval of the specific

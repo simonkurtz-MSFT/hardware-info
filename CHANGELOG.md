@@ -15,8 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hardware-info-cli` terminal tool with text and `--json` output.
 - Temperatures from the ACPI thermal-zone performance counters, requiring no
   administrator rights or driver.
-- Fan speed from standard ACPI fan devices, shown as unavailable when the
-  firmware reports none.
+- Fan speed from standard ACPI fan devices. When ACPI provides no RPM and a
+  Surface Serial Hub is present, an elevated process can try a read-only
+  tachometer query. Standard users see that running as Administrator may help.
+  The window, CLI and JSON flag potentially stale firmware readings. No fan
+  controls, new drivers, libraries or network access were added.
 - Temperatures grouped under System, CPU, GPU and NPU in the window and in the
   terminal text, with a `group` field per sensor in `--json`. A zone is placed
   under CPU, GPU or NPU only when its firmware name says so; everything else is
@@ -57,7 +60,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the next start. With Administrator, a window that is not already elevated asks
   Windows, through the UAC prompt, to start an elevated copy of itself and then
   exits; if the prompt is declined it keeps running with the rights it has. The
-  "This app" card gains a Privileges row. Elevation unlocks no new reading today
+  "This app" card gains a Privileges row. Elevation may enable Surface fan readings
   (see `docs/sensors.md`). The terminal tool does not elevate. The relaunch is
   unit-tested for its decision rule only; the UAC prompt itself has not been run
   on hardware. The x64 release executable grew by about 1.5 KB and ARM64 by about
@@ -146,10 +149,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The "No data at rest" privacy guarantee now reads "No sensor data at rest":
   readings and device details are still never written, and the only thing saved
   is the five settings above.
-- The privacy guarantee "No elevation, no drivers" now reads "No kernel drivers,
-  and no third-party code", and "No other processes" gained the one narrow
-  exception below. Running the terminal tool elevated gave identical output, so
-  elevation adds no reading today (see `docs/sensors.md`).
+- The app installs no drivers and loads no vendor libraries. The existing
+  administrator option can now enable a read-only Surface Serial Hub query.
+  The process-launch policy still has only the UAC exception below.
 
 ### Security
 

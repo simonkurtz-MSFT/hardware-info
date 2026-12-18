@@ -432,14 +432,16 @@ pub fn mainboard_rows(info: &SystemInfo) -> Vec<Row> {
     .collect()
 }
 
-/// Explains why no fan speed is shown, or `None` when at least one is.
+/// Explains a missing speed or a limitation of the source that reported it.
 pub fn fan_explanation(snapshot: &Snapshot) -> Option<&'static str> {
-    if snapshot.has_fan_speed() {
+    if snapshot.fan_note.is_some() {
+        snapshot.fan_note
+    } else if snapshot.has_fan_speed() {
         None
     } else if snapshot.fans.is_empty() {
-        Some("No fan speed is exposed by this system. Windows has no standard fan interface.")
+        Some("No fan speed is available through a supported interface.")
     } else {
-        Some("A fan device exists, but its firmware does not report a speed.")
+        Some("A fan device exists, but no speed could be read through ACPI.")
     }
 }
 
@@ -546,7 +548,7 @@ mod tests {
         assert!(
             fan_explanation(&snapshot)
                 .unwrap()
-                .contains("does not report")
+                .contains("no speed could be read through ACPI")
         );
 
         snapshot.fans[0].rpm = Some(2400);

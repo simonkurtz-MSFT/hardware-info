@@ -252,7 +252,7 @@ pub fn run() -> i32 {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
     let settings = settings_store::load();
-    let elevated = elevation::is_elevated();
+    let elevated = hardware_info::win::is_elevated();
     // When the rights cannot be determined, never relaunch: a copy that kept
     // failing the check would otherwise ask again at every start.
     if settings.run_as.needs_relaunch(elevated.unwrap_or(true)) && elevation::relaunch_elevated() {
@@ -271,7 +271,7 @@ pub fn run() -> i32 {
     let logical_processors = info.logical_processors;
     // Reading once before the window exists lets it open already filled in,
     // and lets `initial_placement` size it to its real content.
-    let first_snapshot = Sampler::new().sample();
+    let first_snapshot = Sampler::new().sample_standard();
     let app = Box::new(App {
         info,
         snapshot: first_snapshot,

@@ -22,10 +22,10 @@ yourself without trusting this document.
   descriptive only. The program never reads serial numbers, asset tags, unique
   IDs, MAC addresses or the computer or user name (see
   [Identifying data is never read](#identifying-data-is-never-read)).
-- **No kernel drivers, and no third-party code.** It installs nothing and loads
-  no vendor libraries. By default the window asks Windows to run it as
-  Administrator, which you can approve, decline or turn off; today that unlocks
-  no extra reading, see [Sensors and limitations](sensors.md#administrator-elevation).
+- **No added drivers or vendor libraries.** The app installs nothing. With
+  administrator rights it can query the existing Microsoft Surface Serial Hub
+  driver for fan readings. It cannot set fan speeds or thermal policy. See
+  [Administrator elevation](#administrator-elevation).
 
 ## What it reads
 
@@ -38,9 +38,10 @@ yourself without trusting this document.
 | Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                                                                             | Light or dark window                                                                             |
 | Registry `HKCU\Software\Hardware Info` (read, see [What it writes](#what-it-writes))                                                                        | Your saved display settings                                                                      |
 | Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call                                                                  | Fan speed                                                                                        |
+| Installed Microsoft Surface Serial Hub, read-only when elevated and ACPI provides no RPM                                                                    | Fan count and firmware-reported tachometer RPM                                                   |
 | `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                                                                            | Architecture and processor count                                                                 |
 | `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)                                                        | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
-| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)                                                                  | The "This app" card's Privileges row, and whether to ask for administrator rights at start.      |
+| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)                                                                  | Privileges, UAC at startup and whether the Surface fan reader may open the hub.                  |
 | Registry `...\CentralProcessor\0` values `VendorIdentifier`, `Identifier` and `~MHz` (read)                                                                 | Processor card: vendor, family/model/stepping and base clock                                     |
 | Registry `...\System\BIOS` values `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion` and `BIOSReleaseDate` (read) | Mainboard and BIOS card                                                                          |
 | `GetLogicalProcessorInformationEx` (`kernel32.dll`)                                                                                                         | Processor card: core and thread counts, core classes and cache sizes                             |
@@ -92,12 +93,15 @@ Choosing **Standard user** removes the prompt entirely. As a standard user,
 approving the prompt means entering an administrator's credentials, and the
 window then runs as that account, with that account's saved settings.
 
-Elevation by itself grants no network access, and today it unlocks no reading:
-the terminal tool gave identical output elevated and not (see
-[Sensors and limitations](sensors.md#administrator-elevation)). Calling a vendor
-library or driver for more readings is **not** part of this and would need a
-separate approval, because the checks below can only vouch for this program's own
-code, not for what a library it loads does.
+When ACPI provides no RPM, either executable can query a single existing
+Microsoft Surface Serial Hub (`ACPI\MSHW0084`) if its process token is elevated.
+The [Surface fan reader](sensors.md#surface-serial-hub) requests only `GENERIC_READ`,
+never write access. The hub uses a general command interface, so read access
+alone is not the safety boundary: the only requests in this app are fixed,
+payload-free fan count and tachometer queries. There are no fan controls,
+firmware writes, vendor DLLs or new drivers. Device paths are used locally to
+open the interface, never displayed or saved. The privacy tests pin the device
+access and allowed requests; the crate and DLL allowlists are unchanged.
 
 ## System tray icon
 
@@ -177,6 +181,8 @@ terminal tool ignores them and reads and writes nothing.
 8. The SMBIOS parser reads any field other than a pinned list of offsets (the
    fields named in [Identifying data is never read](#identifying-data-is-never-read)).
    A new read, for example of the serial number, fails until the owner approves it.
+9. The read-only fan device open, the allowed Surface command frames or their
+   `DeviceIoControl` call site change.
 
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)

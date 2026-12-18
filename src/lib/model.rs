@@ -149,6 +149,8 @@ impl MemoryUse {
 pub struct Snapshot {
     pub temperatures: Vec<Temperature>,
     pub fans: Vec<Fan>,
+    /// Source-specific availability or accuracy note, displayed with the fans.
+    pub fan_note: Option<&'static str>,
     /// Current processor speed in MHz, when Windows reports one.
     pub cpu_mhz: Option<u32>,
     /// Physical memory in use, when Windows reports it.
@@ -182,6 +184,7 @@ impl Snapshot {
     pub fn differs_beyond_live(&self, other: &Snapshot) -> bool {
         self.temperatures != other.temperatures
             || self.fans != other.fans
+            || self.fan_note != other.fan_note
             || self.warnings != other.warnings
     }
 

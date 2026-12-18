@@ -1,6 +1,5 @@
-//! Administrator rights for the window: tells whether this process already has
-//! them and, when the user's "Run as Administrator" setting asks for it,
-//! starts a copy of this same executable through the Windows UAC prompt.
+//! When the user's "Run as Administrator" setting asks for it, start a copy
+//! of this same executable through the Windows UAC prompt.
 //!
 //! This is the one place the program starts another process, and
 //! `tests/privacy.rs` confines it here: exactly one `ShellExecuteW` call, with
@@ -9,15 +8,9 @@
 //! network access and nothing is sent anywhere.
 #![allow(unsafe_code)]
 
-use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
-};
 use windows_sys::Win32::System::LibraryLoader::GetModuleFileNameW;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -27,35 +20,6 @@ use hardware_info::win::wide;
 const SHELL_EXECUTE_SUCCESS_ABOVE: usize = 32;
 /// Longest path Windows allows, in UTF-16 units.
 const MAX_PATH_UNITS: usize = 32_768;
-
-/// Whether this process has an elevated token (is running as Administrator),
-/// or `None` when that cannot be determined.
-pub fn is_elevated() -> Option<bool> {
-    let mut token: HANDLE = null_mut();
-    // SAFETY: the pseudo-handle from GetCurrentProcess needs no closing and
-    // `token` is a valid out-pointer.
-    let opened = unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) };
-    if opened == 0 {
-        return None;
-    }
-    // SAFETY: TOKEN_ELEVATION is plain data; zero is a valid initial value.
-    let mut elevation: TOKEN_ELEVATION = unsafe { zeroed() };
-    let mut returned = 0u32;
-    // SAFETY: `token` was opened with TOKEN_QUERY, and the buffer and its size
-    // describe exactly one TOKEN_ELEVATION.
-    let read = unsafe {
-        GetTokenInformation(
-            token,
-            TokenElevation,
-            (&raw mut elevation).cast(),
-            size_of::<TOKEN_ELEVATION>() as u32,
-            &mut returned,
-        )
-    };
-    // SAFETY: `token` was opened above and is closed exactly once.
-    unsafe { CloseHandle(token) };
-    (read != 0).then_some(elevation.TokenIsElevated != 0)
-}
 
 /// The full path of this executable.
 fn own_path() -> Option<Vec<u16>> {

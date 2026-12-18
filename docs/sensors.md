@@ -65,16 +65,36 @@ rather than printing a misleading number.
 status) method through `IOCTL_ACPI_EVAL_METHOD`, which returns `{Revision,
 Control, Speed}`. Speed `0xFFFFFFFF` means "unknown" and is shown as "n/a".
 
-**Why you may see "n/a":** Windows has no general fan-speed API. A fan speed only
-appears if your firmware implements `_FST` with a real RPM.
+A fan device may be present even when the request fails, returns no bytes or
+contains no usable RPM. The app never converts a control setting to a speed.
 
-- An ACPI fan device can be present and the call can succeed, yet return no speed,
-  because the fan is managed through a vendor-specific interface instead.
-- Many laptops use the embedded controller or a vendor WMI interface for fans,
-  which this app does not read.
+### Surface Serial Hub
 
-The RPM parser is unit-tested against buffers built from the ACPI specification
-layout, but it has not been observed returning a real RPM on hardware.
+If **none** of the ACPI fans has a speed, the app looks for one installed
+Microsoft Surface Serial Hub (`ACPI\MSHW0084`). A standard user sees a note
+that running as Administrator **may** reveal fan speed. Without confirmed
+elevation, the app never opens the hub. No hub means no elevation suggestion.
+
+An elevated process tries a read-only handle. It asks the Surface System
+Aggregator Module (SAM) for the fan count, then reads the tachometer for each
+reported fan (one or two supported). A zero count triggers no RPM requests.
+The `Surface fan 1` and `Surface fan 2` rows replace unreadable ACPI rows;
+there is no reliable mapping between the two numbering schemes. A failed or
+unsupported query is explained in the Fans section and in JSON `warnings`.
+A transport failure or timeout disables further hub requests until restart.
+
+**These are firmware-reported RPM, not guaranteed instantaneous speed.**
+The firmware can smooth or cache a reading; zero is not proof of a stopped
+fan. The app never substitutes a requested speed, cooling profile or PWM
+percentage. Malformed replies and RPM above 30,000 are unavailable, not zero.
+
+This is an undocumented Windows interface. The driver may reject read-only
+access, and support varies by model and firmware. The protocol references are
+[Surface Toolbox](https://github.com/mkroshana/surface-toolbox/blob/8d2c61e04809223d2f92c78e03b8e44196e674cc/README.md#L61-L85),
+[Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md)
+and the [Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html).
+None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation)
+for the access restrictions.
 
 ## Device, CPU, GPU and NPU names
 
@@ -159,17 +179,10 @@ to start an elevated copy of itself, and the "This app" card shows which rights 
 has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation)
 page. The terminal tool never elevates itself.
 
-**Today it unlocks no reading.** The terminal tool was run once normally and once
-from an elevated prompt (High integrity level). The reports matched in everything
-compared: the same thermal zones with the same valid readings, the same device,
-GPU and NPU names, and the fan still "n/a". Elevation alone does not expose
-embedded-controller or fan data. Windows also has no public per-fan interface of
-its own; Surface and other laptops keep fans behind the embedded controller or a
-vendor interface. Other hardware might behave differently and has not been tried.
-
-The option exists so that a future reading that needs administrator rights has a
-reviewed way to get them. Reading it would still need a source that passes the
-privacy checks (see below), and that is **not** added by elevation.
+An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub)
+when ACPI provides no fan speed. To try it in the window, select **Settings >
+Run as > Administrator**, restart and approve UAC. For the CLI, start it from
+an elevated terminal. Elevation does not guarantee a reading.
 
 ## Deliberately not used
 
@@ -185,9 +198,9 @@ simplicity:
   load libraries at run time. Even with administrator rights available, adding
   one needs the owner's explicit approval of the specific library, how it would
   be linked, and a note in [Privacy](privacy.md).
-- **Vendor-specific WMI or private interfaces.** They differ per manufacturer and
-  cannot be tested without that hardware. They may be added as separate, optional
-  providers later.
+- **Other vendor-specific WMI or private interfaces.** The Surface fan queries
+  above are the only exception. Other interfaces differ per manufacturer and
+  cannot be verified without that hardware.
 - **Anything over the network.** See [Privacy](privacy.md).
 
 ## Adding a sensor source

@@ -2,9 +2,8 @@
 //! their read-only `_FST` (fan status) method.
 //!
 //! Windows has no general fan-speed API, so this only reports speeds on
-//! systems whose firmware implements `_FST` with a real RPM. Vendor-specific
-//! controllers, which need drivers or private interfaces, are intentionally
-//! not used. A fan that exists but reports nothing is shown as such.
+//! systems whose firmware implements `_FST` with a real RPM. The sampler
+//! tries the Surface Serial Hub separately when ACPI provides no speed.
 
 /// Parsed result of the ACPI `_FST` method.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +83,8 @@ pub fn parse_fst(buf: &[u8]) -> Option<FanStatus> {
 
 #[cfg(windows)]
 pub use platform::AcpiFans;
+#[cfg(windows)]
+pub(crate) use platform::{device_paths, open_read_only};
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -134,12 +135,13 @@ mod platform {
     impl AcpiFans {
         /// Enumerates fan devices once. Failures simply yield no devices.
         pub fn open() -> Self {
-            let devices = device_paths()
+            let (paths, _) = device_paths(&GUID_DEVICE_FAN);
+            let devices = paths
                 .into_iter()
                 .enumerate()
                 .map(|(index, path)| FanDevice {
                     label: format!("ACPI fan {}", index + 1),
-                    handle: open_read_only(&path),
+                    handle: open_read_only(&path, 0),
                 })
                 .collect();
             Self { devices }
@@ -165,7 +167,8 @@ mod platform {
         }
     }
 
-    fn open_read_only(path: &[u16]) -> HANDLE {
+    pub(crate) fn open_read_only(path: &[u16], flags: u32) -> HANDLE {
+        assert_eq!(path.last(), Some(&0));
         // SAFETY: `path` is NUL-terminated and outlives the call.
         unsafe {
             CreateFileW(
@@ -174,7 +177,7 @@ mod platform {
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 null(),
                 OPEN_EXISTING,
-                0,
+                flags,
                 null_mut(),
             )
         }
@@ -210,42 +213,50 @@ mod platform {
         parse_fst(output.get(..returned as usize)?)
     }
 
-    /// Returns the NUL-terminated device paths of all present fan interfaces.
-    fn device_paths() -> Vec<Vec<u16>> {
+    /// Returns present device paths and whether the list is complete. ACPI can
+    /// use a partial list; the Surface reader requires a unique interface.
+    pub(crate) fn device_paths(class: &GUID) -> (Vec<Vec<u16>>, bool) {
+        use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GetLastError};
+
         // SAFETY: the GUID outlives the call; null enumerator and parent window
         // select all devices.
         let set = unsafe {
             SetupDiGetClassDevsW(
-                &GUID_DEVICE_FAN,
+                class,
                 null(),
                 null_mut(),
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
             )
         };
         if set == INVALID_HANDLE_VALUE as isize {
-            return Vec::new();
+            return (Vec::new(), false);
         }
 
         let mut paths = Vec::new();
+        let mut complete = true;
         for index in 0.. {
-            // SAFETY: SP_DEVICE_INTERFACE_DATA is plain data; zero is valid.
-            let mut data: SP_DEVICE_INTERFACE_DATA = unsafe { std::mem::zeroed() };
-            data.cbSize = size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
-            // SAFETY: `set` is a live device information set.
-            let found = unsafe {
-                SetupDiEnumDeviceInterfaces(set, null(), &GUID_DEVICE_FAN, index, &mut data)
+            let mut data = SP_DEVICE_INTERFACE_DATA {
+                cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
             };
+            // SAFETY: `set` is a live device information set.
+            let found =
+                unsafe { SetupDiEnumDeviceInterfaces(set, null(), class, index, &mut data) };
             if found == 0 {
+                // SAFETY: read the enumeration error immediately on the same thread.
+                complete &= unsafe { GetLastError() } == ERROR_NO_MORE_ITEMS;
                 break;
             }
             if let Some(path) = interface_path(set, &data) {
                 paths.push(path);
+            } else {
+                complete = false;
             }
         }
 
         // SAFETY: `set` is owned here and not used afterwards.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
-        paths
+        (paths, complete)
     }
 
     fn interface_path(set: isize, data: &SP_DEVICE_INTERFACE_DATA) -> Option<Vec<u16>> {

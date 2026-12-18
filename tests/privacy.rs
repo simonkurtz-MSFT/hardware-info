@@ -134,6 +134,48 @@ fn sources_contain_no_network_or_process_launching_code() {
     assert!(violations.is_empty(), "forbidden code: {violations:#?}");
 }
 
+/// The Surface hub transports control commands as well as sensor queries.
+/// A read-only handle alone does not restrict the command sent to firmware.
+#[test]
+fn fan_devices_are_read_only_and_surface_commands_are_closed() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        let compact = read(&file)
+            .split_whitespace()
+            .collect::<String>()
+            .replace(",)", ")");
+        let acpi = is_file_named(&file, "fan.rs");
+        let hub = is_file_named(&file, "surface_fan.rs");
+        assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
+        assert_eq!(
+            compact.matches("DeviceIoControl(").count(),
+            usize::from(acpi || hub)
+        );
+        if acpi {
+            assert!(compact.contains(concat!(
+                "CreateFileW(path.as_ptr(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,",
+                "null(),OPEN_EXISTING,flags,null_mut())"
+            )));
+        }
+        if hub {
+            assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));
+            assert!(compact.contains("constSEND_COMMAND:u32=0x0400_1c48;"));
+            assert!(compact.contains(concat!(
+                "fnframe(self)->[u8;7]{matchself{",
+                "Self::Count=>[5,1,0,1,3,0,0],",
+                "Self::Fan1=>[5,1,1,1,1,0,0],",
+                "Self::Fan2=>[5,1,2,1,1,0,0],}}"
+            )));
+            assert!(compact.contains("input:request.frame(),"));
+            assert_eq!(compact.matches("io.input").count(), 2);
+            assert!(compact.contains(
+                "DeviceIoControl(handle,SEND_COMMAND,io.input.as_ptr().cast(),io.input.len()asu32,"
+            ));
+        }
+    }
+}
+
 fn elevation_source() -> String {
     let mut files = Vec::new();
     rust_sources(&manifest_dir().join("src"), &mut files);
