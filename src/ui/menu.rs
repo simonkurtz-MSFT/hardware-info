@@ -12,6 +12,8 @@ const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
 pub const ID_RESET: u32 = 1900;
+pub const ID_AUTHOR_WEBSITE: u32 = 2000;
+pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
 pub const BAR_HEIGHT: i32 = 36;
@@ -113,9 +115,8 @@ impl Entry {
 }
 
 /// The About drop-down: what the program is, who wrote it and where its source
-/// is. Every fact comes from the package manifest, so it cannot drift from the
-/// version, author, repository and license the build was made with. The
-/// repository is text only: the program never opens a link.
+/// is. Build facts come from the package manifest. Only the author's fixed
+/// website is selectable; the repository stays plain text.
 pub fn about_entries() -> Vec<Entry> {
     vec![
         Entry::Title("Hardware Info"),
@@ -123,13 +124,19 @@ pub fn about_entries() -> Vec<Entry> {
         Entry::Separator,
         Entry::Heading("Developer"),
         Entry::Text(env!("CARGO_PKG_AUTHORS")),
+        Entry::Heading("Author's website (opens browser)"),
+        Entry::Command {
+            id: ID_AUTHOR_WEBSITE,
+            label: AUTHOR_WEBSITE_URL,
+        },
         Entry::Heading("Source code"),
         Entry::Text(env!("CARGO_PKG_REPOSITORY")),
         Entry::Heading("License"),
         Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
         Entry::Separator,
         Entry::Heading("Privacy"),
-        Entry::Text("Nothing is sent anywhere."),
+        Entry::Text("Hardware readings stay on this computer."),
+        Entry::Text("Only selecting the website opens a browser."),
     ]
 }
 
@@ -642,15 +649,36 @@ mod tests {
             "{texts:?}"
         );
         assert!(texts.contains(&"MIT License"));
-        assert!(texts.iter().any(|t| t.contains("Nothing is sent anywhere")));
+        assert!(texts.contains(&"Hardware readings stay on this computer."));
     }
 
     #[test]
-    fn about_is_read_only_so_the_keyboard_has_nothing_to_choose() {
+    fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
         let entries = about_entries();
-        assert!(entries.iter().all(|entry| !entry.is_selectable()));
-        assert_eq!(step(&entries, None, true), None);
-        assert_eq!(step(&entries, None, false), None);
+        let selectable: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.is_selectable())
+            .collect();
+        assert_eq!(selectable.len(), 1);
+        let (index, entry) = selectable[0];
+        assert_eq!(
+            *entry,
+            Entry::Command {
+                id: ID_AUTHOR_WEBSITE,
+                label: "https://www.simondoescloud.com",
+            }
+        );
+        assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
+        assert_eq!(step(&entries, None, true), Some(index));
+        assert_eq!(step(&entries, None, false), Some(index));
+        let tops = row_tops(&entries, identity);
+        assert_eq!(row_at(&tops, tops[index]), Some(index));
+        assert_eq!(entries[index].id(), Some(ID_AUTHOR_WEBSITE));
+        assert_eq!(
+            settings_for_command(Settings::default(), ID_AUTHOR_WEBSITE),
+            None
+        );
     }
 
     #[test]

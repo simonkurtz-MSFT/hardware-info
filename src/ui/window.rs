@@ -34,16 +34,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
     GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, IsWindowVisible, LoadCursorW,
-    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN,
-    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
-    SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
-    SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
-    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    MB_ICONERROR, MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
+    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
+    SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG,
+    SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
+    SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL,
+    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -874,6 +875,21 @@ unsafe extern "system" fn window_proc(
         }
         // SAFETY: default handling.
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
+
+    // Browser launch and error dialogs can re-enter this procedure. Do not
+    // borrow App across either call.
+    if message == WM_COMMAND && wparam == menu::ID_AUTHOR_WEBSITE as usize && lparam == 0 {
+        if let Err(code) = crate::github_links::open_author_website(hwnd) {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the author's website (Windows Shell error {code}).\n\
+                 Open https://www.simondoescloud.com in your browser manually."
+            ));
+            // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
     }
 
     let Some(app) = app_from_window(hwnd) else {

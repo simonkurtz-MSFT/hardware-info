@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An **Author's website (opens browser)** link in About, opening exactly
+  `https://www.simondoescloud.com` only when clicked or activated with Enter or
+  Space. The owner approved this narrow privacy-policy exception: the browser
+  receives no hardware readings, device details or settings from the app, but
+  the website can see the browser's public IP and normal request metadata.
+  `tests/privacy.rs` pins the destination, Shell call and activation path.
+  No crate, feature or DLL allowlist was widened; the CLI remains offline.
 - Native Windows 11 window (x64 and ARM64) showing temperatures and fan speeds,
   with light/dark theme, per-monitor DPI scaling, scrolling, and sampling that
   pauses while minimized.
@@ -54,8 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program name, version, developer, the GitHub address of the source, the license
   and the privacy promise. Its facts come from the package manifest (the new
   `authors` field and the existing version, repository and license), so they
-  cannot drift from the build. The address is text only because the program
-  never opens links; no import or API was added for it.
+  cannot drift from the build. The source address remains text only; the
+  separately approved author website link is described above.
 - A **Run as** setting (Administrator by default, or Standard user), applied at
   the next start. With Administrator, a window that is not already elevated asks
   Windows, through the UAC prompt, to start an elevated copy of itself and then

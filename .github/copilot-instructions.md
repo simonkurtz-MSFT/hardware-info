@@ -73,14 +73,21 @@ not an updater. Keep the existing guards until the corresponding feature ships.
   A newer-version notice may link only to `/releases/tag/<validated-tag>` on
   the same repository. Construct URLs locally; never open a URL supplied by
   the response. Allow only a single SemVer tag segment, no query or fragment.
+- **Author website (owner-approved exception):** About may also open exactly
+  `https://www.simondoescloud.com`, only on a deliberate click or keyboard
+  activation. Use the same confined browser handoff in `src/ui/github_links.rs`,
+  with no arguments, query, fragment, probing or automatic launch. Do not send
+  readings, device details or settings. Disclose that the browser makes its own
+  request and the website can see its normal request metadata.
 
 ### Enforcement
 
 Keep crate, feature, API and per-executable DLL checks in `tests/privacy.rs`.
-For this feature only, confine WinHTTP (`Win32_Networking_WinHttp`,
+For the release-check feature only, confine WinHTTP (`Win32_Networking_WinHttp`,
 `winhttp.dll`) to `src/ui/release_check.rs` and the browser handoff to a separate
 `ShellExecuteW` call in `src/ui/github_links.rs` with the `open` verb, a validated
-HTTPS destination and no arguments. These two files may contain thin FFI layers
+HTTPS destination (including the fixed author website exception) and no arguments.
+These two files may contain thin FFI layers
 under the safety rules below. Pin the exact imports, request destination, link
 construction and settings key. Keep the CLI import allowlist unchanged. Test
 that disabled, reset and invalid settings make zero requests, that a relaunch
