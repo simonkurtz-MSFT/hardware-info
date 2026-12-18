@@ -474,6 +474,21 @@ mod tests {
     }
 
     #[test]
+    fn a_work_area_away_from_the_origin_keeps_the_drop_down_on_its_monitor() {
+        // A monitor above and to the right of the primary one has negative
+        // and large coordinates; the drop-down must stay on it.
+        let work = Area {
+            left: 3403,
+            top: -2160,
+            right: 7243,
+            bottom: -60,
+        };
+        assert_eq!(popup_origin((3600, -2000), 300, 600, work), (3600, -2000));
+        assert_eq!(popup_origin((7200, -2000), 300, 600, work), (6943, -2000));
+        assert_eq!(popup_origin((3600, -100), 300, 600, work), (3600, -660));
+    }
+
+    #[test]
     fn the_bar_items_scale_sit_inside_the_bar_and_do_not_overlap() {
         let settings = bar_item(BarMenu::Settings, identity);
         let about = bar_item(BarMenu::About, identity);

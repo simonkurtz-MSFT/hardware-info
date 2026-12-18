@@ -105,7 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are the menu rows. The three groups of choices now sit under headings in one
   drop-down instead of nested submenus, and F10 or Alt+S open it. Choices, saved
   values and behavior are otherwise unchanged. The release executable grew by
-  about 8 KB (2.4%) on x64 and 6.5 KB (2.1%) on ARM64; no import was added.
+  about 8 KB (2.4%) on x64 and 6.5 KB (2.1%) on ARM64; no import was added. The
+  drop-down is kept inside the work area of the monitor its window is on, so it
+  opens next to its bar item on any monitor, not only the primary one.
 - The window now opens centered on the primary screen instead of on the area
   above the taskbar, so with a taskbar along the bottom the gaps above and below
   are equal. It is moved only as far as needed to stay clear of the taskbar.

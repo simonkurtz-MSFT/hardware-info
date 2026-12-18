@@ -16,15 +16,15 @@
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DT_END_ELLIPSIS, DT_SINGLELINE,
     DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, FrameRect,
-    HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode,
-    TRANSPARENT,
+    GetMonitorInfoW, HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromPoint, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -33,11 +33,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
     GetClientRect, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, PostMessageW,
-    RegisterClassExW, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW,
-    ShowWindow, SystemParametersInfoW, WM_APP, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY,
-    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
-    WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    RegisterClassExW, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW, ShowWindow, WM_APP,
+    WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use hardware_info::win::wide;
@@ -146,6 +145,35 @@ pub fn register() -> bool {
     unsafe { RegisterClassExW(&class) != 0 }
 }
 
+/// The work area (the screen minus the taskbar) of the monitor nearest `point`,
+/// in screen pixels. The drop-down has to be kept on the monitor its window is
+/// on: the system-wide work-area query answers only for the primary monitor,
+/// which pulled the drop-down onto a different screen whenever the window was
+/// on another one.
+fn work_area_near(point: (i32, i32)) -> Option<Area> {
+    // SAFETY: MONITORINFO is plain data; `cbSize` is set as the API requires.
+    let mut info: MONITORINFO = unsafe { zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: the monitor handle comes from the call just before it, and
+    // `info` is a valid out-pointer.
+    let found = unsafe {
+        let monitor = MonitorFromPoint(
+            POINT {
+                x: point.0,
+                y: point.1,
+            },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        GetMonitorInfoW(monitor, &mut info) != 0
+    };
+    found.then_some(Area {
+        left: info.rcWork.left,
+        top: info.rcWork.top,
+        right: info.rcWork.right,
+        bottom: info.rcWork.bottom,
+    })
+}
+
 /// Shows the drop-down, `width` 96-DPI pixels wide, with its top-left corner at
 /// `anchor` (screen pixels), moved as needed to stay on the screen, and starts
 /// capturing the mouse. Returns its handle, or null if it could not be created.
@@ -164,26 +192,10 @@ pub fn open(
     let tops = menu::row_tops(&entries, s);
     let (width, height) = (s(width), menu::popup_height(&tops, s));
 
-    let mut work = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
+    let (x, y) = match work_area_near(anchor) {
+        Some(work) => menu::popup_origin(anchor, width, height, work),
+        None => anchor,
     };
-    // SAFETY: `work` is a valid RECT out-pointer.
-    unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) };
-    let (x, y) = if work.right > work.left {
-        let work = Area {
-            left: work.left,
-            top: work.top,
-            right: work.right,
-            bottom: work.bottom,
-        };
-        menu::popup_origin(anchor, width, height, work)
-    } else {
-        anchor
-    };
-
     let hot = if select_first {
         menu::step(&entries, None, true)
     } else {
