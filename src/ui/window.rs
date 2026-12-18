@@ -248,8 +248,7 @@ struct App {
     open_menu: Option<BarMenu>,
     /// The bar item the mouse is over.
     bar_hot: Option<BarMenu>,
-    /// The icon shown in the notification area while the window is hidden
-    /// there, or null. Owned by the App until it is taken out of the tray.
+    /// Registered on first minimize to the tray and retained across restores.
     tray_icon: HICON,
     /// The message Explorer sends when its taskbar is created again.
     taskbar_created: u32,
@@ -570,6 +569,10 @@ fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
         app.rebuild_resources();
         apply_title_bar_theme(hwnd, dark);
     }
+    if new.minimize_to == MinimizeTo::Taskbar && !app.tray_icon.is_null() {
+        drop_tray_icon(hwnd, app);
+        show_taskbar_if_hidden(hwnd);
+    }
     invalidate(hwnd);
 }
 
@@ -580,8 +583,7 @@ fn drop_tray_icon(hwnd: HWND, app: &mut App) {
         return;
     }
     tray::remove(hwnd);
-    // SAFETY: the icon was made by `hide_to_tray`, is no longer shown, and is
-    // destroyed exactly once.
+    // SAFETY: the app owned this icon and no longer uses it.
     unsafe { DestroyIcon(icon) };
 }
 
@@ -623,58 +625,56 @@ fn recover_tray_window(elevated: bool) -> bool {
     }
 }
 
-/// Hide only after Explorer accepts the icon; otherwise keep the taskbar button.
-fn hide_to_tray(hwnd: HWND) {
+/// Register once, independently of whether the window is currently visible.
+fn ensure_tray_icon(hwnd: HWND) -> bool {
     let Some(app) = app_from_window(hwnd) else {
-        return;
+        return false;
     };
-    // The user may have restored the window since this was requested.
-    // SAFETY: plain query on a live window.
-    let minimized = unsafe { IsIconic(hwnd) } != 0;
-    if app.settings.minimize_to != MinimizeTo::SystemTray || !app.tray_icon.is_null() || !minimized
-    {
-        return;
+    if app.settings.minimize_to != MinimizeTo::SystemTray {
+        return false;
+    }
+    if !app.tray_icon.is_null() {
+        return true;
     }
     // The tray uses the main display's scale, not the window's.
     // SAFETY: plain queries with no pointer arguments.
     let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
     let icon = app_icon(size);
     if icon.is_null() {
-        return;
+        return false;
     }
-    if !tray::add(hwnd, icon) {
-        // SAFETY: the icon was just made, was never shown, and is destroyed once.
-        unsafe { DestroyIcon(icon) };
-        return;
+    if tray::add(hwnd, icon) {
+        // Explorer can dispatch messages during registration.
+        if let Some(app) = app_from_window(hwnd) {
+            if app.settings.minimize_to == MinimizeTo::SystemTray {
+                app.tray_icon = icon;
+                return true;
+            }
+            tray::remove(hwnd);
+        }
     }
-    // Explorer can dispatch messages during registration. Reacquire the
-    // window state and don't hide a window that was restored in the meantime.
-    let Some(app) = app_from_window(hwnd) else {
-        // SAFETY: the window is gone; the icon hasn't changed owners yet.
-        unsafe { DestroyIcon(icon) };
-        return;
-    };
-    app.tray_icon = icon;
-    // SAFETY: plain query on a live window.
-    if unsafe { IsIconic(hwnd) } == 0 {
-        drop_tray_icon(hwnd, app);
-        return;
-    }
-    // Hiding sends messages back to this window, so `app` is not used again.
-    // SAFETY: hides a live window owned by this thread.
-    unsafe { ShowWindow(hwnd, SW_HIDE) };
+    // SAFETY: the icon was made here and ownership never passed to the App.
+    unsafe { DestroyIcon(icon) };
+    false
 }
 
-/// Brings the window back from the notification area.
-fn restore_from_tray(hwnd: HWND) {
-    if let Some(app) = app_from_window(hwnd) {
-        drop_tray_icon(hwnd, app);
-    }
-    // Showing the window sends messages back to this one, so no borrow of the
-    // `App` is held here.
-    // SAFETY: shows and activates a live window owned by this thread.
+fn show_taskbar_if_hidden(hwnd: HWND) {
+    // SAFETY: show the hidden window without activating or restoring it.
     unsafe {
-        ShowWindow(hwnd, SW_RESTORE);
+        if IsIconic(hwnd) != 0 && IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOWNA);
+        }
+    }
+}
+
+fn restore_from_tray(hwnd: HWND) {
+    // Explorer may send both a release and a selection. Don't unmaximize an
+    // already restored window on the second event or a subsequent click.
+    // SAFETY: shows and activates a live window without holding an App borrow.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
         SetForegroundWindow(hwnd);
     }
 }
@@ -886,11 +886,8 @@ unsafe extern "system" fn window_proc(
             // A DPI change or duplicate broadcast can leave the old icon
             // registered. Clear it before adding its replacement.
             drop_tray_icon(hwnd, app);
-            hide_to_tray(hwnd);
-            if app_from_window(hwnd).is_some_and(|app| app.tray_icon.is_null()) {
-                // SAFETY: show the live window in its current (minimized)
-                // state without taking focus. No App borrow spans ShowWindow.
-                unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            if !ensure_tray_icon(hwnd) {
+                show_taskbar_if_hidden(hwnd);
             }
         }
         return 0;
@@ -937,8 +934,6 @@ unsafe extern "system" fn window_proc(
                     unsafe { PostMessageW(hwnd, WM_HIDE_TO_TRAY, 0, 0) };
                 }
             } else {
-                // Back on screen by any route, so the tray icon has no job left.
-                drop_tray_icon(hwnd, app);
                 if let Some(worker) = &app.worker {
                     worker.unpark();
                 }
@@ -949,11 +944,21 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_HIDE_TO_TRAY => {
-            hide_to_tray(hwnd);
+            // A restore can race the posted message or Explorer's registration.
+            // SAFETY: query and hide this thread's window without holding an App borrow.
+            unsafe {
+                if IsIconic(hwnd) != 0 && ensure_tray_icon(hwnd) && IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
             0
         }
         WM_RECOVER_TRAY => {
             if app.tray_icon.is_null() || app.elevated.map(usize::from) != Some(wparam) {
+                return 0;
+            }
+            // SAFETY: recheck on the owning thread; a visible window can now have an icon.
+            if unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) == 0 } {
                 return 0;
             }
             restore_from_tray(hwnd);
@@ -961,7 +966,6 @@ unsafe extern "system" fn window_proc(
             isize::from(unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 })
         }
         WM_TRAY => {
-            // Explorer can send both a button release and a selection for one click.
             if !app.tray_icon.is_null() {
                 on_tray_event(hwnd, wparam, lparam);
             }

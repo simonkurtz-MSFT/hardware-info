@@ -69,15 +69,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A **Minimize to** setting (Taskbar by default, or System tray). With System
   tray, minimizing hides the window and leaves one icon in the notification area:
   a click restores the window, and a right click offers Show Hardware Info and
-  Exit. The icon exists only while the window is hidden, sampling pauses as for
-  any minimized window, the close button still exits, and if Windows rejects
-  the icon the window stays minimized on the taskbar. If Explorer restarts,
-  the icon is added again. The setting is saved as a fifth value,
+  Exit. Sampling pauses as for any minimized window, the close button still
+  exits, and if Windows rejects the icon the window stays minimized on the
+  taskbar. If Explorer restarts, the icon is added again. The setting is
+  saved as a fifth value,
   `MinimizeToTray` (0 or 1), and Reset to defaults removes it with the others.
   The icon's menu is the standard Windows menu, so it is not dark in the dark
-  theme. Verified with posted messages only on x64; a real click, the icon's look
-  in the notification area, the elevated case and ARM64 have not been run (see
-  the README's verification status).
+  theme. See the README's verification status for the limits of the x64 checks.
 - A program icon, used for the window, the taskbar and the tray: a white
   thermometer on a rounded blue square, drawn from shapes at the size Windows
   asks for (`src/ui/icon.rs`) rather than stored as a resource, so it adds no
@@ -110,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- After the first minimize to **System tray**, restoring the window keeps the
+  icon. Clicking it again brings the window forward without changing its size.
+  Switching to **Taskbar**, resetting settings or exiting removes the icon.
 - The window executable identifies itself as **Hardware Info** in Windows file
   properties and taskbar settings. Its filename stays `hardware-info.exe`.
 - The **This app** card uses the theme's blue accent for **Private** and its

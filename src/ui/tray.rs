@@ -1,13 +1,7 @@
-//! The icon in the notification area (system tray) that stands in for the
-//! window while "Minimize to: System tray" has it hidden: a click brings the
-//! window back, and a right click offers "Show" and "Exit".
-//!
-//! This is a purely local, visual feature. It asks Explorer to draw one icon
-//! and to send this window a message when the icon is used; nothing is
-//! launched, loaded or sent anywhere, and the icon exists only while the
-//! window is hidden. `tests/privacy.rs` confines the Shell API to the few
-//! names imported here and to `elevation.rs`, and forbids balloon
-//! notifications, which this program never shows.
+//! One notification-area icon, retained across restores after the first
+//! minimize to the tray. A click shows the window; right-click offers Show
+//! and Exit. Explorer reports those events locally. `tests/privacy.rs` pins
+//! the Shell calls and tooltip and forbids balloon notifications.
 #![allow(unsafe_code)]
 
 use std::mem::{size_of, zeroed};

@@ -123,13 +123,14 @@ access and allowed requests; the crate and DLL allowlists are unchanged.
 ## System tray icon
 
 The **Settings > Minimize to** choice (Taskbar by default) can send a minimized
-window to the notification area instead. It is purely visual and local. Only
-while the window is hidden that way, `src/ui/tray.rs`:
+window to the notification area instead. It is purely visual and local.
+The window uses `src/ui/tray.rs` as follows:
 
 1. Asks Explorer, through `Shell_NotifyIconW`, to add one icon (add, then set the
    modern message format), with a fixed tooltip, "Hardware Info". Explorer sends
    clicks on it back to this program's own window as ordinary window messages.
-2. Removes the icon again when the window is restored, closed or exits.
+2. Keeps the same icon after restoring the window. Switching to Taskbar,
+   resetting settings or exiting removes it.
 3. Shows a small standard Windows menu (Show Hardware Info, Exit) on a right click.
 4. Lets Explorer's "taskbar was re-created" broadcast reach an elevated window
    (one `ChangeWindowMessageFilterEx` call, for that one message), so the icon
