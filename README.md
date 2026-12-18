@@ -247,6 +247,7 @@ tests; a live browser launch has not been exercised.
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+node --test tests/automation/sync-main.test.cjs
 ```
 
 | Path               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -254,11 +255,16 @@ cargo test --locked
 | `src/lib/`         | The `hardware_info` library both executables share: the data model, the sensor readers (`temperature.rs`, `fan.rs`, `surface_fan.rs`, `system.rs`, `device.rs`, `sampler.rs`), the processor, memory and mainboard readers (`hardware.rs`, `topology.rs`, `smbios.rs`, `live.rs`), shared presentation logic (`report.rs`) and the FFI helpers (`win.rs`).                                                                                                                                                            |
 | `src/ui/`          | The window executable `hardware-info`: the Win32 window (`window.rs`), the Settings menu's contents and layout (`menu.rs`) and its drop-down window (`menu_window.rs`), shared drawing helpers (`gdi.rs`), display decisions (`view.rs`), settings and their registry store (`settings.rs`, `settings_store.rs`), the one-time elevation relaunch (`elevation.rs`), the notification-area icon (`tray.rs`) and the program's icon drawn from shapes (`icon.rs`), and the "This app" meter (`process.rs`, `usage.rs`). |
 | `src/cli/`         | The terminal executable `hardware-info-cli`: `main.rs` and the text and JSON renderers (`render.rs`).                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `src/{lib,ui,cli}/tests/` | Unit-test modules included only by their parent source files under `#[cfg(test)]`, preserving private access without adding production API. |
 | `tests/privacy.rs` | Fails if a dependency, API feature, source token or imported DLL could enable network access.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tests/cli.rs`     | End-to-end checks of the terminal executable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `tests/automation/` | Node.js test entrypoints for repository automation, separate from the scripts invoked by workflows. |
 
 The window and the terminal tool each depend on the library and never on each
-other. Pure logic has unit tests beside it; `unsafe` is confined to the thin
+other. Pure logic has `#[cfg(test)]` unit-test modules in the corresponding
+`src/{lib,ui,cli}/tests/` directory; `cargo test --locked` runs them together
+with the Rust integration tests. The standalone automation suite is run with
+the Node.js command above. `unsafe` is confined to the thin
 Windows layers (`win.rs`, the sensor and hardware readers, `window.rs`, `menu_window.rs`,
 `gdi.rs`, `process.rs`, `elevation.rs`, `tray.rs`, `github_links.rs` and `settings_store.rs`), each block with a
 `SAFETY` comment.
@@ -275,6 +281,8 @@ in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes a
 recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the shared
 [simonkurtz-MSFT/best-practices](https://github.com/simonkurtz-MSFT/best-practices)
 reference (a private collection; linking to it is permitted).
+See [development layout and test conventions](docs/development.md) for directory
+ownership, naming rules, and the complete local/CI command set.
 For the author-link change, `docs/guides/style-and-coding.md` and
 `docs/guides/validation-and-releases.md` were reviewed at collection commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. They inform `src/ui/menu.rs`,

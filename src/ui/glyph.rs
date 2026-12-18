@@ -39,22 +39,5 @@ pub fn render(data: &[u8], size: usize) -> Vec<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn dashboard_art_keeps_color_and_smooth_transparent_edges_at_display_scales() {
-        for size in [24, 30, 36, 48] {
-            for data in CARDS.map(|(_, data)| data).into_iter().chain([INFO]) {
-                let pixels = render(data, size);
-                assert_eq!(pixels.len(), size * size);
-                assert_eq!(pixels[0], 0);
-                let colors: BTreeSet<_> =
-                    pixels.iter().filter(|&&pixel| pixel >> 24 == 255).collect();
-                assert!(colors.len() >= 3);
-                assert!(pixels.iter().any(|p| (1..255).contains(&(p >> 24))));
-            }
-        }
-    }
-}
+#[path = "tests/glyph.rs"]
+mod tests;

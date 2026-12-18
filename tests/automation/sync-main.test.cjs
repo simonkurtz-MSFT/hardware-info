@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const sync = require('./sync-main.cjs');
+const sync = require('../../.github/scripts/sync-main.cjs');
 
 const repo = { owner: 'example', repo: 'project' };
 

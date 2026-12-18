@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Separated Rust unit-test modules from production source files, moved the
+  automation test suite under `tests/automation/`, and documented test discovery
+  and naming conventions.
+
 ### Added
 
 - An **Author's website (opens browser)** link in About, opening exactly
