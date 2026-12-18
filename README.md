@@ -151,14 +151,17 @@ You can switch between Settings and About with a single click.
   [Privacy](docs/privacy.md#administrator-elevation).
 - **Minimize to** (Taskbar by default) chooses where the window goes when you
   minimize it. With **System tray** it leaves the taskbar and a small icon (a
-  white thermometer on a blue square) appears in the notification area; Windows
-  may put a new icon under the "hidden icons" arrow until you drag it out. Click
-  the icon to bring the window back, or right-click it for **Show Hardware Info**
-  and **Exit**; that menu is drawn by Windows, so it does not follow the app's
-  dark theme. The close button still exits. The icon exists only while the window
-  is hidden, and sampling pauses meanwhile like any minimized window. If Windows
-  cannot show the icon, the window stays minimized on the taskbar so it cannot be
-  lost. The icon is purely local; see
+  white thermometer on a blue square) appears by the clock on the **main
+  display**, even if you minimized on another screen. If it isn't beside the
+  clock, open **Show hidden icons** (the up arrow). Drag the icon from there
+  onto the taskbar to keep it visible while minimized. If the arrow is missing,
+  right-click the taskbar, open **Taskbar settings > Other system tray icons**
+  and turn on **Hardware Info** or **Hidden icon menu**.
+  Click the icon to restore the window, or right-click it for **Show Hardware
+  Info** and **Exit**. Windows draws that menu. The close button still exits.
+  The icon exists only while the window is hidden, and sampling pauses while
+  minimized. If Explorer rejects the icon, including after a taskbar restart,
+  the minimized window is available on the taskbar instead. See
   [Privacy](docs/privacy.md#system-tray-icon).
 - **About** (click it, or press F1 or Alt+A) names the program and its version,
   its developer, where the source is on GitHub, its license and the privacy

@@ -23,8 +23,8 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Controls::{SetScrollInfo, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::{
-    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
-    GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+    GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
@@ -37,7 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
     SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
     SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN,
-    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
     TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
     WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
@@ -584,8 +584,9 @@ fn hide_to_tray(hwnd: HWND) {
     {
         return;
     }
-    // SAFETY: plain query with no pointer arguments.
-    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, app.dpi) };
+    // The tray uses the main display's scale, not the window's.
+    // SAFETY: plain queries with no pointer arguments.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
     let icon = app_icon(size);
     if icon.is_null() {
         return;
@@ -595,7 +596,19 @@ fn hide_to_tray(hwnd: HWND) {
         unsafe { DestroyIcon(icon) };
         return;
     }
+    // Explorer can dispatch messages during registration. Reacquire the
+    // window state and don't hide a window that was restored in the meantime.
+    let Some(app) = app_from_window(hwnd) else {
+        // SAFETY: the window is gone; the icon hasn't changed owners yet.
+        unsafe { DestroyIcon(icon) };
+        return;
+    };
     app.tray_icon = icon;
+    // SAFETY: plain query on a live window.
+    if unsafe { IsIconic(hwnd) } == 0 {
+        drop_tray_icon(hwnd, app);
+        return;
+    }
     // Hiding sends messages back to this window, so `app` is not used again.
     // SAFETY: hides a live window owned by this thread.
     unsafe { ShowWindow(hwnd, SW_HIDE) };
@@ -814,10 +827,17 @@ unsafe extern "system" fn window_proc(
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
 
-    // Explorer restarted and every notification icon is gone: put ours back.
     if message == app.taskbar_created && message != 0 {
         if !app.tray_icon.is_null() {
-            tray::add(hwnd, app.tray_icon);
+            // A DPI change or duplicate broadcast can leave the old icon
+            // registered. Clear it before adding its replacement.
+            drop_tray_icon(hwnd, app);
+            hide_to_tray(hwnd);
+            if app_from_window(hwnd).is_some_and(|app| app.tray_icon.is_null()) {
+                // SAFETY: show the live window in its current (minimized)
+                // state without taking focus. No App borrow spans ShowWindow.
+                unsafe { ShowWindow(hwnd, SW_SHOWNA) };
+            }
         }
         return 0;
     }

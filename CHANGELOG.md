@@ -160,6 +160,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A window hidden in the system tray returns to the taskbar, still minimized,
+  if Explorer cannot register its icon again. Settings points to the hidden
+  icons arrow by the main display's clock, and the icon is sized for that display.
 - Clicking Settings or About while the other menu is open switches directly
   to the selected menu instead of consuming the first click.
 

@@ -183,7 +183,7 @@ impl MinimizeTo {
     pub fn menu_label(self) -> &'static str {
         match self {
             Self::Taskbar => "Taskbar",
-            Self::SystemTray => "System tray",
+            Self::SystemTray => "System tray (\u{2c4} by main clock)",
         }
     }
 
