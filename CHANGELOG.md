@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A pinned Markdown lint check for contributors and CI, including whitespace
   inside fenced examples.
+- Read-only CI coverage for the mocked sync-main script tests.
 - An **Author's website (opens browser)** link in About, opening exactly
   `https://www.simondoescloud.com` only when clicked or activated with Enter or
   Space. The owner approved this narrow privacy-policy exception: the browser

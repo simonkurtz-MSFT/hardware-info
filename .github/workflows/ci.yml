@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  markdown:
-    name: Markdown lint
+  node-checks:
+    name: Markdown lint and sync-main tests
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -24,8 +24,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '24'
-      - run: npx --yes markdownlint-cli2@0.25.0 --no-modules
+          node-version: '26'
+      - run: npx --yes markdownlint-cli2@0.24.2 --no-modules
+      - run: node --test .github/scripts/sync-main.test.cjs
 
   windows-x64:
     name: Windows x64 (format, lint, test, build)

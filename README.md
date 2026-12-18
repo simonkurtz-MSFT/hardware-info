@@ -249,14 +249,23 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-For Markdown, install Node.js 22 or newer and run from the repository root
-(the first run downloads the pinned tool from npm):
+For contributor checks, install a supported LTS release compatible with the
+pinned linter; Node.js 26 (the current Active LTS line used by CI) is recommended.
+See the [Node.js release schedule](https://nodejs.org/about/releases/).
+Node.js is not needed to run Hardware Info. From the repository root, run:
 
 ```powershell
-npx --yes markdownlint-cli2@0.25.0 --no-modules
+npx --yes markdownlint-cli2@0.24.2 --no-modules
+node --test .github/scripts/sync-main.test.cjs
 ```
 
-This checks repository Markdown, including `.github/`, without modifying files.
+The first command downloads the pinned linter from npm if needed and checks
+repository Markdown, including `.github/`, without modifying files. The second
+uses mocked GitHub responses and does not update branches.
+
+CI also cross-builds and lints for Windows ARM64; cross-building does not run
+the ARM64 tests. Run `cargo test --locked` on native ARM64 before release when
+a suitable CI runner is unavailable.
 
 | Path               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -284,6 +293,13 @@ in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes a
 recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the shared
 [simonkurtz-MSFT/best-practices](https://github.com/simonkurtz-MSFT/best-practices)
 reference (a private collection; linking to it is permitted).
+The Markdownlint configuration adapts
+`templates/lint/.markdownlint-cli2.jsonc` from collection commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to the root
+`.markdownlint-cli2.jsonc`: explicit globs include `.github/`, and ignores
+cover this project's generated `target/` and `node_modules/` directories.
+The pinned `npx` invocation downloads the exact linter version instead of using
+a locally installed package, as this project has no Node dependency manifest.
 For the author-link change, `docs/guides/style-and-coding.md` and
 `docs/guides/validation-and-releases.md` were reviewed at collection commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. They inform `src/ui/menu.rs`,

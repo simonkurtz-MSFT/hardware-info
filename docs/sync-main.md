@@ -18,4 +18,4 @@ The job checks out only its script from the push to `main`, never PR code. It us
 
 After an update, matching `pull_request` workflows triggered by `synchronize` **require approval**. A contributor with write access should review the new head and select **Approve workflows to run** in the PR merge box. The token's push does not trigger `push` workflows. See [when `GITHUB_TOKEN` triggers workflow runs](https://docs.github.com/en/actions/concepts/security/github_token#when-github_token-triggers-workflow-runs).
 
-To exercise the sync logic offline with Node.js 24 or later, run `node --test .github/scripts/sync-main.test.cjs`. The tests use mock API responses and do not update any branches.
+To exercise the sync logic offline, use the supported Node.js LTS toolchain in the [contributor instructions](../README.md#develop) and run `node --test .github/scripts/sync-main.test.cjs`. The tests use mock API responses and do not update any branches.

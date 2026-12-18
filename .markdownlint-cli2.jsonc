@@ -2,7 +2,10 @@
   "globs": ["**/*.md", ".github/**/*.md"],
   "ignores": ["**/node_modules/**", "target/**"],
   "config": {
-    "MD009": { "br_spaces": 0, "code_blocks": true, "strict": true },
-    "MD013": false
+    "default": true,
+    "MD009": { "br_spaces": 0, "code_blocks": true, "list_item_empty_lines": false, "strict": true },
+    "MD013": false,
+    "MD024": { "siblings_only": true },
+    "MD033": { "allowed_elements": ["details", "summary"] }
   }
 }
