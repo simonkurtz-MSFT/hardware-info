@@ -164,11 +164,12 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
   [Privacy](docs/privacy.md#identifying-data-is-never-read) for how that is
   enforced.
 - The "This app" card shows Hardware Info's own CPU use (as a share of the whole
-  machine, like Task Manager) and three memory figures, all measured in RAM right
-  now: **Private** is memory only this app uses (what Task Manager's Memory
-  column shows), **Shared** is Windows code that other programs use too, and
-  **Total** is private plus shared. CPU reads "measuring" for the first second
-  and after the window is restored from minimized.
+  machine, like Task Manager) and, on one line, three memory figures in the order
+  **Private / Shared / Total** (for example `5.4 MB, 15.2 MB, 20.6 MB`), all
+  measured in RAM right now: **Private** is memory only this app uses (what Task
+  Manager's Memory column shows), **Shared** is Windows code that other programs
+  use too, and **Total** is private plus shared. CPU reads "measuring" for the
+  first second and after the window is restored from minimized.
 - Sampling pauses while the window is minimized, so an idle window costs almost
   nothing.
 

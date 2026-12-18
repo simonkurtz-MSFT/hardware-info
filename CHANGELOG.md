@@ -33,8 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI for Windows x64 (format, lint, test, build) and an ARM64 cross-build, and
   Dependabot with an eight-day cooldown.
 - A "This app" card in the window showing Hardware Info's own CPU use (share of
-  the whole machine) and its memory as three figures, all measured in RAM right
-  now: private (only this app; what Task Manager shows as Memory), shared
+  the whole machine) and its memory as three figures on one line, in the order
+  Private / Shared / Total, all measured in RAM right now: private (only this
+  app; what Task Manager shows as Memory), shared
   (Windows code other programs use too) and total (private plus shared), with a
   note explaining each. It reads only the program's own process through
   `kernel32.dll`, so the import allowlist and the privacy guarantees are

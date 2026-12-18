@@ -68,7 +68,20 @@ pub fn format_megabytes(tenths: u32) -> String {
     format!("{} MB", one_decimal(tenths))
 }
 
-/// Shown under the memory rows so the three figures cannot be mistaken for one
+/// Label of the single row that shows private, shared and total memory.
+pub const MEMORY_LABEL: &str = "Private / Shared / Total";
+
+/// `5.4 MB, 15.2 MB, 20.6 MB`: private, shared and total, in that order.
+pub fn format_memory(usage: &ProcessUsage) -> String {
+    format!(
+        "{}, {}, {}",
+        format_megabytes(usage.private_tenth_mb),
+        format_megabytes(usage.shared_tenth_mb()),
+        format_megabytes(usage.total_tenth_mb)
+    )
+}
+
+/// Shown under the memory row so the three figures cannot be mistaken for one
 /// another, or for the totals other tools report.
 pub const MEMORY_NOTE: &str = "All three are what is in RAM right now. Private is memory only \
      this app uses, which Task Manager shows as Memory. Shared is Windows code \
@@ -89,15 +102,11 @@ pub fn process_rows(usage: Option<&ProcessUsage>, elevated: Option<bool>) -> Vec
     rows.extend(match usage {
         Some(usage) => [
             Row::found("CPU", format_cpu(usage.cpu_tenths)),
-            Row::found("Private memory", format_megabytes(usage.private_tenth_mb)),
-            Row::found("Shared memory", format_megabytes(usage.shared_tenth_mb())),
-            Row::found("Total memory", format_megabytes(usage.total_tenth_mb)),
+            Row::found(MEMORY_LABEL, format_memory(usage)),
         ],
         None => [
             Row::missing("CPU", "n/a"),
-            Row::missing("Private memory", "n/a"),
-            Row::missing("Shared memory", "n/a"),
-            Row::missing("Total memory", "n/a"),
+            Row::missing(MEMORY_LABEL, "n/a"),
         ],
     });
     rows
@@ -166,12 +175,14 @@ mod tests {
     }
 
     #[test]
-    fn process_rows_show_cpu_private_shared_and_total_or_n_a() {
+    fn process_rows_show_cpu_and_memory_on_one_line_or_n_a() {
         let rows = process_rows(Some(&usage(54, 206)), Some(false));
         assert_eq!(values(&rows, "CPU"), ["0.4%"]);
-        assert_eq!(values(&rows, "Private memory"), ["5.4 MB"]);
-        assert_eq!(values(&rows, "Shared memory"), ["15.2 MB"]);
-        assert_eq!(values(&rows, "Total memory"), ["20.6 MB"]);
+        assert_eq!(
+            values(&rows, "Private / Shared / Total"),
+            ["5.4 MB, 15.2 MB, 20.6 MB"]
+        );
+        assert_eq!(rows.len(), 3, "privileges, CPU and one memory line");
 
         let first = ProcessUsage {
             cpu_tenths: None,
@@ -183,12 +194,12 @@ mod tests {
         );
 
         let unread = process_rows(None, Some(false));
-        assert_eq!(unread.len(), 5);
-        assert_eq!(values(&unread, "Total memory"), ["n/a"]);
+        assert_eq!(unread.len(), 3);
+        assert_eq!(values(&unread, "Private / Shared / Total"), ["n/a"]);
         assert_eq!(
             unread.iter().filter(|row| row.missing).count(),
-            4,
-            "only the four readings are missing; privileges are known"
+            2,
+            "only the two readings are missing; privileges are known"
         );
     }
 
