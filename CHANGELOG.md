@@ -1,0 +1,205 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Native Windows 11 window (x64 and ARM64) showing temperatures and fan speeds,
+  with light/dark theme, per-monitor DPI scaling, scrolling, and sampling that
+  pauses while minimized.
+- `hardware-info-cli` terminal tool with text and `--json` output.
+- Temperatures from the ACPI thermal-zone performance counters, requiring no
+  administrator rights or driver.
+- Fan speed from standard ACPI fan devices. When ACPI provides no RPM and a
+  Surface Serial Hub is present, an elevated process can try a read-only
+  tachometer query. Standard users see that running as Administrator may help.
+  The window, CLI and JSON flag potentially stale firmware readings. No fan
+  controls, new drivers, libraries or network access were added.
+- Temperatures grouped under System, CPU, GPU and NPU in the window and in the
+  terminal text, with a `group` field per sensor in `--json`. A zone is placed
+  under CPU, GPU or NPU only when its firmware name says so; everything else is
+  System. Windows does not report which component a zone measures.
+- Privacy guardrails in `tests/privacy.rs`: crate allowlist, forbidden
+  `windows-sys` features, forbidden source APIs and an import-table allowlist for
+  both executables, with documentation in `docs/privacy.md`.
+- Device make and model, GPU names and NPU names, shown in a new System card in
+  the window and in the text and `--json` output of `hardware-info-cli`. They are
+  read from the firmware registry key and the Windows `Display` and
+  `ComputeAccelerator` device classes using libraries the app already imports, so
+  the privacy allowlists are unchanged. A component Windows does not list is
+  shown as "not detected", and firmware placeholder text is flagged as such.
+- CI for Windows x64 (format, lint, test, build) and an ARM64 cross-build, and
+  Dependabot with an eight-day cooldown.
+- A "This app" card in the window showing Hardware Info's own CPU use (share of
+  the whole machine) and its memory as three figures on one line, in the order
+  Private / Shared / Total, all measured in RAM right now: private (only this
+  app; what Task Manager shows as Memory), shared
+  (Windows code other programs use too) and total (private plus shared), with a
+  note explaining each. It reads only the program's own process through
+  `kernel32.dll`, so the import allowlist and the privacy guarantees are
+  unchanged.
+- A **Settings** menu in the window: refresh interval (1, 2 or 5 seconds),
+  temperature unit (Celsius or Fahrenheit), theme (match Windows, light or dark)
+  and Reset to defaults. The choices are saved as five values (the three display
+  choices plus the run-as and minimize-to choices below) under
+  `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
+  `tests/privacy.rs` now confines every registry and file write to
+  `src/ui/settings_store.rs`; no import allowlist was widened for this.
+- An **About** item in the menu bar (click it, or press F1 or Alt+A) showing the
+  program name, version, developer, the GitHub address of the source, the license
+  and the privacy promise. Its facts come from the package manifest (the new
+  `authors` field and the existing version, repository and license), so they
+  cannot drift from the build. The address is text only because the program
+  never opens links; no import or API was added for it.
+- A **Run as** setting (Administrator by default, or Standard user), applied at
+  the next start. With Administrator, a window that is not already elevated asks
+  Windows, through the UAC prompt, to start an elevated copy of itself and then
+  exits; if the prompt is declined it keeps running with the rights it has. The
+  "This app" card gains a Privileges row. Elevation may enable Surface fan readings
+  (see `docs/sensors.md`). The terminal tool does not elevate. The relaunch is
+  unit-tested for its decision rule only; the UAC prompt itself has not been run
+  on hardware. The x64 release executable grew by about 1.5 KB and ARM64 by about
+  1.5 KB, and the window now loads `shell32.dll`, which raised its working set by
+  roughly 3 MB and its private memory by roughly 0.3 MB on the x64 machine.
+- A **Minimize to** setting (Taskbar by default, or System tray). With System
+  tray, minimizing hides the window and leaves one icon in the notification area:
+  a click restores the window, and a right click offers Show Hardware Info and
+  Exit. Sampling pauses as for any minimized window, the close button still
+  exits, and if Windows rejects the icon the window stays minimized on the
+  taskbar. If Explorer restarts, the icon is added again. The setting is
+  saved as a fifth value,
+  `MinimizeToTray` (0 or 1), and Reset to defaults removes it with the others.
+  The icon's menu is the standard Windows menu, so it is not dark in the dark
+  theme. See the README's verification status for the limits of the x64 checks.
+- A program icon, used for the window, the taskbar and the tray: a white
+  thermometer on a rounded blue square, drawn from shapes at the size Windows
+  asks for (`src/ui/icon.rs`) rather than stored as a resource, so it adds no
+  file and stays sharp at every display scale.
+- **Processor**, **Memory** and **Mainboard and BIOS** details, in new cards in
+  the window and as new sections in the terminal text and new `processor`,
+  `memory` and `mainboard` keys in `--json` (existing keys are unchanged). The
+  Processor card shows the vendor, family, model and stepping, cores and
+  threads with their inferred classes, base, current, maximum and external
+  clocks, L1, L2 and L3 caches and the instruction sets. The Memory card shows
+  installed size, type, speed (in MT/s), the modules and memory in use. The
+  Mainboard and BIOS card shows maker, model, version and BIOS vendor, version
+  and date. The current clock and memory in use update live; the rest is read
+  once. A value the machine does not supply is left out. Sources are Windows'
+  processor topology, the firmware's SMBIOS table, the firmware registry key,
+  `pdh.dll` counters and `GlobalMemoryStatusEx`, all through libraries the
+  program already imports, so no crate, DLL or allowlist was added; see
+  `docs/sensors.md`. The card layout and live updates add cost: the x64 window
+  executable grew from 350,720 to 393,216 bytes, private memory was unchanged at
+  about 5.5 MB, and idle CPU measured in cycles was about 20% higher on the x64
+  machine, with run-to-run spread as large as the difference. The ARM64 build
+  compiles but has not been run.
+- Privacy guards for the new readers in `tests/privacy.rs`: no source may name
+  identifying data (serial numbers, asset tags, UUIDs, machine GUIDs, product
+  IDs, computer or user names, MAC or physical addresses, adapter listings), only
+  `src/lib/smbios.rs` may read the firmware table, and the SMBIOS parser may read
+  only a pinned list of descriptive field offsets. The program never reads
+  serial numbers, asset tags, unique IDs or the computer or user name; see
+  `docs/privacy.md`.
+
+### Changed
+
+- After the first minimize to **System tray**, restoring the window keeps the
+  icon. Clicking it again brings the window forward without changing its size.
+  Switching to **Taskbar**, resetting settings or exiting removes the icon.
+- The window executable identifies itself as **Hardware Info** in Windows file
+  properties and taskbar settings. Its filename stays `hardware-info.exe`.
+- The **This app** card uses the theme's blue accent for **Private** and its
+  memory value, without changing the font weight.
+- The minimum supported Rust version (`rust-version`) is now 1.89 (was 1.85),
+  because CPU feature detection for AVX-VNNI and AVX-512 and the language
+  features the new code uses need it. The pinned toolchain is unchanged at 1.91.0.
+- The version is now `1.0.0-beta.1` (a pre-release; nothing was tagged or
+  released), set in `Cargo.toml`, which remains the canonical version. The
+  terminal tool's `--version` and the About menu report it.
+- The Settings menu is now drawn by the app instead of by Windows, so the menu
+  bar and its drop-down are dark when the window is dark (Windows draws its own
+  menus light unless an app uses undocumented `uxtheme.dll` entry points, which
+  would need a library loaded at run time and a new import the privacy rules
+  forbid). The bar is taller (36 instead of about 20 pixels at 100% scale) and so
+  are the menu rows. The three groups of choices now sit under headings in one
+  drop-down instead of nested submenus, and F10 or Alt+S open it. Choices, saved
+  values and behavior are otherwise unchanged. The release executable grew by
+  about 8 KB (2.4%) on x64 and 6.5 KB (2.1%) on ARM64; no import was added. The
+  drop-down is kept inside the work area of the monitor its window is on, so it
+  opens next to its bar item on any monitor, not only the primary one.
+- The window now opens centered on the primary screen instead of on the area
+  above the taskbar, so with a taskbar along the bottom the gaps above and below
+  are equal. It is moved only as far as needed to stay clear of the taskbar.
+- The source tree is split by who needs the code: `src/lib/` for what the window
+  and the terminal tool share, `src/ui/` for the window and `src/cli/` for the
+  terminal tool, which can no longer depend on each other. Behavior, binary
+  sizes and the privacy allowlists are unchanged.
+- The centered dashboard now defaults to 1,080 logical pixels wide and the
+  window uses up to 90% of the screen's usable height. The privacy and refresh
+  footer is gone; About retains the privacy promise and Settings shows the
+  refresh interval.
+- The window no longer repeats the "Hardware Info" title inside its content (it
+  stays in the title bar) and no longer shows a "Hottest" summary beside
+  Temperatures. The terminal tool keeps its one-line "Hottest" summary.
+- A temperature group with no identified sensor (typically CPU, GPU and NPU) is
+  left out of the window and the terminal text instead of showing a "no sensor
+  identified" line. The explanatory note remains. `--json` is unchanged.
+- The Settings drop-down gained a **Minimize to** group, so it is taller. On a
+  screen too short for it, its rows are squeezed (to at most 70% of their height)
+  so the whole drop-down stays inside the monitor's work area instead of running
+  off the bottom.
+- The "No data at rest" privacy guarantee now reads "No sensor data at rest":
+  readings and device details are still never written, and the only thing saved
+  is the five settings above.
+- The app installs no drivers and loads no vendor libraries. The existing
+  administrator option can now enable a read-only Surface Serial Hub query.
+  The process-launch policy still has only the UAC exception below.
+- The dashboard uses two columns when wide and one when narrow. Multicolor
+  SVG icons identify the cards. Hovering over a blue information icon opens
+  its note without a click; moving away dismisses it. Keyboard access is
+  unchanged. The artwork is compiled into the window
+  and smoothed at the current display scale. Terminal output is unchanged.
+
+### Fixed
+
+- The dashboard no longer shows a nearly immovable scrollbar when only the
+  blank margin below the last card or warning extends past the window.
+- If Windows hides the tray icon, launching Hardware Info again with the same
+  privileges restores the hidden window. Settings calls the option **System
+  tray**. The icon accepts both mouse-button release and selection events.
+- A tray window returns to the taskbar, still minimized, if Explorer cannot
+  register its icon again. The icon is sized for the main display.
+- Clicking Settings or About while the other menu is open switches directly
+  to the selected menu instead of consuming the first click.
+
+### Security
+
+- Policy only: permit a future, off-by-default startup check for newer GitHub
+  releases in the window, plus user-activated links to the source and release
+  pages. The check may notify, never download or install. Neither the app nor
+  its privacy allowlists changed. See [Privacy](docs/privacy.md).
+- Owner-approved, narrow exception to "never launch another process": one
+  `ShellExecuteW` call in `src/ui/elevation.rs` with the `runas` verb, this
+  program's own path and no arguments. `shell32.dll` was added to the import
+  allowlist for it, and `tests/privacy.rs` pins the call (exactly one, exact
+  arguments, own path only) and rejects any other process launch or Shell API
+  use. No library loading, driver, network access or new crate was added; see
+  `docs/privacy.md`.
+- A second, narrow use of the Shell API, for the **Minimize to** tray icon
+  (requested by the owner as a feature; it widens the Shell API allowlist in
+  `tests/privacy.rs`, so the owner should confirm it). `src/ui/tray.rs` may
+  import only the names that add, set the version of and delete one
+  notification-area icon (`Shell_NotifyIconW` with `NIM_ADD`, `NIM_SETVERSION`
+  and `NIM_DELETE`), and the test pins that exact list, the four calls, the fixed
+  "Hardware Info" tooltip and the absence of balloon notifications, which would
+  carry text from the program to the shell. It also calls
+  `ChangeWindowMessageFilterEx` once, for Explorer's `TaskbarCreated` broadcast
+  only, so an elevated window hears it and can add its icon back; another test
+  confines that. No DLL was added (`shell32.dll` and `user32.dll` were already
+  imported, and the import allowlist is unchanged), nothing is launched, loaded
+  or sent, and no other file may use the Shell API.

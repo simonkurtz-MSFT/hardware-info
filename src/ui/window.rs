@@ -1,0 +1,1838 @@
+//! Native Win32 window: a custom-drawn, double-buffered view of the latest
+//! snapshot. Sampling runs on a worker thread so a slow driver call can never
+//! freeze the window, and it pauses while the window is minimized.
+#![allow(unsafe_code)]
+
+use std::cell::Cell;
+use std::mem::{size_of, zeroed};
+use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, Thread};
+use std::time::Duration;
+
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DT_CALCRECT,
+    DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC,
+    DeleteObject, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
+    InvalidateRect, PAINTSTRUCT, RoundRect, SRCCOPY, SelectObject, SetBkMode, TRANSPARENT,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::UI::Controls::{SetScrollInfo, WM_MOUSELEAVE};
+use windows_sys::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+    GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
+    VK_F10, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, IsWindowVisible, LoadCursorW,
+    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN,
+    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
+    SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
+    SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
+    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
+    TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE,
+    WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+};
+
+use hardware_info::model::{Snapshot, SystemInfo};
+use hardware_info::report::{
+    PLACEHOLDER_NOTE, Row, fan_explanation, format_rpm, group_explanation, mainboard_rows,
+    memory_rows, processor_rows, system_rows, visible_groups,
+};
+use hardware_info::sampler::Sampler;
+use hardware_info::system;
+use hardware_info::win::wide;
+
+use crate::elevation;
+use crate::gdi::{
+    DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
+};
+use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
+use crate::menu_window::{self, WM_MENU_CLOSED};
+use crate::process::ProcessMeter;
+use crate::settings::{MinimizeTo, Settings};
+use crate::settings_store;
+use crate::tray::{self, TrayCommand, WM_TRAY};
+use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
+use crate::view::{
+    Area, Card, Columns, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
+    format_temperature, heat, hint_area, scroll_limit,
+};
+
+const WM_APP_SAMPLE: u32 = WM_APP + 1;
+/// Posted to itself when the window is minimized, so that hiding it to the
+/// tray happens outside the size message that announced the minimizing.
+const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
+const WM_RECOVER_TRAY: u32 = WM_APP + 6;
+const WINDOW_CLASS: &str = "HardwareInfoWindow";
+const WINDOW_TITLE: &str = "Hardware Info";
+const WHEEL_DELTA: i32 = 120;
+
+/// Design size in device-independent pixels (96 DPI). The window is created at
+/// this size and then fitted to its content, see `initial_placement`.
+const START_WIDTH: i32 = 1080;
+const START_HEIGHT: i32 = 760;
+const MIN_WIDTH: i32 = 380;
+const MIN_HEIGHT: i32 = 320;
+/// The window may start up to this share of the work area's height; beyond
+/// that the content scrolls.
+const MAX_START_HEIGHT_PERCENT: i32 = 90;
+
+const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+#[derive(Clone, Copy)]
+struct Palette {
+    background: COLORREF,
+    card: COLORREF,
+    border: COLORREF,
+    text: COLORREF,
+    muted: COLORREF,
+    track: COLORREF,
+    accent: COLORREF,
+    cool: COLORREF,
+    warm: COLORREF,
+    hot: COLORREF,
+}
+
+const LIGHT: Palette = Palette {
+    accent: rgb(0x00, 0x64, 0xB0),
+    background: rgb(0xF3, 0xF3, 0xF3),
+    card: rgb(0xFF, 0xFF, 0xFF),
+    border: rgb(0xE0, 0xE0, 0xE0),
+    text: rgb(0x1B, 0x1B, 0x1B),
+    muted: rgb(0x5F, 0x5F, 0x5F),
+    track: rgb(0xE6, 0xE6, 0xE6),
+    cool: rgb(0x10, 0x7C, 0x41),
+    warm: rgb(0xB3, 0x6B, 0x00),
+    hot: rgb(0xC5, 0x1F, 0x24),
+};
+
+const DARK: Palette = Palette {
+    accent: rgb(0x74, 0xC3, 0xFF),
+    background: rgb(0x20, 0x20, 0x20),
+    card: rgb(0x2B, 0x2B, 0x2B),
+    border: rgb(0x3D, 0x3D, 0x3D),
+    text: rgb(0xFF, 0xFF, 0xFF),
+    muted: rgb(0xA6, 0xA6, 0xA6),
+    track: rgb(0x40, 0x40, 0x40),
+    cool: rgb(0x6C, 0xCB, 0x5F),
+    warm: rgb(0xFC, 0xB9, 0x40),
+    hot: rgb(0xFF, 0x99, 0xA4),
+};
+
+/// GDI objects that depend on the theme or the DPI; rebuilt when either changes.
+struct Resources {
+    heading: HFONT,
+    group: HFONT,
+    body: HFONT,
+    small: HFONT,
+    background: HBRUSH,
+    card: HBRUSH,
+    border: HBRUSH,
+    border_pen: HPEN,
+    accent: HBRUSH,
+    icons: DashboardIcons,
+    track: HBRUSH,
+    cool: HBRUSH,
+    warm: HBRUSH,
+    hot: HBRUSH,
+}
+
+impl Resources {
+    fn new(dpi: u32, palette: &Palette) -> Self {
+        Self {
+            heading: font(dpi, 16, FW_SEMIBOLD),
+            group: font(dpi, 14, FW_SEMIBOLD),
+            body: font(dpi, 14, FW_NORMAL),
+            small: font(dpi, 12, FW_NORMAL),
+            background: brush(palette.background),
+            card: brush(palette.card),
+            border: brush(palette.border),
+            border_pen: pen(palette.border),
+            accent: brush(palette.accent),
+            icons: DashboardIcons::new(dpi),
+            track: brush(palette.track),
+            cool: brush(palette.cool),
+            warm: brush(palette.warm),
+            hot: brush(palette.hot),
+        }
+    }
+
+    fn heat_brush(&self, level: Heat) -> HBRUSH {
+        match level {
+            Heat::Cool => self.cool,
+            Heat::Warm => self.warm,
+            Heat::Hot => self.hot,
+        }
+    }
+}
+
+impl Drop for Resources {
+    fn drop(&mut self) {
+        for object in [
+            self.heading,
+            self.group,
+            self.body,
+            self.small,
+            self.background,
+            self.card,
+            self.border,
+            self.border_pen,
+            self.accent,
+            self.track,
+            self.cool,
+            self.warm,
+            self.hot,
+        ] {
+            // SAFETY: each object was created by this struct and is deleted once.
+            unsafe { DeleteObject(object) };
+        }
+    }
+}
+
+/// One sampling pass plus this program's own resource use, which only the
+/// window measures.
+struct Sample {
+    snapshot: Snapshot,
+    process: Option<ProcessUsage>,
+}
+
+/// State shared with the sampling thread.
+struct Shared {
+    latest: Mutex<Option<Sample>>,
+    stop: AtomicBool,
+    paused: AtomicBool,
+    /// Seconds between samples; the Settings menu changes it while running.
+    interval_secs: AtomicU32,
+}
+
+struct App {
+    info: SystemInfo,
+    snapshot: Snapshot,
+    process: Option<ProcessUsage>,
+    shared: Arc<Shared>,
+    worker: Option<Thread>,
+    settings: Settings,
+    /// Whether this process runs as Administrator; `None` if Windows would not say.
+    elevated: Option<bool>,
+    dark: bool,
+    dpi: u32,
+    resources: Option<Resources>,
+    hints: Hints,
+    scroll: i32,
+    content_height: i32,
+    /// Top and bottom, in content coordinates, of the cards that show live
+    /// readings (processor speed and memory use), as last drawn. Lets a
+    /// sample that changed only those skip a redraw while they are scrolled
+    /// out of view.
+    live_span: Cell<(i32, i32)>,
+    /// `(scroll limit, page height, position)` last given to the scroll bar.
+    scrollbar: (i32, i32, i32),
+    /// The open drop-down, or null. Cleared when it reports closing.
+    menu_popup: HWND,
+    /// Which bar menu `menu_popup` belongs to.
+    open_menu: Option<BarMenu>,
+    /// The bar item the mouse is over.
+    bar_hot: Option<BarMenu>,
+    /// Registered on first minimize to the tray and retained across restores.
+    tray_icon: HICON,
+    /// The message Explorer sends when its taskbar is created again.
+    taskbar_created: u32,
+}
+
+impl App {
+    fn palette(&self) -> &'static Palette {
+        if self.dark { &DARK } else { &LIGHT }
+    }
+
+    fn page_height(&self, height: i32) -> i32 {
+        (height - scale(menu::BAR_HEIGHT, self.dpi)).max(1)
+    }
+
+    fn scroll_limit(&self, height: i32) -> i32 {
+        scroll_limit(self.content_height, height, scale(MARGIN, self.dpi))
+    }
+
+    fn rebuild_resources(&mut self) {
+        self.resources = Some(Resources::new(self.dpi, self.palette()));
+    }
+}
+
+/// Runs the window until it is closed. Returns the process exit code.
+pub fn run() -> i32 {
+    // SAFETY: called before any window exists, as the API requires.
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
+    let settings = settings_store::load();
+    let elevated = hardware_info::win::is_elevated();
+    // When the rights cannot be determined, never relaunch: a copy that kept
+    // failing the check would otherwise ask again at every start.
+    if settings.run_as.needs_relaunch(elevated.unwrap_or(true)) && elevation::relaunch_elevated() {
+        // The elevated copy takes over; if the prompt is declined this copy
+        // simply keeps running with the rights it has.
+        return 0;
+    }
+    if elevated.is_some_and(recover_tray_window) {
+        return 0;
+    }
+    let dark = settings.theme.is_dark(system_uses_dark_theme());
+    let shared = Arc::new(Shared {
+        latest: Mutex::new(None),
+        stop: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        interval_secs: AtomicU32::new(settings.refresh.seconds()),
+    });
+    let info = system::detect();
+    let logical_processors = info.logical_processors;
+    // Reading once before the window exists lets it open already filled in,
+    // and lets `initial_placement` size it to its real content.
+    let first_snapshot = Sampler::new().sample_standard();
+    let app = Box::new(App {
+        info,
+        snapshot: first_snapshot,
+        process: None,
+        shared: Arc::clone(&shared),
+        worker: None,
+        settings,
+        elevated,
+        dark,
+        dpi: 96,
+        resources: None,
+        hints: Hints::default(),
+        scroll: 0,
+        content_height: 0,
+        live_span: Cell::new((0, 0)),
+        scrollbar: (0, 0, 0),
+        menu_popup: null_mut(),
+        open_menu: None,
+        bar_hot: None,
+        tray_icon: null_mut(),
+        taskbar_created: 0,
+    });
+    let app_ptr = Box::into_raw(app);
+
+    let class_name = wide(WINDOW_CLASS);
+    let title = wide(WINDOW_TITLE);
+    // SAFETY: a null module name returns the handle of this executable.
+    let instance = unsafe { GetModuleHandleW(null()) };
+
+    // SAFETY: WNDCLASSEXW is plain data; every used field is set below.
+    let mut class: WNDCLASSEXW = unsafe { zeroed() };
+    class.cbSize = size_of::<WNDCLASSEXW>() as u32;
+    class.style = CS_HREDRAW | CS_VREDRAW;
+    class.lpfnWndProc = Some(window_proc);
+    class.hInstance = instance;
+    // The icons live as long as the window class, which is the whole run, so
+    // they are not freed.
+    // SAFETY: plain queries with no pointer arguments.
+    let (large, small) = unsafe { (GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CXSMICON)) };
+    class.hIcon = app_icon(large);
+    class.hIconSm = app_icon(small);
+    // SAFETY: loads a shared system cursor; no ownership is transferred.
+    class.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
+    class.lpszClassName = class_name.as_ptr();
+    // SAFETY: `class` is fully initialized and `class_name` outlives the call.
+    if unsafe { RegisterClassExW(&class) } == 0 || !menu_window::register() {
+        return 1;
+    }
+
+    // SAFETY: the class is registered; `app_ptr` stays valid until WM_NCDESTROY.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            START_WIDTH,
+            START_HEIGHT,
+            null_mut(),
+            null_mut(),
+            instance,
+            app_ptr.cast(),
+        )
+    };
+    if hwnd.is_null() {
+        return 1;
+    }
+
+    // SAFETY: nothing else touches the App yet, and the shared borrow ends
+    // before any call that could re-enter the window procedure.
+    let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
+    // SAFETY: as above; the window procedure is not running.
+    unsafe { (*app_ptr).content_height = content };
+    // SAFETY: as above.
+    unsafe { (*app_ptr).taskbar_created = tray::taskbar_created_message(hwnd) };
+    // SAFETY: repositions a live, still hidden window owned by this thread.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    apply_title_bar_theme(hwnd, dark);
+
+    let hwnd_value = hwnd as usize;
+    let worker_shared = Arc::clone(&shared);
+    let spawned = thread::Builder::new()
+        .name("sampler".into())
+        .stack_size(256 * 1024)
+        .spawn(move || sampling_loop(hwnd_value, &worker_shared, logical_processors));
+    if let Ok(handle) = spawned {
+        // SAFETY: the window procedure only runs on this thread, from the
+        // message loop below, so nothing else touches the App right now.
+        unsafe { (*app_ptr).worker = Some(handle.thread().clone()) };
+    }
+
+    // SAFETY: `hwnd` is a live window owned by this thread.
+    unsafe { ShowWindow(hwnd, SW_SHOW) };
+
+    // SAFETY: MSG is plain data; GetMessageW fills it.
+    let mut message: MSG = unsafe { zeroed() };
+    // SAFETY: standard message loop on the thread that created the window.
+    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+        // SAFETY: `message` was just filled by GetMessageW.
+        unsafe {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+    }
+    message.wParam as i32
+}
+
+fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
+    // Created here because the sensor handles must stay on one thread.
+    let mut sampler = Sampler::new();
+    let mut meter = ProcessMeter::new(logical_processors);
+    while !shared.stop.load(Ordering::Relaxed) {
+        if shared.paused.load(Ordering::Relaxed) {
+            thread::park();
+            // Do not average CPU use over the time spent minimized.
+            meter.reset();
+            continue;
+        }
+        let snapshot = sampler.sample();
+        let process = meter.read();
+        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some(Sample { snapshot, process });
+        // SAFETY: posting to a window that may already be gone is harmless.
+        unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
+        let seconds = shared.interval_secs.load(Ordering::Relaxed);
+        thread::park_timeout(Duration::from_secs(u64::from(seconds)));
+    }
+}
+
+fn system_uses_dark_theme() -> bool {
+    let subkey = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let value = wide("AppsUseLightTheme");
+    let mut data: u32 = 1;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the strings are NUL-terminated; `data`/`size` describe one DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut data).cast(),
+            &mut size,
+        )
+    };
+    status == 0 && data == 0
+}
+
+fn apply_title_bar_theme(hwnd: HWND, dark: bool) {
+    let flag: i32 = i32::from(dark);
+    // SAFETY: `flag` is a 4-byte BOOL as this attribute requires.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&raw const flag).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+}
+
+/// Palette colors the drop-downs are drawn in.
+fn menu_colors(palette: &Palette) -> menu_window::Colors {
+    menu_window::Colors {
+        background: palette.card,
+        border: palette.border,
+        text: palette.text,
+        muted: palette.muted,
+        hover: palette.track,
+    }
+}
+
+/// Opens the drop-down of `menu` under its bar item, or closes it if it is
+/// already open. Another menu's drop-down is replaced. Fetches the `App`
+/// itself, in steps, because opening the drop-down changes the mouse capture,
+/// which re-enters the window procedure.
+fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    app.hints.dismiss();
+    app.bar_hot = None;
+    if !app.menu_popup.is_null() {
+        let was_open = app.open_menu;
+        menu_window::close(app.menu_popup);
+        let Some(app) = app_from_window(hwnd) else {
+            return;
+        };
+        app.menu_popup = null_mut();
+        app.open_menu = None;
+        invalidate(hwnd);
+        if was_open == Some(menu) {
+            return;
+        }
+    }
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    let item = menu::bar_item(menu, |value| scale(value, app.dpi));
+    let mut anchor = POINT {
+        x: item.left,
+        y: scale(menu::BAR_HEIGHT, app.dpi),
+    };
+    let (entries, colors, dpi) = (
+        menu.entries(&app.settings),
+        menu_colors(app.palette()),
+        app.dpi,
+    );
+    // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
+    unsafe { ClientToScreen(hwnd, &mut anchor) };
+    let popup = menu_window::open(
+        hwnd,
+        (anchor.x, anchor.y),
+        entries,
+        menu.popup_width(),
+        colors,
+        dpi,
+        from_keyboard,
+    );
+    if let Some(app) = app_from_window(hwnd) {
+        app.menu_popup = popup;
+        app.open_menu = (!popup.is_null()).then_some(menu);
+    }
+    invalidate(hwnd);
+}
+
+/// Puts `new` into effect and saves it. `reset` removes the saved settings
+/// instead of writing the defaults.
+fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
+    let old = app.settings;
+    if new == old && !reset {
+        return;
+    }
+    app.settings = new;
+    if reset {
+        settings_store::clear();
+    } else {
+        settings_store::save(&new);
+    }
+
+    if new.refresh != old.refresh {
+        app.shared
+            .interval_secs
+            .store(new.refresh.seconds(), Ordering::Relaxed);
+        // Sample now instead of waiting out the previous interval.
+        if let Some(worker) = &app.worker {
+            worker.unpark();
+        }
+    }
+    let dark = new.theme.is_dark(system_uses_dark_theme());
+    if dark != app.dark {
+        app.dark = dark;
+        app.rebuild_resources();
+        apply_title_bar_theme(hwnd, dark);
+    }
+    if new.minimize_to == MinimizeTo::Taskbar && !app.tray_icon.is_null() {
+        drop_tray_icon(hwnd, app);
+        show_taskbar_if_hidden(hwnd);
+    }
+    invalidate(hwnd);
+}
+
+/// Takes the notification-area icon out, if it is shown, and frees it.
+fn drop_tray_icon(hwnd: HWND, app: &mut App) {
+    let icon = std::mem::replace(&mut app.tray_icon, null_mut());
+    if icon.is_null() {
+        return;
+    }
+    tray::remove(hwnd);
+    // SAFETY: the app owned this icon and no longer uses it.
+    unsafe { DestroyIcon(icon) };
+}
+
+/// Explorer can accept an icon even when both the icon and overflow menu are
+/// hidden. A new launch can then bring the window back without a tray click.
+fn recover_tray_window(elevated: bool) -> bool {
+    let class = wide(WINDOW_CLASS);
+    let title = wide(WINDOW_TITLE);
+    let mut hwnd = null_mut();
+    loop {
+        // SAFETY: both filters are NUL-terminated and live throughout the search.
+        hwnd = unsafe { FindWindowExW(null_mut(), hwnd, class.as_ptr(), title.as_ptr()) };
+        if hwnd.is_null() {
+            return false;
+        }
+        // SAFETY: these queries take no pointers and tolerate a destroyed window.
+        if unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) == 0 } {
+            continue;
+        }
+        let mut restored = 0;
+        // SAFETY: the request carries no pointers and `restored` is a writable
+        // result slot. A hung, closed or older copy must not prevent startup.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_RECOVER_TRAY,
+                usize::from(elevated),
+                0,
+                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                1000,
+                &mut restored,
+            )
+        };
+        if sent != 0 && restored == 1 {
+            // SAFETY: the launching process can ask to foreground the restored window.
+            unsafe { SetForegroundWindow(hwnd) };
+            return true;
+        }
+    }
+}
+
+/// Register once, independently of whether the window is currently visible.
+fn ensure_tray_icon(hwnd: HWND) -> bool {
+    let Some(app) = app_from_window(hwnd) else {
+        return false;
+    };
+    if app.settings.minimize_to != MinimizeTo::SystemTray {
+        return false;
+    }
+    if !app.tray_icon.is_null() {
+        return true;
+    }
+    // The tray uses the main display's scale, not the window's.
+    // SAFETY: plain queries with no pointer arguments.
+    let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
+    let icon = app_icon(size);
+    if icon.is_null() {
+        return false;
+    }
+    if tray::add(hwnd, icon) {
+        // Explorer can dispatch messages during registration.
+        if let Some(app) = app_from_window(hwnd) {
+            if app.settings.minimize_to == MinimizeTo::SystemTray {
+                app.tray_icon = icon;
+                return true;
+            }
+            tray::remove(hwnd);
+        }
+    }
+    // SAFETY: the icon was made here and ownership never passed to the App.
+    unsafe { DestroyIcon(icon) };
+    false
+}
+
+fn show_taskbar_if_hidden(hwnd: HWND) {
+    // SAFETY: show the hidden window without activating or restoring it.
+    unsafe {
+        if IsIconic(hwnd) != 0 && IsWindowVisible(hwnd) == 0 {
+            ShowWindow(hwnd, SW_SHOWNA);
+        }
+    }
+}
+
+fn restore_from_tray(hwnd: HWND) {
+    // Explorer may send both a release and a selection. Don't unmaximize an
+    // already restored window on the second event or a subsequent click.
+    // SAFETY: shows and activates a live window without holding an App borrow.
+    unsafe {
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+    }
+}
+
+/// Acts on what the user did to the notification-area icon. Does not take the
+/// `App`: the icon's menu runs a nested message loop that re-enters the
+/// window procedure.
+fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    match tray::decode(wparam, lparam) {
+        tray::Event::Restore => restore_from_tray(hwnd),
+        tray::Event::Menu { x, y } => match tray::show_menu(hwnd, x, y) {
+            Some(TrayCommand::Show) => restore_from_tray(hwnd),
+            // SAFETY: posting to a live window; closing it ends the program.
+            Some(TrayCommand::Exit) => unsafe {
+                PostMessageW(hwnd, WM_CLOSE, 0, 0);
+            },
+            None => {}
+        },
+        tray::Event::Ignore => {}
+    }
+}
+
+/// Height of `draw`'s content at `width`, measured without showing anything.
+fn measure_content(app: &App, width: i32) -> i32 {
+    // SAFETY: a screen-compatible memory DC is created, used and deleted here.
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let height = draw(
+            dc,
+            RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: 1,
+            },
+            app,
+            &mut Hints::default(),
+        );
+        DeleteDC(dc);
+        height
+    }
+}
+
+/// Works out where the window should open: wide enough for its design width,
+/// as tall as its content needs, and no taller than a share of the work area
+/// so the rest scrolls. Returns `(x, y, outer width, outer height, content
+/// height)` in pixels, centered on the screen and kept clear of the taskbar.
+fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
+    let dpi = app.dpi;
+    let mut work = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `work` is a valid RECT out-pointer.
+    unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) };
+    let work_height = work.bottom - work.top;
+    // The primary monitor always starts at the origin; unlike the work area it
+    // includes the taskbar, which is what "centered on the screen" means.
+    // SAFETY: plain queries with no pointer arguments.
+    let (screen_width, screen_height) =
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let screen = Area {
+        left: 0,
+        top: 0,
+        right: screen_width,
+        bottom: screen_height,
+    };
+
+    let design_width = scale(START_WIDTH, dpi);
+
+    // What the frame and title bar add around a client area.
+    let mut frame = RECT {
+        left: 0,
+        top: 0,
+        right: design_width,
+        bottom: 0,
+    };
+    // SAFETY: `frame` is a valid in/out RECT.
+    unsafe { AdjustWindowRectExForDpi(&mut frame, WS_OVERLAPPEDWINDOW, 0, 0, dpi) };
+    let extra_width = frame.right - frame.left - design_width;
+    let extra_height = frame.bottom - frame.top;
+
+    let min_client = scale(MIN_HEIGHT, dpi);
+    let max_client = if work_height > 0 {
+        (work_height * MAX_START_HEIGHT_PERCENT / 100 - extra_height).max(min_client)
+    } else {
+        scale(START_HEIGHT, dpi)
+    };
+    let work_width = if work.right > work.left {
+        work.right - work.left
+    } else {
+        screen_width
+    };
+    let client_width = design_width.min((work_width - extra_width).max(1));
+    let mut content = measure_content(app, client_width);
+    let mut width = client_width + extra_width;
+    if content > max_client {
+        // SAFETY: plain query with no pointer arguments.
+        let bar = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) };
+        width = (width + bar).min(work_width);
+        let actual_width = width - extra_width - bar;
+        if actual_width < client_width {
+            content = measure_content(app, actual_width);
+        }
+    }
+    let client_height = (content + scale(MARGIN, dpi)).clamp(min_client, max_client);
+    let height = client_height + extra_height;
+    let work_area = Area {
+        left: work.left,
+        top: work.top,
+        right: work.right,
+        bottom: work.bottom,
+    };
+    let (x, y) = centered_origin(screen, work_area, width, height);
+    (x, y, width, height, content)
+}
+
+/// The scroll bar state to apply if it differs from what was last applied.
+/// Kept separate from [`apply_scrollbar`] because applying it can send
+/// messages straight back to the window procedure.
+fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
+    let height = client_height(hwnd);
+    let page = app.page_height(height);
+    let limit = app.scroll_limit(height);
+    let state = (limit, page, app.scroll);
+    if state == app.scrollbar {
+        return None;
+    }
+    app.scrollbar = state;
+    Some(SCROLLINFO {
+        cbSize: size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+        nMin: 0,
+        nMax: limit + page - 1,
+        nPage: page as u32,
+        nPos: app.scroll,
+        nTrackPos: 0,
+    })
+}
+
+/// Pushes the current scroll range and position to the scroll bar. Call it as
+/// the last thing a message handler does: it fetches the `App` itself because
+/// applying a change can re-enter the window procedure.
+fn sync_scrollbar(hwnd: HWND) {
+    let pending = app_from_window(hwnd).and_then(|app| pending_scrollbar(hwnd, app));
+    if let Some(info) = pending {
+        apply_scrollbar(hwnd, &info);
+    }
+}
+
+/// Shows, hides or moves the scroll bar. Windows hides it by itself when the
+/// page covers the whole range. A change in visibility resizes the client area
+/// and re-enters the window procedure, so never call this while holding a
+/// borrow of the `App`; use [`sync_scrollbar`].
+fn apply_scrollbar(hwnd: HWND, info: &SCROLLINFO) {
+    // SAFETY: `info` is a fully initialized SCROLLINFO for a live window.
+    unsafe { SetScrollInfo(hwnd, SB_VERT, info, 1) };
+}
+
+fn app_from_window<'a>(hwnd: HWND) -> Option<&'a mut App> {
+    // SAFETY: GWLP_USERDATA holds either null or the Box<App> pointer stored in
+    // WM_NCCREATE, which stays valid until WM_NCDESTROY clears it. Messages are
+    // dispatched on one thread and never re-enter with a second live borrow.
+    unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App).as_mut() }
+}
+
+unsafe extern "system" fn window_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_NCCREATE {
+        // SAFETY: for WM_NCCREATE, lparam points to a CREATESTRUCTW.
+        let create = unsafe { &*(lparam as *const CREATESTRUCTW) };
+        // SAFETY: stores the App pointer passed to CreateWindowExW.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
+        if let Some(app) = app_from_window(hwnd) {
+            // SAFETY: plain query on the window being created.
+            app.dpi = unsafe { GetDpiForWindow(hwnd) };
+            app.rebuild_resources();
+        }
+        // SAFETY: default handling continues window creation.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
+
+    if message == WM_NCDESTROY {
+        // SAFETY: reclaims the Box stored in WM_NCCREATE exactly once and clears it.
+        unsafe {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+            if !ptr.is_null() {
+                drop(Box::from_raw(ptr));
+            }
+        }
+        // SAFETY: default handling.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    }
+
+    let Some(app) = app_from_window(hwnd) else {
+        // SAFETY: default handling for messages before/after the App exists.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+
+    if message == app.taskbar_created && message != 0 {
+        if !app.tray_icon.is_null() {
+            // A DPI change or duplicate broadcast can leave the old icon
+            // registered. Clear it before adding its replacement.
+            drop_tray_icon(hwnd, app);
+            if !ensure_tray_icon(hwnd) {
+                show_taskbar_if_hidden(hwnd);
+            }
+        }
+        return 0;
+    }
+
+    match message {
+        WM_PAINT => {
+            paint(hwnd, app);
+            sync_scrollbar(hwnd);
+            0
+        }
+        WM_ERASEBKGND => 1,
+        WM_APP_SAMPLE => {
+            let latest = app
+                .shared
+                .latest
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some(sample) = latest {
+                // Skip repainting when nothing visible changed. The live
+                // readings change on almost every sample, so they count only
+                // while the cards that show them are in view.
+                let structural = sample.snapshot.differs_beyond_live(&app.snapshot)
+                    || sample.process != app.process;
+                let live_changed = sample.snapshot != app.snapshot;
+                app.snapshot = sample.snapshot;
+                app.process = sample.process;
+                if structural || (live_changed && live_cards_visible(hwnd, app)) {
+                    invalidate(hwnd);
+                }
+            }
+            0
+        }
+        WM_SIZE => {
+            app.hints.dismiss();
+            app.hints.buttons.clear();
+            menu_window::close(app.menu_popup);
+            let minimized = wparam == SIZE_MINIMIZED as usize;
+            app.shared.paused.store(minimized, Ordering::Relaxed);
+            if minimized {
+                if app.settings.minimize_to == MinimizeTo::SystemTray {
+                    // SAFETY: posting to this live window.
+                    unsafe { PostMessageW(hwnd, WM_HIDE_TO_TRAY, 0, 0) };
+                }
+            } else {
+                if let Some(worker) = &app.worker {
+                    worker.unpark();
+                }
+                clamp_scroll(hwnd, app);
+                invalidate(hwnd);
+                sync_scrollbar(hwnd);
+            }
+            0
+        }
+        WM_HIDE_TO_TRAY => {
+            // A restore can race the posted message or Explorer's registration.
+            // SAFETY: query and hide this thread's window without holding an App borrow.
+            unsafe {
+                if IsIconic(hwnd) != 0 && ensure_tray_icon(hwnd) && IsIconic(hwnd) != 0 {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            0
+        }
+        WM_RECOVER_TRAY => {
+            if app.tray_icon.is_null() || app.elevated.map(usize::from) != Some(wparam) {
+                return 0;
+            }
+            // SAFETY: recheck on the owning thread; a visible window can now have an icon.
+            if unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) == 0 } {
+                return 0;
+            }
+            restore_from_tray(hwnd);
+            // SAFETY: plain queries; acknowledge only if the window actually came back.
+            isize::from(unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 })
+        }
+        WM_TRAY => {
+            if !app.tray_icon.is_null() {
+                on_tray_event(hwnd, wparam, lparam);
+            }
+            0
+        }
+        WM_GETMINMAXINFO => {
+            // SAFETY: for this message, lparam points to a MINMAXINFO.
+            let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+            info.ptMinTrackSize.x = scale(MIN_WIDTH, app.dpi);
+            info.ptMinTrackSize.y = scale(MIN_HEIGHT, app.dpi);
+            0
+        }
+        WM_DPICHANGED => {
+            menu_window::close(app.menu_popup);
+            app.dpi = (wparam & 0xFFFF) as u32;
+            app.rebuild_resources();
+            // SAFETY: for this message, lparam points to the suggested RECT.
+            let suggested = unsafe { &*(lparam as *const RECT) };
+            // SAFETY: repositions the window to the suggested size.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    suggested.left,
+                    suggested.top,
+                    suggested.right - suggested.left,
+                    suggested.bottom - suggested.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            };
+            invalidate(hwnd);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            let dark = app.settings.theme.is_dark(system_uses_dark_theme());
+            if dark != app.dark {
+                app.dark = dark;
+                app.rebuild_resources();
+                apply_title_bar_theme(hwnd, dark);
+                invalidate(hwnd);
+            }
+            0
+        }
+        WM_COMMAND => {
+            let id = (wparam & 0xFFFF) as u32;
+            if let Some(settings) = settings_for_command(app.settings, id) {
+                apply_settings(hwnd, app, settings, id == ID_RESET);
+            }
+            0
+        }
+        WM_LBUTTONDOWN => {
+            let (x, y) = client_point(lparam);
+            if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
+                toggle_menu(hwnd, menu, false);
+            } else if app.hints.focused.is_some()
+                && !app.hints.popup.is_some_and(|r| r.contains(x, y))
+            {
+                app.hints.dismiss();
+                invalidate(hwnd);
+            }
+            0
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = client_point(lparam);
+            let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
+            let over_content = y >= scale(menu::BAR_HEIGHT, app.dpi) && app.menu_popup.is_null();
+            let hint_changed = app.hints.hover(over_content.then_some((x, y)));
+            if hot != app.bar_hot || hint_changed {
+                app.bar_hot = hot;
+                invalidate(hwnd);
+                if hot.is_some() || app.hints.open.is_some() {
+                    track_mouse_leave(hwnd);
+                }
+            }
+            0
+        }
+        WM_MOUSELEAVE => {
+            let hint_changed = app.hints.hover(None);
+            if app.bar_hot.take().is_some() || hint_changed {
+                invalidate(hwnd);
+            }
+            0
+        }
+        WM_MENU_CLOSED => {
+            // A late message about an older drop-down must not clear a newer one.
+            if app.menu_popup == lparam as HWND {
+                app.menu_popup = null_mut();
+                app.open_menu = None;
+                app.bar_hot = None;
+                invalidate(hwnd);
+            }
+            0
+        }
+        WM_ACTIVATE => {
+            if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
+                if app.hints.dismiss() {
+                    invalidate(hwnd);
+                }
+                menu_window::close(app.menu_popup);
+            }
+            // SAFETY: default handling for everything the window does on activation.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_CANCELMODE => {
+            if app.hints.dismiss() {
+                invalidate(hwnd);
+            }
+            menu_window::close(app.menu_popup);
+            // SAFETY: default handling.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        // F10 and Alt+S open the Settings menu, as its underlined S did in the
+        // system menu bar it replaced; Alt+A opens About.
+        WM_SYSKEYDOWN => {
+            let alt_down = lparam & (1 << 29) != 0;
+            let key = wparam as u16;
+            if key == VK_F10 || (alt_down && key == u16::from(b'S')) {
+                toggle_menu(hwnd, BarMenu::Settings, true);
+                0
+            } else if alt_down && key == u16::from(b'A') {
+                toggle_menu(hwnd, BarMenu::About, true);
+                0
+            } else {
+                // SAFETY: default handling, which includes the system menu.
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        // Without this Windows beeps for an Alt+letter that matches no menu.
+        WM_SYSCHAR
+            if u8::try_from(wparam).is_ok_and(|c| matches!(c, b's' | b'S' | b'a' | b'A')) =>
+        {
+            0
+        }
+        WM_MOUSEWHEEL => {
+            if !app.menu_popup.is_null() {
+                return 0;
+            }
+            let delta = i32::from(((wparam >> 16) & 0xFFFF) as u16 as i16);
+            scroll_by(hwnd, app, -delta * scale(48, app.dpi) / WHEEL_DELTA);
+            sync_scrollbar(hwnd);
+            0
+        }
+        WM_VSCROLL => {
+            let page = app.page_height(client_height(hwnd)) * 9 / 10;
+            let line = scale(48, app.dpi);
+            let target = match (wparam & 0xFFFF) as _ {
+                SB_LINEUP => app.scroll - line,
+                SB_LINEDOWN => app.scroll + line,
+                SB_PAGEUP => app.scroll - page,
+                SB_PAGEDOWN => app.scroll + page,
+                // The position is the high word of wparam; windows this small
+                // never exceed its 16-bit range.
+                SB_THUMBTRACK | SB_THUMBPOSITION => ((wparam >> 16) & 0xFFFF) as i32,
+                SB_TOP => 0,
+                SB_BOTTOM => app.content_height,
+                _ => return 0,
+            };
+            scroll_by(hwnd, app, target - app.scroll);
+            sync_scrollbar(hwnd);
+            0
+        }
+        WM_KEYDOWN => {
+            // F1 opens About, which also replaces an open Settings menu.
+            if wparam as u16 == VK_F1 {
+                toggle_menu(hwnd, BarMenu::About, true);
+                return 0;
+            }
+            // While a drop-down is open it owns the keyboard.
+            if !app.menu_popup.is_null() {
+                let key = wparam as u16;
+                if menu_window::handles_key(key) {
+                    menu_window::send_key(app.menu_popup, key);
+                }
+                return 0;
+            }
+            let page = app.page_height(client_height(hwnd)) * 9 / 10;
+            let line = scale(48, app.dpi);
+            match wparam as u16 {
+                VK_TAB => {
+                    // SAFETY: reads only the Shift modifier for this keyboard event.
+                    let backwards = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+                    if let Some(button) = app.hints.tab(backwards) {
+                        let top = scale(menu::BAR_HEIGHT + 8, app.dpi);
+                        let bottom = client_height(hwnd) - scale(8, app.dpi);
+                        let delta = (button.top - top).min(0) + (button.bottom - bottom).max(0);
+                        let focused = app.hints.focused;
+                        scroll_by(hwnd, app, delta);
+                        app.hints.focused = focused;
+                        invalidate(hwnd);
+                    }
+                }
+                VK_RETURN | VK_SPACE if app.hints.focused.is_some() => {
+                    app.hints.open = if app.hints.open.is_some() {
+                        None
+                    } else {
+                        app.hints.focused
+                    };
+                    app.hints.popup = None;
+                    invalidate(hwnd);
+                }
+                VK_ESCAPE if app.hints.dismiss() => invalidate(hwnd),
+                VK_UP => scroll_by(hwnd, app, -line),
+                VK_DOWN => scroll_by(hwnd, app, line),
+                VK_PRIOR => scroll_by(hwnd, app, -page),
+                VK_NEXT => scroll_by(hwnd, app, page),
+                VK_HOME => scroll_by(hwnd, app, -app.content_height),
+                VK_END => scroll_by(hwnd, app, app.content_height),
+                _ => {}
+            }
+            sync_scrollbar(hwnd);
+            0
+        }
+        WM_DESTROY => {
+            drop_tray_icon(hwnd, app);
+            app.shared.stop.store(true, Ordering::Relaxed);
+            if let Some(worker) = &app.worker {
+                worker.unpark();
+            }
+            // SAFETY: ends the message loop.
+            unsafe { PostQuitMessage(0) };
+            0
+        }
+        // SAFETY: default handling for everything else.
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn invalidate(hwnd: HWND) {
+    // SAFETY: a null rect invalidates the whole client area of a live window.
+    unsafe { InvalidateRect(hwnd, null(), 0) };
+}
+
+/// Asks Windows to send WM_MOUSELEAVE when the mouse leaves the window.
+fn track_mouse_leave(hwnd: HWND) {
+    let mut request = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    // SAFETY: `request` is a fully initialized TRACKMOUSEEVENT for a live window.
+    unsafe { TrackMouseEvent(&mut request) };
+}
+
+fn client_height(hwnd: HWND) -> i32 {
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` is a valid out-pointer.
+    unsafe { GetClientRect(hwnd, &mut rect) };
+    rect.bottom - rect.top
+}
+
+fn clamp_scroll(hwnd: HWND, app: &mut App) {
+    app.scroll = app.scroll.clamp(0, app.scroll_limit(client_height(hwnd)));
+}
+
+/// Whether any part of the cards that show live readings is on screen.
+fn live_cards_visible(hwnd: HWND, app: &App) -> bool {
+    let (top, bottom) = app.live_span.get();
+    bottom > app.scroll && top < app.scroll + client_height(hwnd)
+}
+
+fn scroll_by(hwnd: HWND, app: &mut App, delta: i32) {
+    let before = app.scroll;
+    app.scroll += delta;
+    clamp_scroll(hwnd, app);
+    if app.scroll != before {
+        app.hints.dismiss();
+        for hint in &mut app.hints.buttons {
+            hint.button.top += before - app.scroll;
+            hint.button.bottom += before - app.scroll;
+        }
+        invalidate(hwnd);
+    }
+}
+
+fn paint(hwnd: HWND, app: &mut App) {
+    // SAFETY: PAINTSTRUCT is plain data filled by BeginPaint.
+    let mut ps: PAINTSTRUCT = unsafe { zeroed() };
+    // SAFETY: paired with EndPaint below on the same window.
+    let screen = unsafe { BeginPaint(hwnd, &mut ps) };
+
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `client` is a valid out-pointer.
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+
+    if width > 0 && height > 0 {
+        // SAFETY: the memory DC and bitmap are created, used and deleted here.
+        unsafe {
+            let memory = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let previous = SelectObject(memory, bitmap as HGDIOBJ);
+
+            let mut hints = std::mem::take(&mut app.hints);
+            app.content_height = draw(memory, client, app, &mut hints);
+            let old_scroll = app.scroll;
+            clamp_scroll(hwnd, app);
+            if old_scroll != app.scroll {
+                hints.dismiss();
+                draw(memory, client, app, &mut hints);
+            }
+            app.hints = hints;
+            BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, previous);
+            DeleteObject(bitmap as HGDIOBJ);
+            DeleteDC(memory);
+        }
+    }
+
+    // SAFETY: matches the BeginPaint above.
+    unsafe { EndPaint(hwnd, &ps) };
+}
+
+struct Painter {
+    dc: HDC,
+    /// Height of the visible area. Text wholly below it, or above the top, is
+    /// clipped anyway, so it is not laid out at all: most of a tall view is
+    /// off screen at any moment and this keeps each repaint cheap.
+    visible_height: i32,
+}
+
+impl Painter {
+    fn fill(&self, rect: &RECT, brush: HBRUSH) {
+        // SAFETY: `rect` and `brush` are valid for the call.
+        unsafe { FillRect(self.dc, rect, brush) };
+    }
+
+    fn text(&self, font: HFONT, color: COLORREF, text: &str, rect: &mut RECT, flags: u32) {
+        let measuring = flags & DT_CALCRECT != 0;
+        if !measuring && (rect.bottom <= 0 || rect.top >= self.visible_height) {
+            return;
+        }
+        draw_text(self.dc, font, color, text, rect, flags);
+    }
+
+    fn line_size(&self, font: HFONT, text: &str) -> RECT {
+        let mut bounds = RECT::default();
+        self.text(font, 0, text, &mut bounds, DT_SINGLELINE | DT_CALCRECT);
+        bounds
+    }
+
+    /// Height that `text` needs when wrapped to `width`.
+    fn wrapped_height(&self, font: HFONT, text: &str, width: i32) -> i32 {
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: 0,
+        };
+        self.text(font, 0, text, &mut rect, DT_WORDBREAK | DT_CALCRECT);
+        rect.bottom - rect.top
+    }
+
+    fn card(&self, rect: &RECT, resources: &Resources, radius: i32) {
+        // SAFETY: the pen and brush are owned by `resources`; the previous
+        // selections are restored before returning.
+        unsafe {
+            let old_pen = SelectObject(self.dc, resources.border_pen as HGDIOBJ);
+            let old_brush = SelectObject(self.dc, resources.card as HGDIOBJ);
+            RoundRect(
+                self.dc,
+                rect.left,
+                rect.top,
+                rect.right,
+                rect.bottom,
+                radius,
+                radius,
+            );
+            SelectObject(self.dc, old_pen);
+            SelectObject(self.dc, old_brush);
+        }
+    }
+}
+
+const SINGLE_LINE: u32 = DT_SINGLELINE | DT_VCENTER;
+
+struct Dashboard<'a> {
+    painter: &'a Painter,
+    resources: &'a Resources,
+    palette: &'a Palette,
+    dpi: u32,
+    columns: Columns,
+    hints: &'a mut Hints,
+}
+
+fn rect(area: Area) -> RECT {
+    RECT {
+        left: area.left,
+        top: area.top,
+        right: area.right,
+        bottom: area.bottom,
+    }
+}
+
+impl Dashboard<'_> {
+    fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
+        let s = |v| scale(v, self.dpi);
+        let (p, r, colors) = (self.painter, self.resources, self.palette);
+        let bounds = rect(self.columns.place(card, s(42) + height + s(10)));
+        let header = RECT {
+            left: bounds.left + s(16),
+            right: bounds.right - s(16),
+            top: bounds.top + s(8),
+            bottom: bounds.top + s(38),
+        };
+        if bounds.bottom > 0 && bounds.top < p.visible_height {
+            p.card(&bounds, r, s(16));
+            r.icons.card(p.dc, card, header.left, header.top + s(3));
+            let mut title = RECT {
+                left: header.left + s(32),
+                ..header
+            };
+            p.text(
+                r.heading,
+                colors.text,
+                card.title(),
+                &mut title,
+                SINGLE_LINE,
+            );
+        }
+        if let Some(text) = note {
+            let button = Area {
+                left: header.right - s(26),
+                right: header.right + s(4),
+                top: header.top,
+                bottom: header.bottom,
+            };
+            self.hints.buttons.push(Hint { card, button, text });
+            if self.hints.focused == Some(card) || self.hints.open == Some(card) {
+                fill_rounded(p.dc, &rect(button), r.track, s(10));
+            }
+            if !r.icons.info(p.dc, button.left + s(3), button.top + s(3)) {
+                // Keep the button visible even if Windows runs out of icon handles.
+                p.text(
+                    r.group,
+                    colors.accent,
+                    "i",
+                    &mut rect(button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            }
+        }
+        RECT {
+            top: bounds.top + s(42),
+            bottom: bounds.bottom - s(10),
+            ..header
+        }
+    }
+
+    fn memory_field(&self, font: HFONT, color: COLORREF, text: &str, mut bounds: RECT) {
+        let p = self.painter;
+        if bounds.bottom <= 0 || bounds.top >= p.visible_height {
+            return;
+        }
+        let (private, rest, wrapped) = memory_spans(text, |line| {
+            p.line_size(font, line).right <= bounds.right - bounds.left
+        });
+        // The label column fits its text exactly; values align to the card's right edge.
+        let mut first = RECT {
+            right: bounds.right - p.line_size(font, rest).right,
+            ..bounds
+        };
+        let flags = DT_SINGLELINE | DT_RIGHT;
+        p.text(font, self.palette.accent, private, &mut first, flags);
+        p.text(font, color, rest, &mut bounds, flags);
+        if !wrapped.is_empty() {
+            bounds.top += p.line_size(font, private).bottom;
+            p.text(font, color, wrapped, &mut bounds, DT_WORDBREAK | DT_RIGHT);
+        }
+    }
+
+    fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> RECT {
+        let dpi = self.dpi;
+        let s = |v| scale(v, dpi);
+        let p = self.painter;
+        let width = self.columns.width - 2 * s(16);
+        let font = if card == Card::App && width < s(344) {
+            self.resources.small
+        } else {
+            self.resources.body
+        };
+        let label_width = match card {
+            Card::System => s(100),
+            Card::App => p.line_size(font, MEMORY_LABEL).right + s(6),
+            _ => s(124),
+        };
+        let heights: Vec<_> = rows
+            .iter()
+            .map(|row| {
+                let wrapped = p.wrapped_height(font, &row.value, width - label_width);
+                (wrapped + s(6)).max(s(26))
+            })
+            .collect();
+        let body = self.start(card, heights.iter().sum(), note);
+        let mut top = body.top;
+        for (row, height) in rows.iter().zip(heights) {
+            let mut label = RECT {
+                top: top + s(3),
+                right: body.left + label_width - s(6),
+                bottom: top + height,
+                ..body
+            };
+            let mut value = RECT {
+                left: body.left + label_width,
+                right: body.right,
+                ..label
+            };
+            top += height;
+            if card == Card::App && row.label == MEMORY_LABEL && !row.missing {
+                self.memory_field(font, self.palette.muted, row.label, label);
+                self.memory_field(font, self.palette.text, &row.value, value);
+                continue;
+            }
+            p.text(
+                font,
+                self.palette.muted,
+                row.label,
+                &mut label,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            let color = if row.missing {
+                self.palette.muted
+            } else {
+                self.palette.text
+            };
+            let align = if card == Card::App { DT_RIGHT } else { 0 };
+            p.text(font, color, &row.value, &mut value, DT_WORDBREAK | align);
+        }
+        body
+    }
+
+    fn popup(&mut self, client: RECT) {
+        let s = |v| scale(v, self.dpi);
+        let (p, r) = (self.painter, self.resources);
+        let Some(card) = self.hints.open.or(self.hints.focused) else {
+            return;
+        };
+        let bounds = Area {
+            left: s(8),
+            top: s(menu::BAR_HEIGHT),
+            right: client.right - s(8),
+            bottom: client.bottom - s(4),
+        };
+        let Some(hint) = self.hints.buttons.iter().find(|h| {
+            h.card == card && h.button.bottom > bounds.top && h.button.top < client.bottom
+        }) else {
+            self.hints.dismiss();
+            return;
+        };
+        if self.hints.open.is_none() {
+            return;
+        }
+        let pad = s(14);
+        let area = hint_area(hint.button, bounds, s(356), |width| {
+            p.wrapped_height(r.body, hint.text, width - 2 * pad) + 2 * pad
+        });
+        self.hints.popup = Some(area);
+        let mut box_rect = rect(area);
+        fill_rounded(p.dc, &box_rect, r.accent, s(14));
+        box_rect.left += s(1);
+        box_rect.right -= s(1);
+        box_rect.top += s(1);
+        box_rect.bottom -= s(1);
+        fill_rounded(p.dc, &box_rect, r.card, s(12));
+        let mut text = RECT {
+            left: area.left + pad,
+            top: area.top + pad,
+            right: area.right - pad,
+            bottom: area.bottom - pad,
+        };
+        p.text(
+            r.body,
+            self.palette.text,
+            hint.text,
+            &mut text,
+            DT_WORDBREAK,
+        );
+    }
+}
+
+/// Draws the whole view into `dc` and returns the full content height
+/// (independent of the current scroll offset).
+fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
+    let Some(resources) = app.resources.as_ref() else {
+        return 0;
+    };
+    let palette = app.palette();
+    let s = |value: i32| scale(value, app.dpi);
+    let painter = Painter {
+        dc,
+        visible_height: client.bottom - client.top,
+    };
+
+    // SAFETY: plain state change on a DC owned by this paint pass.
+    unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+    painter.fill(&client, resources.background);
+
+    let margin = s(MARGIN);
+    let left = margin;
+    let right = (client.right - margin).max(left + s(100));
+    let bar_height = s(menu::BAR_HEIGHT);
+    hints.buttons.clear();
+    hints.popup = None;
+    let mut board = Dashboard {
+        painter: &painter,
+        resources,
+        palette,
+        dpi: app.dpi,
+        hints,
+        columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
+    };
+    let mut system = system_rows(&app.info);
+    let placeholder = system
+        .iter()
+        .position(|row| row.missing && row.value == PLACEHOLDER_NOTE);
+    let note = placeholder.map(|i| {
+        system.remove(i);
+        PLACEHOLDER_NOTE
+    });
+    board.rows(Card::System, &system, note);
+
+    let row_height = s(26);
+    let fans = &app.snapshot.fans;
+    let mut row = board.start(
+        Card::Fans,
+        row_height * fans.len().max(1) as i32,
+        fan_explanation(&app.snapshot),
+    );
+    if fans.is_empty() {
+        painter.text(
+            resources.body,
+            palette.muted,
+            "Fan speed unavailable.",
+            &mut row,
+            SINGLE_LINE,
+        );
+    }
+    for fan in fans {
+        row.bottom = row.top + row_height;
+        let mut label = RECT {
+            right: row.right - s(100),
+            ..row
+        };
+        painter.text(
+            resources.body,
+            palette.text,
+            &fan.label,
+            &mut label,
+            SINGLE_LINE | DT_END_ELLIPSIS,
+        );
+        let color = if fan.rpm.is_some() {
+            palette.text
+        } else {
+            palette.muted
+        };
+        painter.text(
+            resources.body,
+            color,
+            &format_rpm(fan.rpm),
+            &mut row,
+            SINGLE_LINE | DT_RIGHT,
+        );
+        row.top += row_height;
+    }
+
+    let groups = visible_groups(&app.snapshot);
+    let group_height = s(28);
+    let body_height = groups.len() as i32 * group_height
+        + app.snapshot.temperatures.len().max(1) as i32 * row_height;
+    let mut body = board.start(
+        Card::Temperatures,
+        body_height,
+        group_explanation(&app.snapshot),
+    );
+    let (inner_left, inner_right) = (body.left, body.right);
+    let mut row_top = body.top;
+    if groups.is_empty() {
+        painter.text(
+            resources.body,
+            palette.muted,
+            "No temperature sensors were found.",
+            &mut body,
+            SINGLE_LINE,
+        );
+    }
+    let label_width = s(70);
+    let value_width = s(80);
+    let bar_left = inner_left + label_width + s(8);
+    let bar_right = (inner_right - value_width - s(12)).max(bar_left + s(20));
+    let bar_height = s(8);
+    for group in groups {
+        let mut rect = RECT {
+            top: row_top + s(4),
+            bottom: row_top + group_height,
+            ..body
+        };
+        painter.text(
+            resources.group,
+            palette.text,
+            group.name(),
+            &mut rect,
+            SINGLE_LINE,
+        );
+        row_top += group_height;
+        for temperature in app.snapshot.in_group(group) {
+            let row = RECT {
+                left: inner_left,
+                top: row_top,
+                right: inner_right,
+                bottom: row_top + row_height,
+            };
+
+            let mut rect = RECT {
+                right: inner_left + label_width,
+                ..row
+            };
+            painter.text(
+                resources.body,
+                palette.text,
+                &temperature.label,
+                &mut rect,
+                SINGLE_LINE | DT_END_ELLIPSIS,
+            );
+
+            let bar_top = row_top + (row_height - bar_height) / 2;
+            let track = RECT {
+                left: bar_left,
+                top: bar_top,
+                right: bar_right,
+                bottom: bar_top + bar_height,
+            };
+            painter.fill(&track, resources.track);
+            if let Some(celsius) = temperature.celsius {
+                let filled = ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
+                painter.fill(
+                    &RECT {
+                        right: bar_left + filled,
+                        ..track
+                    },
+                    resources.heat_brush(heat(celsius)),
+                );
+            }
+
+            let value_color = match temperature.celsius.map(heat) {
+                Some(Heat::Cool) => palette.text,
+                Some(Heat::Warm) => palette.warm,
+                Some(Heat::Hot) => palette.hot,
+                None => palette.muted,
+            };
+            let mut rect = row;
+            painter.text(
+                resources.body,
+                value_color,
+                &format_temperature(temperature.celsius, app.settings.unit),
+                &mut rect,
+                SINGLE_LINE | DT_RIGHT,
+            );
+            row_top += row_height;
+        }
+    }
+
+    let mut live_span = (i32::MAX, i32::MIN);
+    for (card, rows) in [
+        (Card::Processor, processor_rows(&app.info, &app.snapshot)),
+        (Card::Memory, memory_rows(&app.info, &app.snapshot)),
+        (Card::Mainboard, mainboard_rows(&app.info)),
+    ] {
+        if !rows.is_empty() {
+            let body = board.rows(card, &rows, None);
+            if matches!(card, Card::Processor | Card::Memory) {
+                live_span.0 = live_span.0.min(body.top + app.scroll);
+                live_span.1 = live_span.1.max(body.bottom + app.scroll);
+            }
+        }
+    }
+    app.live_span.set(live_span);
+    board.rows(
+        Card::App,
+        &process_rows(app.process.as_ref(), app.elevated),
+        app.process.is_some().then_some(MEMORY_NOTE),
+    );
+    let mut y = board.columns.bottom();
+    for warning in &app.snapshot.warnings {
+        y += s(8);
+        let message = format!("Warning: {warning}");
+        let height = painter.wrapped_height(resources.small, &message, right - left);
+        let mut rect = RECT {
+            left,
+            top: y,
+            right,
+            bottom: y + height,
+        };
+        painter.text(
+            resources.small,
+            palette.hot,
+            &message,
+            &mut rect,
+            DT_WORDBREAK,
+        );
+        y += height;
+    }
+
+    board.popup(client);
+    draw_menu_bar(&painter, resources, palette, app, client.right);
+
+    // Add the scroll offset back so the result is the absolute content height.
+    y + app.scroll
+}
+
+/// The menu bar across the top: the "Settings" and "About" items, each
+/// highlighted while the mouse is over it or its drop-down is open. Drawn last
+/// so that content scrolling up passes underneath it.
+fn draw_menu_bar(
+    painter: &Painter,
+    resources: &Resources,
+    palette: &Palette,
+    app: &App,
+    width: i32,
+) {
+    let s = |value: i32| scale(value, app.dpi);
+    let bar_height = s(menu::BAR_HEIGHT);
+    painter.fill(
+        &RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: bar_height,
+        },
+        resources.card,
+    );
+    painter.fill(
+        &RECT {
+            left: 0,
+            top: bar_height - 1,
+            right: width,
+            bottom: bar_height,
+        },
+        resources.border,
+    );
+
+    for menu in BarMenu::ALL {
+        let item = menu::bar_item(menu, s);
+        let mut rect = RECT {
+            left: item.left,
+            top: item.top,
+            right: item.right,
+            bottom: item.bottom,
+        };
+        if app.bar_hot == Some(menu) || app.open_menu == Some(menu) {
+            fill_rounded(painter.dc, &rect, resources.track, s(8));
+        }
+        painter.text(
+            resources.body,
+            palette.text,
+            menu.title(),
+            &mut rect,
+            SINGLE_LINE | DT_CENTER,
+        );
+    }
+}

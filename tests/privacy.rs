@@ -1,0 +1,757 @@
+//! Privacy guardrails. This application must never communicate off the
+//! machine, so these tests fail loudly if a dependency, a Windows API feature,
+//! or an imported system library could change that. Adding a new entry to an
+//! allowlist below is a deliberate, reviewed privacy decision.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Crates allowed in the dependency graph.
+const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"];
+
+/// DLLs the executables may import. Anything else, in particular any
+/// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
+/// `shell32.dll` was added, with the owner's approval, for the single
+/// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt, and is
+/// also used by `tray.rs` to show one notification-area icon.
+const ALLOWED_DLLS: &[&str] = &[
+    "kernel32.dll",
+    "user32.dll",
+    "gdi32.dll",
+    "advapi32.dll",
+    "pdh.dll",
+    "setupapi.dll",
+    "dwmapi.dll",
+    "ntdll.dll",
+    "shell32.dll",
+];
+const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
+
+/// `windows-sys` feature prefixes that would expose network APIs.
+const FORBIDDEN_FEATURE_PREFIXES: &[&str] = &[
+    "Win32_Networking",
+    "Win32_NetworkManagement",
+    "Win32_Security_Authentication",
+    "Win32_Security_Cryptography",
+];
+
+/// Tokens that must not appear in the application sources.
+const FORBIDDEN_SOURCE_TOKENS: &[&str] = &[
+    "std::net",
+    "TcpStream",
+    "UdpSocket",
+    "ToSocketAddrs",
+    "Command::new",
+    "LoadLibrary",
+    "GetProcAddress",
+    "ShellExecute",
+    "WSAStartup",
+    "ws2_32",
+    "winhttp",
+    "wininet",
+];
+
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
+}
+
+fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("readable source directory") {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            rust_sources(&path, out);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn dependency_graph_contains_only_allowed_crates() {
+    let lock = read(&manifest_dir().join("Cargo.lock"));
+    let packages: Vec<&str> = lock
+        .lines()
+        .filter_map(|line| line.strip_prefix("name = \""))
+        .filter_map(|rest| rest.strip_suffix('"'))
+        .collect();
+
+    assert!(!packages.is_empty(), "Cargo.lock lists no packages");
+    let unexpected: Vec<&&str> = packages
+        .iter()
+        .filter(|name| !ALLOWED_CRATES.contains(*name))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "unreviewed crates in Cargo.lock: {unexpected:?}"
+    );
+}
+
+#[test]
+fn windows_sys_features_exclude_network_apis() {
+    let manifest = read(&manifest_dir().join("Cargo.toml"));
+    for prefix in FORBIDDEN_FEATURE_PREFIXES {
+        assert!(
+            !manifest.contains(&format!("\"{prefix}")),
+            "Cargo.toml enables a forbidden windows-sys feature: {prefix}*"
+        );
+    }
+}
+
+/// The only source file that may start a process, and only to ask Windows to
+/// relaunch this same program elevated (the UAC prompt).
+const ELEVATION_FILE: &str = "elevation.rs";
+const SHELL_EXECUTE: &str = "ShellExecute";
+
+fn is_file_named(file: &Path, name: &str) -> bool {
+    file.file_name().is_some_and(|found| found == name)
+}
+
+#[test]
+fn sources_contain_no_network_or_process_launching_code() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    assert!(!files.is_empty(), "no sources found to scan");
+
+    let mut violations = Vec::new();
+    for file in files {
+        let text = read(&file);
+        for token in FORBIDDEN_SOURCE_TOKENS {
+            // The elevation module is exempt from this one token only; every
+            // other token stays forbidden there, and the next test pins what
+            // it may do with it.
+            if *token == SHELL_EXECUTE && is_file_named(&file, ELEVATION_FILE) {
+                continue;
+            }
+            if text.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "forbidden code: {violations:#?}");
+}
+
+/// The Surface hub transports control commands as well as sensor queries.
+/// A read-only handle alone does not restrict the command sent to firmware.
+#[test]
+fn fan_devices_are_read_only_and_surface_commands_are_closed() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        let compact = read(&file)
+            .split_whitespace()
+            .collect::<String>()
+            .replace(",)", ")");
+        let acpi = is_file_named(&file, "fan.rs");
+        let hub = is_file_named(&file, "surface_fan.rs");
+        assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
+        assert_eq!(
+            compact.matches("DeviceIoControl(").count(),
+            usize::from(acpi || hub)
+        );
+        if acpi {
+            assert!(compact.contains(concat!(
+                "CreateFileW(path.as_ptr(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,",
+                "null(),OPEN_EXISTING,flags,null_mut())"
+            )));
+        }
+        if hub {
+            assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));
+            assert!(compact.contains("constSEND_COMMAND:u32=0x0400_1c48;"));
+            assert!(compact.contains(concat!(
+                "fnframe(self)->[u8;7]{matchself{",
+                "Self::Count=>[5,1,0,1,3,0,0],",
+                "Self::Fan1=>[5,1,1,1,1,0,0],",
+                "Self::Fan2=>[5,1,2,1,1,0,0],}}"
+            )));
+            assert!(compact.contains("input:request.frame(),"));
+            assert_eq!(compact.matches("io.input").count(), 2);
+            assert!(compact.contains(
+                "DeviceIoControl(handle,SEND_COMMAND,io.input.as_ptr().cast(),io.input.len()asu32,"
+            ));
+        }
+    }
+}
+
+fn elevation_source() -> String {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let modules: Vec<_> = files
+        .iter()
+        .filter(|file| is_file_named(file, ELEVATION_FILE))
+        .collect();
+    assert_eq!(
+        modules.len(),
+        1,
+        "expected exactly one {ELEVATION_FILE}: {modules:?}"
+    );
+    read(modules[0])
+}
+
+/// Elevation may start exactly one process: this program itself, with the
+/// `runas` verb and no arguments. Anything broader is a privacy decision that
+/// needs the owner's approval and a note in docs/privacy.md.
+#[test]
+fn the_only_process_started_is_this_program_through_the_uac_prompt() {
+    let text = elevation_source();
+    // Whitespace and rustfmt's trailing commas must not matter.
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+
+    assert_eq!(
+        compact.matches("ShellExecuteW(").count(),
+        1,
+        "{ELEVATION_FILE} must call ShellExecuteW exactly once"
+    );
+    assert_eq!(
+        compact.matches(SHELL_EXECUTE).count(),
+        compact.matches("ShellExecuteW").count(),
+        "no other ShellExecute variant is allowed"
+    );
+    // Exact arguments: no owner window, the `runas` verb, our own path, then no
+    // parameters and no working directory.
+    assert!(
+        compact.contains(
+            "ShellExecuteW(null_mut(),verb.as_ptr(),path.as_ptr(),null(),null(),SW_SHOWNORMAL)"
+        ),
+        "the ShellExecuteW call changed; review what it launches"
+    );
+    assert_eq!(compact.matches("wide(").count(), 1, "one string is encoded");
+    assert!(compact.contains("letverb=wide(\"runas\");"));
+    // The path comes from this executable's own module and nowhere else.
+    assert!(compact.contains("GetModuleFileNameW(null_mut(),"));
+    assert!(!compact.contains("current_exe"));
+    assert!(!compact.contains("env::args"));
+}
+
+/// The Shell API surface is large (it can open documents and URLs), so only
+/// two reviewed uses of it exist: the single launch in `elevation.rs`, and the
+/// handful of names `tray.rs` needs to draw one notification-area icon. Any
+/// other file, or any other name, fails.
+#[test]
+fn only_reviewed_shell_apis_are_used() {
+    const ALLOWED_IMPORT: &str = "use windows_sys::Win32::UI::Shell::ShellExecuteW;";
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        let text = read(&file);
+        if is_file_named(&file, TRAY_FILE) {
+            let mut names = shell_imports(&text);
+            names.sort_unstable();
+            let mut allowed = TRAY_SHELL_NAMES.to_vec();
+            allowed.sort_unstable();
+            if names != allowed {
+                violations.push(format!(
+                    "{} imports {names:?}, expected {allowed:?}",
+                    file.display()
+                ));
+            }
+            // One import statement and no use of the Shell path in code.
+            if text.matches("UI::Shell").count() != 1 {
+                violations.push(format!(
+                    "{}: Shell path used outside its import",
+                    file.display()
+                ));
+            }
+            continue;
+        }
+        for line in text.lines() {
+            if !line.contains("UI::Shell") {
+                continue;
+            }
+            if !(is_file_named(&file, ELEVATION_FILE) && line.trim() == ALLOWED_IMPORT) {
+                violations.push(format!("{}: `{}`", file.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "unreviewed Shell API: {violations:#?}"
+    );
+}
+
+/// The only source file that may talk to the notification area, and the only
+/// names it may import from the Shell: add, version and delete one icon.
+const TRAY_FILE: &str = "tray.rs";
+const TRAY_SHELL_NAMES: &[&str] = &[
+    "NIF_ICON",
+    "NIF_MESSAGE",
+    "NIF_SHOWTIP",
+    "NIF_TIP",
+    "NIM_ADD",
+    "NIM_DELETE",
+    "NIM_SETVERSION",
+    "NIN_SELECT",
+    "NOTIFYICONDATAW",
+    "NOTIFYICON_VERSION_4",
+    "Shell_NotifyIconW",
+];
+
+/// The names a source file imports in `use windows_sys::Win32::UI::Shell::{..};`.
+fn shell_imports(text: &str) -> Vec<&str> {
+    let Some(start) = text.find("UI::Shell::{") else {
+        return Vec::new();
+    };
+    let rest = &text[start + "UI::Shell::{".len()..];
+    let end = rest
+        .find("};")
+        .expect("the import statement ends with `};`");
+    rest[..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn tray_source() -> String {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let modules: Vec<_> = files
+        .iter()
+        .filter(|file| is_file_named(file, TRAY_FILE))
+        .collect();
+    assert_eq!(
+        modules.len(),
+        1,
+        "expected exactly one {TRAY_FILE}: {modules:?}"
+    );
+    read(modules[0])
+}
+
+/// The tray shows one local icon and nothing more: no balloon notifications
+/// (which carry text from the program to the shell's notification center), no
+/// other message than add, version and delete, and one fixed tooltip.
+#[test]
+fn the_tray_only_adds_versions_and_deletes_one_local_icon() {
+    let text = tray_source();
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+
+    // `add` makes three calls and `remove` one.
+    assert_eq!(compact.matches("Shell_NotifyIconW(").count(), 4);
+    assert_eq!(compact.matches("Shell_NotifyIconW(NIM_ADD,").count(), 1);
+    assert_eq!(
+        compact.matches("Shell_NotifyIconW(NIM_SETVERSION,").count(),
+        1
+    );
+    assert_eq!(compact.matches("Shell_NotifyIconW(NIM_DELETE,").count(), 2);
+    for forbidden in [
+        "NIM_MODIFY",
+        "NIM_SETFOCUS",
+        "NIF_INFO",
+        "NIF_GUID",
+        "szInfo",
+        "dwInfoFlags",
+        "hBalloonIcon",
+        "guidItem",
+    ] {
+        assert!(!compact.contains(forbidden), "tray.rs uses `{forbidden}`");
+    }
+    // Events come back only to this program's own window.
+    assert!(compact.contains("data.uCallbackMessage=WM_TRAY;"));
+    assert!(compact.contains("constTIP:&str=\"HardwareInfo\";"));
+}
+
+/// Tray recovery must not broadcast or share readings with other windows.
+#[test]
+fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
+    let text = read(&manifest_dir().join("src").join("ui").join("window.rs"));
+    assert!(text.contains("const WINDOW_CLASS: &str = \"HardwareInfoWindow\";"));
+    assert!(text.contains("const WINDOW_TITLE: &str = \"Hardware Info\";"));
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(compact.contains("letclass=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);"));
+    assert!(
+        compact
+            .contains("hwnd=unsafe{FindWindowExW(null_mut(),hwnd,class.as_ptr(),title.as_ptr())}")
+    );
+    assert_eq!(compact.matches("SendMessageTimeoutW(").count(), 1);
+    assert!(compact.contains("SendMessageTimeoutW(hwnd,WM_RECOVER_TRAY,usize::from(elevated),0,"));
+}
+
+/// Letting one message past the integrity filter is what lets an elevated
+/// window hear Explorer's "taskbar was recreated" broadcast. It is confined
+/// to that one registered message.
+#[test]
+fn only_the_tray_changes_a_message_filter_and_only_for_the_taskbar_message() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        if is_file_named(&file, TRAY_FILE) {
+            continue;
+        }
+        assert!(
+            !read(&file).contains("ChangeWindowMessageFilter"),
+            "{} changes a message filter",
+            file.display()
+        );
+    }
+
+    let text = tray_source();
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+    // The import plus one call, and no variant other than the `Ex` one.
+    assert_eq!(compact.matches("ChangeWindowMessageFilter").count(), 2);
+    assert_eq!(
+        compact
+            .matches("ChangeWindowMessageFilterEx(hwnd,message,MSGFLT_ALLOW,null_mut())")
+            .count(),
+        1
+    );
+    assert_eq!(compact.matches("RegisterWindowMessageW(").count(), 1);
+    assert_eq!(compact.matches("wide(").count(), 3, "three strings");
+    assert!(compact.contains("letname=wide(\"TaskbarCreated\");"));
+}
+
+/// APIs that write to the registry or the file system. Only the settings
+/// store may use them, and it saves four user preferences, never readings.
+const WRITE_TOKENS: &[&str] = &[
+    "RegSetValue",
+    "RegSetKeyValue",
+    "RegCreateKey",
+    "RegDeleteKey",
+    "RegDeleteValue",
+    "std::fs",
+    "File::create",
+    "OpenOptions",
+    "WriteFile",
+];
+const WRITE_ALLOWED_IN: &str = "settings_store.rs";
+
+#[test]
+fn only_the_settings_store_writes_anything() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        if file
+            .file_name()
+            .is_some_and(|name| name == WRITE_ALLOWED_IN)
+        {
+            continue;
+        }
+        let text = read(&file);
+        for token in WRITE_TOKENS {
+            if text.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "writes outside {WRITE_ALLOWED_IN}: {violations:#?}"
+    );
+}
+
+#[test]
+fn the_settings_store_writes_only_its_own_key() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let stores: Vec<_> = files
+        .iter()
+        .filter(|file| {
+            file.file_name()
+                .is_some_and(|name| name == WRITE_ALLOWED_IN)
+        })
+        .collect();
+    assert_eq!(
+        stores.len(),
+        1,
+        "expected exactly one {WRITE_ALLOWED_IN}: {stores:?}"
+    );
+    let text = read(stores[0]);
+    assert!(
+        text.contains("const KEY: &str = \"Software\\\\Hardware Info\";"),
+        "the settings key changed; review what the store writes"
+    );
+    // Only the current user's hive, so no other account or machine setting.
+    assert!(!text.contains("HKEY_LOCAL_MACHINE"));
+    assert!(!text.contains("HKEY_CLASSES_ROOT"));
+    assert!(!text.contains("std::fs"));
+}
+
+/// Words that name data identifying a machine, its parts or its user. The
+/// program shows hardware specifications, never identity, so no source may
+/// read, hold or print any of these. Matched case-insensitively against code;
+/// comments may name them to explain what is excluded.
+const IDENTITY_TOKENS: &[&str] = &[
+    "serialnumber",
+    "serial_number",
+    "assettag",
+    "asset_tag",
+    "uuid",
+    "machineguid",
+    "hwprofile",
+    "productid",
+    "computername",
+    "getusername",
+    "macaddress",
+    "physicaladdress",
+    "getadapters",
+];
+
+/// The code of `text` without `//` comments.
+fn code_only(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn sources_never_touch_identifying_data() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        let code = code_only(&read(&file)).to_lowercase();
+        for token in IDENTITY_TOKENS {
+            if code.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "identifying data must never be read: {violations:#?}"
+    );
+}
+
+const SMBIOS_FILE: &str = "smbios.rs";
+
+#[test]
+fn only_the_smbios_parser_reads_the_firmware_table() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let violations: Vec<_> = files
+        .iter()
+        .filter(|file| !is_file_named(file, SMBIOS_FILE))
+        .filter(|file| read(file).contains("GetSystemFirmwareTable"))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "the firmware table also holds serial numbers; only {SMBIOS_FILE} may read it: {violations:?}"
+    );
+}
+
+/// The firmware table holds identifying strings next to the fields shown, so
+/// the parser reads fields by fixed offset and this list is complete: a new
+/// read, for instance of the serial number or asset tag, fails here until the
+/// owner approves it.
+#[test]
+fn the_smbios_parser_reads_only_whitelisted_fields() {
+    const ALLOWED_READS: &[&str] = &[
+        // Processor: external clock, maximum speed.
+        "u16_at(0x12)",
+        "u16_at(0x14)",
+        // Memory device: size, extended size, form factor, type, speeds.
+        "u16_at(0x0C)",
+        "u32_at(0x1C)",
+        "u8_at(0x0E)",
+        "u8_at(0x12)",
+        "u16_at(0x15)",
+        "u16_at(0x20)",
+        // Memory device strings: locator, manufacturer, part number.
+        "string_at(0x10)",
+        "string_at(0x17)",
+        "string_at(0x1A)",
+    ];
+
+    let path = manifest_dir().join("src").join("lib").join(SMBIOS_FILE);
+    let text = read(&path);
+    let production: String = text
+        .split("#[cfg(test)]")
+        .next()
+        .expect("source text")
+        .split_whitespace()
+        .collect();
+
+    // Every call of a field reader, whatever it is called on. The readers'
+    // own definitions and their internal forwarding (`offset`) are skipped.
+    let mut reads: Vec<String> = Vec::new();
+    for reader in ["u8_at", "u16_at", "u32_at", "string_at"] {
+        for (start, _) in production.match_indices(&format!("{reader}(")) {
+            let args = production[start + reader.len() + 1..]
+                .split(')')
+                .next()
+                .unwrap_or("");
+            if args != "offset" && !args.starts_with("&self") {
+                reads.push(format!("{reader}({args})"));
+            }
+        }
+    }
+    reads.sort();
+    reads.dedup();
+
+    let mut allowed: Vec<String> = ALLOWED_READS.iter().map(|s| s.to_string()).collect();
+    allowed.sort();
+    assert_eq!(
+        reads, allowed,
+        "the SMBIOS fields read changed; review them for identifying data"
+    );
+}
+
+fn u16_at(data: &[u8], offset: usize) -> usize {
+    usize::from(u16::from_le_bytes([data[offset], data[offset + 1]]))
+}
+
+fn u32_at(data: &[u8], offset: usize) -> usize {
+    u32::from_le_bytes([
+        data[offset],
+        data[offset + 1],
+        data[offset + 2],
+        data[offset + 3],
+    ]) as usize
+}
+
+/// Names of every DLL a PE32+ image imports (regular and delay-load).
+fn imported_dlls(image: &[u8]) -> Vec<String> {
+    assert_eq!(&image[..2], b"MZ", "not a PE image");
+    let pe = u32_at(image, 0x3C);
+    assert_eq!(&image[pe..pe + 4], b"PE\0\0", "missing PE signature");
+
+    let section_count = u16_at(image, pe + 6);
+    let optional_size = u16_at(image, pe + 20);
+    let optional = pe + 24;
+    assert_eq!(u16_at(image, optional), 0x20B, "expected a PE32+ image");
+
+    // (VirtualAddress, VirtualSize, PointerToRawData) per section.
+    let sections_start = optional + optional_size;
+    let sections: Vec<(usize, usize, usize)> = (0..section_count)
+        .map(|i| {
+            let s = sections_start + i * 40;
+            (
+                u32_at(image, s + 12),
+                u32_at(image, s + 8),
+                u32_at(image, s + 20),
+            )
+        })
+        .collect();
+    let to_offset = |rva: usize| -> usize {
+        let (va, _, raw) = sections
+            .iter()
+            .copied()
+            .find(|&(va, size, _)| rva >= va && rva < va + size.max(1))
+            .unwrap_or_else(|| panic!("RVA {rva:#x} is outside every section"));
+        rva - va + raw
+    };
+    let read_name = |rva: usize| -> String {
+        let start = to_offset(rva);
+        let end = image[start..]
+            .iter()
+            .position(|&b| b == 0)
+            .expect("terminated name");
+        String::from_utf8_lossy(&image[start..start + end]).to_lowercase()
+    };
+
+    // Data directories start 112 bytes into the PE32+ optional header.
+    let directory = |index: usize| -> (usize, usize) {
+        let at = optional + 112 + index * 8;
+        (u32_at(image, at), u32_at(image, at + 4))
+    };
+
+    let mut names = Vec::new();
+    let (import_rva, import_size) = directory(1);
+    if import_size != 0 {
+        let mut at = to_offset(import_rva);
+        while image[at..at + 20].iter().any(|&b| b != 0) {
+            names.push(read_name(u32_at(image, at + 12)));
+            at += 20;
+        }
+    }
+    let (delay_rva, delay_size) = directory(13);
+    if delay_size != 0 {
+        let mut at = to_offset(delay_rva);
+        while image[at..at + 32].iter().any(|&b| b != 0) {
+            names.push(read_name(u32_at(image, at + 4)));
+            at += 32;
+        }
+    }
+    names
+}
+
+fn assert_imports_allowed(binary: &str) {
+    let image = fs::read(binary).unwrap_or_else(|e| panic!("cannot read {binary}: {e}"));
+    let dlls = imported_dlls(&image);
+    assert!(
+        dlls.iter().any(|name| name == "kernel32.dll"),
+        "import parsing found no kernel32.dll in {binary}: {dlls:?}"
+    );
+
+    let unexpected: Vec<&String> = dlls
+        .iter()
+        .filter(|name| {
+            !ALLOWED_DLLS.contains(&name.as_str())
+                && !ALLOWED_DLL_PREFIXES
+                    .iter()
+                    .any(|prefix| name.starts_with(prefix))
+        })
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{binary} imports unreviewed DLLs: {unexpected:?}"
+    );
+}
+
+#[test]
+fn window_executable_imports_no_network_libraries() {
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info"));
+}
+
+#[test]
+fn console_executable_imports_no_network_libraries() {
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"));
+}
+
+#[test]
+fn import_parser_detects_a_network_library() {
+    // A minimal PE32+ image importing only ws2_32.dll proves the checker can
+    // actually see (and reject) a networking import.
+    let image = build_pe_importing("ws2_32.dll");
+    assert_eq!(imported_dlls(&image), ["ws2_32.dll"]);
+}
+
+/// Builds the smallest PE32+ image with one section and one import.
+fn build_pe_importing(dll: &str) -> Vec<u8> {
+    const SECTION_RVA: usize = 0x1000;
+    const RAW: usize = 0x200;
+    let mut image = vec![0u8; RAW + 0x200];
+
+    image[..2].copy_from_slice(b"MZ");
+    let pe = 0x80;
+    image[0x3C..0x40].copy_from_slice(&(pe as u32).to_le_bytes());
+    image[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    image[pe + 6..pe + 8].copy_from_slice(&1u16.to_le_bytes()); // sections
+    image[pe + 20..pe + 22].copy_from_slice(&240u16.to_le_bytes()); // optional size
+
+    let optional = pe + 24;
+    image[optional..optional + 2].copy_from_slice(&0x20Bu16.to_le_bytes());
+    // Import directory: RVA of the descriptor table and a non-zero size.
+    let import_dir = optional + 112 + 8;
+    image[import_dir..import_dir + 4].copy_from_slice(&(SECTION_RVA as u32).to_le_bytes());
+    image[import_dir + 4..import_dir + 8].copy_from_slice(&40u32.to_le_bytes());
+
+    let section = optional + 240;
+    image[section + 8..section + 12].copy_from_slice(&0x200u32.to_le_bytes()); // virtual size
+    image[section + 12..section + 16].copy_from_slice(&(SECTION_RVA as u32).to_le_bytes());
+    image[section + 20..section + 24].copy_from_slice(&(RAW as u32).to_le_bytes());
+
+    // One descriptor (20 bytes) followed by a zero terminator; its Name field
+    // points at the string stored 0x100 bytes into the section.
+    let name_rva = SECTION_RVA + 0x100;
+    image[RAW + 12..RAW + 16].copy_from_slice(&(name_rva as u32).to_le_bytes());
+    image[RAW + 0x100..RAW + 0x100 + dll.len()].copy_from_slice(dll.as_bytes());
+    image
+}
