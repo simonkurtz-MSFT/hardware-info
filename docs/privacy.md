@@ -4,7 +4,24 @@ Hardware Info is designed so that nothing it reads can leave your computer.
 This page states the guarantees, how they are enforced, and how to check them
 yourself without trusting this document.
 
+## Approved exception for a future version
+
+**Not implemented in the current build.** The [repository instructions](../.github/copilot-instructions.md#github-release-check-and-links)
+permit a window setting to check GitHub releases at startup. It must be off
+by default and after reset. Only an explicit opt-in permits one anonymous
+HTTPS request at startup to this repository's releases API. The CLI stays
+offline. GitHub can see the public IP address, request time and HTTP headers.
+The app must not send readings, hardware details, identifiers, credentials or
+the installed version. It compares versions locally and may notify you of a
+newer release, never download or install it. Only the preference may be saved.
+
+Separately, you may choose to open the source repository or a release page in
+your default browser. Opening a link does not enable checks. The browser makes
+its own request and may use its normal cookies or signed-in GitHub session.
+
 ## Guarantees
+
+The current build provides the following guarantees:
 
 - **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
   reporting, accounts or licensing. The program does not even link a networking

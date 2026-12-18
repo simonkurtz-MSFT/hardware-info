@@ -17,27 +17,25 @@ claim a command or result was tested when it was only documented.
 
 ## Privacy is a hard requirement
 
-This application reads local hardware sensors and must **never** communicate
-off the machine. Do not add any of the following, even optionally or "just for
-diagnostics":
+Hardware readings and device details must **never** leave the machine. The CLI
+and shared library must remain offline. The window is offline by default. Apart
+from the specific exceptions below, do not add any of the following, even
+optionally or "just for diagnostics":
 
-- network access of any kind (sockets, HTTP, DNS, update checks, telemetry,
-  crash reporting, license checks), or any dependency that brings it in;
-- launching other processes, loading libraries dynamically, or opening URLs. The
-  one owner-approved exception is the window's "Run as" setting: a single
-  `ShellExecuteW` call in `src/ui/elevation.rs` that asks Windows (the UAC
-  prompt) to relaunch this same executable elevated, with the `runas` verb, its
-  own path and no arguments. `tests/privacy.rs` pins that call and rejects any
-  other process launch or Shell API use. Never extend it to run anything else;
-  the one other Shell API use is the notification-area icon behind the "Minimize
-  to" setting: `src/ui/tray.rs` may import only the names that add, set the
-  version of and delete one icon (`Shell_NotifyIconW` and its flags), never show
-  balloon notifications, and `tests/privacy.rs` pins that list;
-- persisting or exporting data beyond what the user explicitly prints. The one
-  owner-approved exception is the window's five settings (refresh interval,
-  temperature unit, theme, run as, minimize to), saved by `src/ui/settings_store.rs` under
-  `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
-  registry or file write to that file. Never persist readings or device details;
+- network access or dependencies that enable it. The only permitted app request
+  is the opt-in GitHub release check described below. No telemetry, crash
+  reporting, license checks or other network traffic;
+- launching processes, loading libraries dynamically or opening URLs. Keep the
+  single `ShellExecuteW` call in `src/ui/elevation.rs` pinned to the `runas` verb,
+  this executable's own path and no arguments. Never reuse it to open a link.
+  `src/ui/tray.rs` may only add, set the version of and delete one icon
+  (`Shell_NotifyIconW` and its flags), never show balloon notifications. The
+  only other permitted Shell action is the explicit browser handoff below;
+- persisting or exporting data beyond what the user explicitly prints. Only
+  `src/ui/settings_store.rs` may save window settings under
+  `HKEY_CURRENT_USER\Software\Hardware Info`: refresh interval, temperature
+  unit, theme, run as, minimize to and the release-check opt-in. Never persist
+  readings, device details, release responses, check history or logs;
 - reading data that identifies the machine, its parts or its user: serial
   numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and
   computer, user or domain names. The Processor, Memory and Mainboard details
@@ -47,12 +45,51 @@ diagnostics":
   parser reads another field. Adding a field to that list needs the owner's
   approval.
 
-`tests/privacy.rs` enforces this: it allowlists crates in `Cargo.lock`, forbids
-network `windows-sys` features, scans `src/` for forbidden APIs, and parses each
-built executable's import table against an allowlist of system DLLs. Never loosen
-an allowlist to make a change pass. Widening one is a privacy decision that needs
-the owner's explicit approval and a note in [docs/privacy.md](../docs/privacy.md)
-and the changelog.
+### GitHub release check and links
+
+These permissions apply only to the window. They authorize a notification,
+not an updater. Keep the existing guards until the corresponding feature ships.
+
+- **Consent:** Settings may save one `CheckForUpdates` DWORD. Only an explicit
+  user opt-in (`1`) enables checking. Missing, unreadable or invalid values and
+  Reset to defaults mean off. When off, do not initialize networking or resolve
+  any host. Enabling the setting takes effect at the next startup.
+- **Request:** After any UAC relaunch decision, the instance that shows the
+  window may make at most one anonymous HTTPS `GET` per startup, to exactly
+  `https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases`.
+  Use certificate validation, bounded time and response size, and a fixed,
+  version-free User-Agent. No body, query parameters, cookies, credentials,
+  redirects, pagination, retries or polling. Never send the installed version,
+  settings, identifiers or sensor data. Do not block startup or sampling.
+- **Result:** Compare published, non-draft tags locally with `CARGO_PKG_VERSION`
+  using SemVer precedence, allowing a leading `v`. Ignore malformed tags; stable
+  builds must not suggest prereleases. Show a linked version only if strictly
+  newer. A failed check is not evidence that the app is up to date. Never fetch
+  assets, download or install an update, or open a browser automatically.
+- **Links:** Only a deliberate click or keyboard activation may open the default
+  browser, independently of the opt-in. About may link to
+  `https://github.com/simonkurtz-MSFT/hardware-info` and its
+  `/releases/tag/v<CARGO_PKG_VERSION>` page without probing either destination.
+  A newer-version notice may link only to `/releases/tag/<validated-tag>` on
+  the same repository. Construct URLs locally; never open a URL supplied by
+  the response. Allow only a single SemVer tag segment, no query or fragment.
+
+### Enforcement
+
+Keep crate, feature, API and per-executable DLL checks in `tests/privacy.rs`.
+For this feature only, confine WinHTTP (`Win32_Networking_WinHttp`,
+`winhttp.dll`) to `src/ui/release_check.rs` and the browser handoff to a separate
+`ShellExecuteW` call in `src/ui/github_links.rs` with the `open` verb, a validated
+HTTPS destination and no arguments. These two files may contain thin FFI layers
+under the safety rules below. Pin the exact imports, request destination, link
+construction and settings key. Keep the CLI import allowlist unchanged. Test
+that disabled, reset and invalid settings make zero requests, that a relaunch
+cannot check twice, and that untrusted tags cannot change the link destination.
+
+Never loosen an allowlist to make a change pass. Any widening requires explicit
+owner approval and a note in [docs/privacy.md](../docs/privacy.md) and the
+changelog. When implementing, update offline claims in the UI and documentation
+and disclose GitHub's visibility of the public IP and request metadata.
 
 ## Engineering rules for this project
 
@@ -63,7 +100,8 @@ and the changelog.
   platform-independent modules with unit tests. Confine `unsafe` to thin FFI
   layers (`src/lib/win.rs`, the Windows readers in `src/lib/`, and
   `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs`, `elevation.rs`,
-  `tray.rs` and `settings_store.rs`), each block with a
+  `tray.rs`, `settings_store.rs` and the two GitHub-specific files permitted
+  above), each block with a
   `// SAFETY:` comment (enforced by clippy).
 - Source layout: code both executables need (sensor readers, the data model,
   shared presentation logic) goes in `src/lib/`; code only the window needs goes

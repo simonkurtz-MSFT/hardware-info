@@ -163,6 +163,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Policy only: permit a future, off-by-default startup check for newer GitHub
+  releases in the window, plus user-activated links to the source and release
+  pages. The check may notify, never download or install. Neither the app nor
+  its privacy allowlists changed. See [Privacy](docs/privacy.md).
 - Owner-approved, narrow exception to "never launch another process": one
   `ShellExecuteW` call in `src/ui/elevation.rs` with the `runas` verb, this
   program's own path and no arguments. `shell32.dll` was added to the import
