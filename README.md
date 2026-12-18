@@ -151,14 +151,16 @@ You can switch between Settings and About with a single click.
   [Privacy](docs/privacy.md#administrator-elevation).
 - **Minimize to** (Taskbar by default) chooses where the window goes when you
   minimize it. With **System tray** it leaves the taskbar and a small icon (a
-  white thermometer on a blue square) appears by the clock on the **main
-  display**, even if you minimized on another screen. If it isn't beside the
-  clock, open **Show hidden icons** (the up arrow). Drag the icon from there
-  onto the taskbar to keep it visible while minimized. If the arrow is missing,
-  right-click the taskbar, open **Taskbar settings > Other system tray icons**
-  and turn on **Hardware Info** or **Hidden icon menu**.
-  Click the icon to restore the window, or right-click it for **Show Hardware
-  Info** and **Exit**. Windows draws that menu. The close button still exits.
+  white thermometer on a blue square) is registered with Windows. Click the
+  icon to restore the window, or right-click it for **Show Hardware Info**
+  and **Exit**. The close button still exits.
+  If the icon is missing, open **Taskbar settings > Other system tray icons**
+  and turn on **Hardware Info** or **Hidden icon menu**. With both off, Windows
+  can accept the icon without displaying it anywhere. Windows can remember
+  different choices for copies of the executable in different folders.
+  You can also launch Hardware Info again with the same privileges to restore
+  a window hidden in the tray instead of starting a second monitor. This works
+  even when the icon can't be reached, but not for copies predating this feature.
   The icon exists only while the window is hidden, and sampling pauses while
   minimized. If Explorer rejects the icon, including after a taskbar restart,
   the minimized window is available on the taskbar instead. See

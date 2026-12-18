@@ -418,7 +418,7 @@ mod tests {
                 "Fahrenheit (\u{b0}F)",
                 "Dark",
                 "Standard user",
-                "System tray (\u{2c4} by main clock)"
+                "System tray"
             ]
         );
     }

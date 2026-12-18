@@ -359,6 +359,22 @@ fn the_tray_only_adds_versions_and_deletes_one_local_icon() {
     assert!(compact.contains("constTIP:&str=\"HardwareInfo\";"));
 }
 
+/// Tray recovery must not broadcast or share readings with other windows.
+#[test]
+fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
+    let text = read(&manifest_dir().join("src").join("ui").join("window.rs"));
+    assert!(text.contains("const WINDOW_CLASS: &str = \"HardwareInfoWindow\";"));
+    assert!(text.contains("const WINDOW_TITLE: &str = \"Hardware Info\";"));
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    assert!(compact.contains("letclass=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);"));
+    assert!(
+        compact
+            .contains("hwnd=unsafe{FindWindowExW(null_mut(),hwnd,class.as_ptr(),title.as_ptr())}")
+    );
+    assert_eq!(compact.matches("SendMessageTimeoutW(").count(), 1);
+    assert!(compact.contains("SendMessageTimeoutW(hwnd,WM_RECOVER_TRAY,usize::from(elevated),0,"));
+}
+
 /// Letting one message past the integrity filter is what lets an elevated
 /// window hear Explorer's "taskbar was recreated" broadcast. It is confined
 /// to that one registered message.

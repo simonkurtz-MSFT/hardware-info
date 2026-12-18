@@ -70,8 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tray, minimizing hides the window and leaves one icon in the notification area:
   a click restores the window, and a right click offers Show Hardware Info and
   Exit. The icon exists only while the window is hidden, sampling pauses as for
-  any minimized window, the close button still exits, and if Windows will not
-  show the icon the window stays minimized on the taskbar. If Explorer restarts,
+  any minimized window, the close button still exits, and if Windows rejects
+  the icon the window stays minimized on the taskbar. If Explorer restarts,
   the icon is added again. The setting is saved as a fifth value,
   `MinimizeToTray` (0 or 1), and Reset to defaults removes it with the others.
   The icon's menu is the standard Windows menu, so it is not dark in the dark
@@ -166,9 +166,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The dashboard no longer shows a nearly immovable scrollbar when only the
   blank margin below the last card or warning extends past the window.
-- A window hidden in the system tray returns to the taskbar, still minimized,
-  if Explorer cannot register its icon again. Settings points to the hidden
-  icons arrow by the main display's clock, and the icon is sized for that display.
+- If Windows hides the tray icon, launching Hardware Info again with the same
+  privileges restores the hidden window. Settings calls the option **System
+  tray**. The icon accepts both mouse-button release and selection events.
+- A tray window returns to the taskbar, still minimized, if Explorer cannot
+  register its icon again. The icon is sized for the main display.
 - Clicking Settings or About while the other menu is open switches directly
   to the selected menu instead of consuming the first click.
 

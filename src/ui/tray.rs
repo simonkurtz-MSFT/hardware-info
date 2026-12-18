@@ -22,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, DestroyMenu, HICON, MF_DEFAULT,
     MF_STRING, MSGFLT_ALLOW, PostMessageW, RegisterWindowMessageW, SetForegroundWindow,
     TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
-    WM_CONTEXTMENU, WM_NULL,
+    WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL,
 };
 
 use hardware_info::win::wide;
@@ -60,8 +60,11 @@ pub enum TrayCommand {
 /// Reads the message the icon sends. With `NOTIFYICON_VERSION_4` the low word
 /// of `lparam` is the event and `wparam` holds the screen position.
 pub fn decode(wparam: WPARAM, lparam: LPARAM) -> Event {
+    if ((lparam >> 16) & 0xFFFF) as u32 != ICON_ID {
+        return Event::Ignore;
+    }
     match (lparam & 0xFFFF) as u32 {
-        NIN_SELECT | NIN_KEYSELECT => Event::Restore,
+        WM_LBUTTONUP | NIN_SELECT | NIN_KEYSELECT => Event::Restore,
         WM_CONTEXTMENU => Event::Menu {
             x: i32::from((wparam & 0xFFFF) as u16 as i16),
             y: i32::from(((wparam >> 16) & 0xFFFF) as u16 as i16),
@@ -183,10 +186,11 @@ mod tests {
 
     #[test]
     fn a_click_or_the_keyboard_restores_the_window() {
-        let (wparam, lparam) = message(NIN_SELECT, 10, 20);
-        assert_eq!(decode(wparam, lparam), Event::Restore);
-        let (wparam, lparam) = message(NIN_KEYSELECT, 10, 20);
-        assert_eq!(decode(wparam, lparam), Event::Restore);
+        for event in [WM_LBUTTONUP, NIN_SELECT, NIN_KEYSELECT] {
+            let (wparam, lparam) = message(event, 10, 20);
+            assert_eq!(decode(wparam, lparam), Event::Restore);
+            assert_eq!(decode(wparam, lparam + (1 << 16)), Event::Ignore);
+        }
     }
 
     #[test]

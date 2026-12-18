@@ -32,12 +32,13 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, LoadCursorW, MINMAXINFO, MSG, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP,
-    SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE,
-    SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN,
-    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
+    DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
+    GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, IsWindowVisible, LoadCursorW,
+    MINMAXINFO, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN,
+    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
+    SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
+    SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
     TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
     WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
@@ -74,6 +75,9 @@ const WM_APP_SAMPLE: u32 = WM_APP + 1;
 /// Posted to itself when the window is minimized, so that hiding it to the
 /// tray happens outside the size message that announced the minimizing.
 const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
+const WM_RECOVER_TRAY: u32 = WM_APP + 6;
+const WINDOW_CLASS: &str = "HardwareInfoWindow";
+const WINDOW_TITLE: &str = "Hardware Info";
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
@@ -283,6 +287,9 @@ pub fn run() -> i32 {
         // simply keeps running with the rights it has.
         return 0;
     }
+    if elevated.is_some_and(recover_tray_window) {
+        return 0;
+    }
     let dark = settings.theme.is_dark(system_uses_dark_theme());
     let shared = Arc::new(Shared {
         latest: Mutex::new(None),
@@ -319,8 +326,8 @@ pub fn run() -> i32 {
     });
     let app_ptr = Box::into_raw(app);
 
-    let class_name = wide("HardwareInfoWindow");
-    let title = wide("Hardware Info");
+    let class_name = wide(WINDOW_CLASS);
+    let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
 
@@ -578,9 +585,45 @@ fn drop_tray_icon(hwnd: HWND, app: &mut App) {
     unsafe { DestroyIcon(icon) };
 }
 
-/// Hides the just-minimized window and leaves an icon in the notification
-/// area to bring it back. If Windows will not show the icon the window stays
-/// minimized on the taskbar, so it can never be lost.
+/// Explorer can accept an icon even when both the icon and overflow menu are
+/// hidden. A new launch can then bring the window back without a tray click.
+fn recover_tray_window(elevated: bool) -> bool {
+    let class = wide(WINDOW_CLASS);
+    let title = wide(WINDOW_TITLE);
+    let mut hwnd = null_mut();
+    loop {
+        // SAFETY: both filters are NUL-terminated and live throughout the search.
+        hwnd = unsafe { FindWindowExW(null_mut(), hwnd, class.as_ptr(), title.as_ptr()) };
+        if hwnd.is_null() {
+            return false;
+        }
+        // SAFETY: these queries take no pointers and tolerate a destroyed window.
+        if unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) == 0 } {
+            continue;
+        }
+        let mut restored = 0;
+        // SAFETY: the request carries no pointers and `restored` is a writable
+        // result slot. A hung, closed or older copy must not prevent startup.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                hwnd,
+                WM_RECOVER_TRAY,
+                usize::from(elevated),
+                0,
+                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                1000,
+                &mut restored,
+            )
+        };
+        if sent != 0 && restored == 1 {
+            // SAFETY: the launching process can ask to foreground the restored window.
+            unsafe { SetForegroundWindow(hwnd) };
+            return true;
+        }
+    }
+}
+
+/// Hide only after Explorer accepts the icon; otherwise keep the taskbar button.
 fn hide_to_tray(hwnd: HWND) {
     let Some(app) = app_from_window(hwnd) else {
         return;
@@ -909,8 +952,19 @@ unsafe extern "system" fn window_proc(
             hide_to_tray(hwnd);
             0
         }
+        WM_RECOVER_TRAY => {
+            if app.tray_icon.is_null() || app.elevated.map(usize::from) != Some(wparam) {
+                return 0;
+            }
+            restore_from_tray(hwnd);
+            // SAFETY: plain queries; acknowledge only if the window actually came back.
+            isize::from(unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 })
+        }
         WM_TRAY => {
-            on_tray_event(hwnd, wparam, lparam);
+            // Explorer can send both a button release and a selection for one click.
+            if !app.tray_icon.is_null() {
+                on_tray_event(hwnd, wparam, lparam);
+            }
             0
         }
         WM_GETMINMAXINFO => {

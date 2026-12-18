@@ -135,6 +135,15 @@ while the window is hidden that way, `src/ui/tray.rs`:
    (one `ChangeWindowMessageFilterEx` call, for that one message), so the icon
    can be added back if Explorer restarts.
 
+If Windows hides the icon, launching the window again can restore it. After
+any elevation decision and before sampling, `src/ui/window.rs` looks only for
+windows with Hardware Info's exact class and title on the current desktop.
+Only a hidden, minimized match receives a local restore request, with the new
+instance's elevation flag and no sensor or device data. The receiver restores
+only a tray window with matching privileges. `tests/privacy.rs` pins the
+window lookup and message payload. No process is opened, no new message
+filter is installed and no Explorer preferences are read or changed.
+
 It never shows balloon or toast notifications, which would hand text from the
 program to the shell; never registers a persistent identity for the icon; and
 launches, opens, loads and sends nothing. `shell32.dll` and `user32.dll` were
