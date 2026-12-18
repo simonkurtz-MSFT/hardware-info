@@ -249,6 +249,15 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
+For Markdown, install Node.js 22 or newer and run from the repository root
+(the first run downloads the pinned tool from npm):
+
+```powershell
+npx --yes markdownlint-cli2@0.25.0 --no-modules
+```
+
+This checks repository Markdown, including `.github/`, without modifying files.
+
 | Path               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/lib/`         | The `hardware_info` library both executables share: the data model, the sensor readers (`temperature.rs`, `fan.rs`, `surface_fan.rs`, `system.rs`, `device.rs`, `sampler.rs`), the processor, memory and mainboard readers (`hardware.rs`, `topology.rs`, `smbios.rs`, `live.rs`), shared presentation logic (`report.rs`) and the FFI helpers (`win.rs`).                                                                                                                                                            |
