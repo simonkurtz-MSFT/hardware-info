@@ -11,7 +11,7 @@ use std::process::ExitCode;
 const USAGE: &str = "\
 Usage: hardware-info-cli [--json]
 
-Prints CPU/system temperatures and fan speeds once and exits.
+Prints temperatures, fan speeds and hardware details once and exits.
 Everything is read locally; nothing is sent anywhere.
 
 Options:

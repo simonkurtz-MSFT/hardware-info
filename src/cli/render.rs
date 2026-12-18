@@ -3,7 +3,7 @@
 
 use hardware_info::model::{Snapshot, SystemInfo};
 use hardware_info::report::{
-    fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
+    detail_sections, fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
 };
 
 /// Formats a Celsius reading, or `n/a` when there is no valid reading.
@@ -66,6 +66,25 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         out.push_str(&format!("  {message}\n"));
     }
 
+    for section in detail_sections(info, snapshot) {
+        out.push_str(&format!("\n{}\n", section.heading));
+        let width = section
+            .rows
+            .iter()
+            .map(|row| row.label.chars().count())
+            .max()
+            .unwrap_or(0)
+            + 3;
+        for row in &section.rows {
+            let label = if row.label.is_empty() {
+                String::new()
+            } else {
+                format!("{}:", row.label)
+            };
+            out.push_str(&format!("  {label:<width$}{}\n", row.value));
+        }
+    }
+
     for warning in &snapshot.warnings {
         out.push_str(&format!("\nWarning: {warning}\n"));
     }
@@ -109,6 +128,104 @@ fn json_list(values: &[String]) -> String {
     format!("[{}]", items.join(","))
 }
 
+fn json_u32(value: Option<u32>) -> String {
+    value.map_or_else(|| "null".to_string(), |v| v.to_string())
+}
+
+fn json_static(value: Option<&'static str>) -> String {
+    value.map_or_else(|| "null".to_string(), json_string)
+}
+
+/// The processor object: identification, speeds, layout and instruction sets.
+fn json_processor(info: &SystemInfo, snapshot: &Snapshot) -> String {
+    let processor = &info.hardware.processor;
+    let topology = &processor.topology;
+    let classes: Vec<String> = topology
+        .core_groups
+        .iter()
+        .map(|g| {
+            format!(
+                "{{\"efficiencyClass\":{},\"cores\":{},\"threads\":{}}}",
+                g.efficiency_class, g.cores, g.threads
+            )
+        })
+        .collect();
+    let caches: Vec<String> = topology
+        .caches
+        .iter()
+        .map(|c| {
+            format!(
+                "{{\"level\":{},\"type\":{},\"sizeBytes\":{},\"count\":{}}}",
+                c.level,
+                json_string(c.kind.name()),
+                c.size_bytes,
+                c.count
+            )
+        })
+        .collect();
+    let sets: Vec<String> = processor
+        .instruction_sets
+        .iter()
+        .map(|s| json_string(s))
+        .collect();
+    format!(
+        "{{\"vendor\":{},\"identification\":{},\"cores\":{},\"threads\":{},\"coreClasses\":[{}],\"baseMhz\":{},\"currentMhz\":{},\"maxMhz\":{},\"externalMhz\":{},\"caches\":[{}],\"instructionSets\":[{}]}}",
+        json_option(&processor.vendor),
+        json_option(&processor.identification),
+        topology.cores(),
+        topology.threads(),
+        classes.join(","),
+        json_u32(processor.base_mhz),
+        json_u32(snapshot.cpu_mhz),
+        json_u32(processor.max_mhz),
+        json_u32(processor.external_mhz),
+        caches.join(","),
+        sets.join(","),
+    )
+}
+
+/// The memory object: modules the firmware lists and the live usage.
+fn json_memory(info: &SystemInfo, snapshot: &Snapshot) -> String {
+    let modules: Vec<String> = info
+        .hardware
+        .memory
+        .iter()
+        .map(|m| {
+            format!(
+                "{{\"locator\":{},\"populated\":{},\"sizeMb\":{},\"type\":{},\"form\":{},\"ratedMts\":{},\"configuredMts\":{},\"manufacturer\":{},\"partNumber\":{}}}",
+                json_option(&m.locator),
+                m.populated,
+                json_u32(m.size_mb),
+                json_static(m.kind),
+                json_static(m.form),
+                json_u32(m.rated_mts),
+                json_u32(m.configured_mts),
+                json_option(&m.manufacturer),
+                json_option(&m.part_number),
+            )
+        })
+        .collect();
+    format!(
+        "{{\"usedMb\":{},\"totalMb\":{},\"modules\":[{}]}}",
+        json_u32(snapshot.memory.map(|m| m.used_mb)),
+        json_u32(snapshot.memory.map(|m| m.total_mb)),
+        modules.join(","),
+    )
+}
+
+fn json_mainboard(info: &SystemInfo) -> String {
+    let board = &info.hardware.board;
+    format!(
+        "{{\"manufacturer\":{},\"model\":{},\"version\":{},\"biosVendor\":{},\"biosVersion\":{},\"biosDate\":{}}}",
+        json_option(&board.manufacturer),
+        json_option(&board.model),
+        json_option(&board.version),
+        json_option(&board.bios_vendor),
+        json_option(&board.bios_version),
+        json_option(&board.bios_date),
+    )
+}
+
 /// Machine-readable report on a single line.
 pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
     let temperatures: Vec<String> = snapshot
@@ -135,7 +252,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
     let warnings: Vec<String> = snapshot.warnings.iter().map(|w| json_string(w)).collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -147,6 +264,9 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         json_string(info.native_arch.name()),
         json_list(&info.gpus),
         json_list(&info.npus),
+        json_processor(info, snapshot),
+        json_memory(info, snapshot),
+        json_mainboard(info),
         temperatures.join(","),
         fans.join(","),
         warnings.join(","),
@@ -157,7 +277,10 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
 mod tests {
     use super::*;
     use hardware_info::device::DeviceInfo;
-    use hardware_info::model::{Arch, Fan, Group, Temperature};
+    use hardware_info::hardware::{Board, Hardware, Processor};
+    use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
+    use hardware_info::smbios::MemoryModule;
+    use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
 
     fn info() -> SystemInfo {
         SystemInfo {
@@ -168,7 +291,56 @@ mod tests {
             npus: vec!["Test NPU".into()],
             build_arch: Arch::X64,
             native_arch: Arch::X64,
+            hardware: Hardware::default(),
         }
+    }
+
+    fn detailed_info() -> SystemInfo {
+        let mut machine = info();
+        machine.hardware = Hardware {
+            processor: Processor {
+                vendor: Some("GenuineContoso".into()),
+                base_mhz: Some(1700),
+                topology: Topology {
+                    core_groups: vec![
+                        CoreGroup {
+                            efficiency_class: 1,
+                            cores: 2,
+                            threads: 4,
+                        },
+                        CoreGroup {
+                            efficiency_class: 0,
+                            cores: 4,
+                            threads: 4,
+                        },
+                    ],
+                    caches: vec![CacheGroup {
+                        level: 3,
+                        kind: CacheKind::Unified,
+                        size_bytes: 12 << 20,
+                        count: 1,
+                    }],
+                },
+                instruction_sets: vec!["AVX", "AVX2"],
+                ..Processor::default()
+            },
+            memory: vec![MemoryModule {
+                locator: Some("DIMM \"A1\"".into()),
+                populated: true,
+                size_mb: Some(8192),
+                kind: Some("DDR5"),
+                form: None,
+                rated_mts: Some(5600),
+                configured_mts: None,
+                manufacturer: None,
+                part_number: None,
+            }],
+            board: Board {
+                manufacturer: Some("Contoso".into()),
+                ..Board::default()
+            },
+        };
+        machine
     }
 
     fn grouped(id: &str, label: &str, celsius: Option<f64>, group: Group) -> Temperature {
@@ -251,6 +423,7 @@ mod tests {
                 rpm: None,
             }],
             warnings: vec!["w".into()],
+            ..Snapshot::default()
         };
         let json = render_json(&info(), &snapshot, "1.0.0");
         assert!(json.contains("\"id\":\"\\\\_SB.TZ01\""));
@@ -277,5 +450,78 @@ mod tests {
         let json = render_json(&bare, &Snapshot::default(), "1.0.0");
         assert!(json.contains("\"manufacturer\":null,\"model\":null"));
         assert!(json.contains("\"gpus\":[],\"npus\":[]"));
+    }
+
+    #[test]
+    fn text_report_lists_the_detail_sections_after_the_fans() {
+        let snapshot = Snapshot {
+            cpu_mhz: Some(2400),
+            memory: MemoryUse::from_bytes(16 << 30, 8 << 30),
+            ..Snapshot::default()
+        };
+        let text = render_text(&detailed_info(), &snapshot, "1.0.0");
+        let order: Vec<usize> = [
+            "\nFans\n",
+            "\nProcessor\n",
+            "\nMemory\n",
+            "\nMainboard and BIOS\n",
+        ]
+        .iter()
+        .map(|needle| {
+            text.find(needle)
+                .unwrap_or_else(|| panic!("{needle}: {text}"))
+        })
+        .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{text}");
+        assert!(
+            text.contains("  Vendor:            GenuineContoso\n"),
+            "{text}"
+        );
+        assert!(text.contains("(2 performance, 4 efficiency)"), "{text}");
+        assert!(text.contains("Current clock:     2400 MHz"), "{text}");
+        assert!(text.contains("L3 cache:          12 MB"), "{text}");
+        assert!(
+            text.contains("In use:     8.0 GB of 16.0 GB (50%)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn text_report_omits_sections_it_has_nothing_for() {
+        let text = render_text(&info(), &Snapshot::default(), "1.0.0");
+        for heading in ["\nProcessor\n", "\nMemory\n", "\nMainboard and BIOS\n"] {
+            assert!(!text.contains(heading), "{text}");
+        }
+    }
+
+    #[test]
+    fn json_report_describes_the_processor_memory_and_mainboard() {
+        let snapshot = Snapshot {
+            cpu_mhz: Some(2400),
+            memory: MemoryUse::from_bytes(16 << 30, 8 << 30),
+            ..Snapshot::default()
+        };
+        let json = render_json(&detailed_info(), &snapshot, "1.0.0");
+        assert!(json.contains("\"processor\":{\"vendor\":\"GenuineContoso\",\"identification\":null,\"cores\":6,\"threads\":8,"));
+        assert!(json.contains("\"coreClasses\":[{\"efficiencyClass\":1,\"cores\":2,\"threads\":4},{\"efficiencyClass\":0,\"cores\":4,\"threads\":4}]"));
+        assert!(
+            json.contains(
+                "\"baseMhz\":1700,\"currentMhz\":2400,\"maxMhz\":null,\"externalMhz\":null"
+            )
+        );
+        assert!(json.contains(
+            "\"caches\":[{\"level\":3,\"type\":\"unified\",\"sizeBytes\":12582912,\"count\":1}]"
+        ));
+        assert!(json.contains("\"instructionSets\":[\"AVX\",\"AVX2\"]"));
+        assert!(json.contains("\"memory\":{\"usedMb\":8200,\"totalMb\":16400,\"modules\":[{\"locator\":\"DIMM \\\"A1\\\"\",\"populated\":true,\"sizeMb\":8192,\"type\":\"DDR5\",\"form\":null,\"ratedMts\":5600,\"configuredMts\":null,\"manufacturer\":null,\"partNumber\":null}]}"));
+        assert!(json.contains("\"mainboard\":{\"manufacturer\":\"Contoso\",\"model\":null,"));
+    }
+
+    #[test]
+    fn json_report_uses_null_and_empty_lists_when_details_are_unknown() {
+        let json = render_json(&info(), &Snapshot::default(), "1.0.0");
+        assert!(json.contains("\"processor\":{\"vendor\":null,\"identification\":null,\"cores\":0,\"threads\":0,\"coreClasses\":[],"));
+        assert!(json.contains("\"memory\":{\"usedMb\":null,\"totalMb\":null,\"modules\":[]}"));
+        assert!(json.contains("\"mainboard\":{\"manufacturer\":null,"));
     }
 }

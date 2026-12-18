@@ -22,6 +22,8 @@ fn text_report_has_the_expected_sections() {
         "Architecture:",
         "Temperatures",
         "Fans",
+        "Processor",
+        "Memory",
     ] {
         assert!(text.contains(heading), "missing `{heading}` in:\n{text}");
     }
@@ -41,6 +43,9 @@ fn json_report_is_a_single_object_with_all_sections() {
         "\"cpu\"",
         "\"gpus\"",
         "\"npus\"",
+        "\"processor\"",
+        "\"memory\"",
+        "\"mainboard\"",
         "\"temperatures\"",
         "\"fans\"",
         "\"warnings\"",

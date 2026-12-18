@@ -18,6 +18,10 @@ yourself without trusting this document.
   written anywhere, and closing the window discards them. The one thing saved is
   your four settings (see [What it writes](#what-it-writes)). No files are
   written.
+- **No identifying data.** The Processor, Memory and Mainboard details are
+  descriptive only. The program never reads serial numbers, asset tags, unique
+  IDs, MAC addresses or the computer or user name (see
+  [Identifying data is never read](#identifying-data-is-never-read)).
 - **No kernel drivers, and no third-party code.** It installs nothing and loads
   no vendor libraries. By default the window asks Windows to run it as
   Administrator, which you can approve, decline or turn off; today that unlocks
@@ -25,18 +29,46 @@ yourself without trusting this document.
 
 ## What it reads
 
-| Source                                                                                                 | Used for                                                                                         |
-| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
-| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only)                | Temperatures                                                                                     |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read)                                  | CPU name                                                                                         |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read)                                                | Device make and model                                                                            |
-| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names) | GPU and NPU names                                                                                |
-| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                        | Light or dark window                                                                             |
-| Registry `HKCU\Software\Hardware Info` (read, see [What it writes](#what-it-writes))                   | Your saved display settings                                                                      |
-| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call             | Fan speed                                                                                        |
-| `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                       | Architecture and processor count                                                                 |
-| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)   | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
-| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)             | The "This app" card's Privileges row, and whether to ask for administrator rights at start.      |
+| Source                                                                                                                                                      | Used for                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only)                                                                     | Temperatures                                                                                     |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read)                                                                                       | CPU name                                                                                         |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read)                                                                                                     | Device make and model                                                                            |
+| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names)                                                      | GPU and NPU names                                                                                |
+| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                                                                             | Light or dark window                                                                             |
+| Registry `HKCU\Software\Hardware Info` (read, see [What it writes](#what-it-writes))                                                                        | Your saved display settings                                                                      |
+| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call                                                                  | Fan speed                                                                                        |
+| `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                                                                            | Architecture and processor count                                                                 |
+| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)                                                        | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
+| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)                                                                  | The "This app" card's Privileges row, and whether to ask for administrator rights at start.      |
+| Registry `...\CentralProcessor\0` values `VendorIdentifier`, `Identifier` and `~MHz` (read)                                                                 | Processor card: vendor, family/model/stepping and base clock                                     |
+| Registry `...\System\BIOS` values `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion` and `BIOSReleaseDate` (read) | Mainboard and BIOS card                                                                          |
+| `GetLogicalProcessorInformationEx` (`kernel32.dll`)                                                                                                         | Processor card: core and thread counts, core classes and cache sizes                             |
+| `GetSystemFirmwareTable` with the `RSMB` provider (`kernel32.dll`), filtered as described below                                                             | Processor card: maximum and external clock. Memory card: module size, type, speed and part.      |
+| Performance counters `\Processor Information(_Total)\Processor Frequency` and `% Processor Performance` (`pdh.dll`)                                         | Processor card: current clock                                                                    |
+| `GlobalMemoryStatusEx` (`kernel32.dll`)                                                                                                                     | Memory card: memory in use                                                                       |
+| CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                                 |
+
+## Identifying data is never read
+
+A system-information tool is only as private as what it chooses to look at. The
+firmware's SMBIOS table also contains the machine's serial number, asset tags and
+a unique ID, none of which this program wants. The rules:
+
+- **Allowlisted fields only.** The raw table is read into memory, and
+  `src/lib/smbios.rs` picks out a fixed list of descriptive fields by offset:
+  from each processor record the external and maximum clock, and from each memory
+  device record its size, type, speeds, form factor, slot locator, manufacturer
+  and part number. Everything else in the table is never parsed, and the buffer
+  is dropped as soon as parsing ends. Nothing in it is written, printed or
+  exported.
+- **No serial numbers, asset tags, unique IDs, MAC addresses, or computer, user or
+  domain names.** The program does not ask for them from SMBIOS, the registry,
+  WMI or the network stack. The registry values it reads are the ones named
+  above and nothing else.
+- **No new code paths off the machine.** Nothing here adds a crate, an imported
+  DLL, a process or a file. The new readers use `kernel32`, `advapi32` and
+  `pdh`, which were already on the import allowlist.
 
 ## Administrator elevation
 
@@ -106,13 +138,23 @@ terminal tool ignores them and reads and writes nothing.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
    file-write API, or `settings_store.rs` changes its key, touches another
    registry hive or uses the file system.
+6. Any source file names identifying data in code: serial numbers, asset tags,
+   UUIDs, machine GUIDs, product IDs, computer or user names, MAC or physical
+   addresses, or network adapter listings (case-insensitive; comments may name
+   them to explain what is excluded).
+7. Any file other than `src/lib/smbios.rs` reads the firmware table.
+8. The SMBIOS parser reads any field other than a pinned list of offsets (the
+   fields named in [Identifying data is never read](#identifying-data-is-never-read)).
+   A new read, for example of the serial number, fails until the owner approves it.
 
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)
 was exercised the same way with a registry-write call in another file, and failed
 as intended. The elevation guards were exercised by adding a parameter to the
 `ShellExecuteW` call and by adding a `ShellExecuteExW` use in another file; both
-failed as intended.
+failed as intended. The identity-data guard (item 6) and the SMBIOS offset pin
+(item 8) were exercised by adding a serial-number token to a source file and an
+extra field read to the parser; both failed as intended.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's
 explicit approval, a note on this page and a changelog entry.
@@ -158,5 +200,8 @@ The app behaves identically with the rule in place.
 
 They describe this program's own code and dependencies. They cannot vouch for
 Windows components it calls, such as `pdh.dll` and `setupapi.dll`, and they are
-not a substitute for reading the source, which is small. A release build you did
+not a substitute for reading the source, which is small. The firmware-table
+guards pin which fields the parser reads; they cannot show what the firmware
+stored in those fields, and a maker could put anything in a descriptive string.
+A release build you did
 not compile yourself should be verified with the commands above.

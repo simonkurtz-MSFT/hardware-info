@@ -105,6 +105,52 @@ CPU model.
 GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
 multi-GPU machines have not been observed.
 
+## Processor, memory and mainboard details
+
+The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and
+the matching sections in the terminal text and `--json` (`processor`, `memory`,
+`mainboard`), show the kind of specification a system-information tool shows.
+None of it needs administrator rights or a driver. It is read once at startup,
+except the two rows marked live. A row whose value Windows or the firmware does
+not supply is left out, and so is a card with no rows. On the mainboard card a
+blank value or an unfilled factory template such as `Default string` counts as
+not supplied.
+
+| Row                                                         | Source                                                                                                                                      | Notes                                                                                                                                                                                     |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vendor, Identifier                                          | Registry `...\CentralProcessor\0`: `VendorIdentifier`, `Identifier`                                                                         | Family, model and stepping as Windows words them.                                                                                                                                         |
+| Cores, threads, core classes                                | `GetLogicalProcessorInformationEx`                                                                                                          | Threads are logical processors. Windows gives each core only a relative efficiency class, see below.                                                                                      |
+| Base clock                                                  | Registry `...\CentralProcessor\0`: `~MHz`                                                                                                   | The nominal speed Windows reports for the first processor. On hybrid processors it can differ from the maker's rated base clock.                                                          |
+| Current clock (live)                                        | Performance counters `\Processor Information(_Total)\Processor Frequency` times `% Processor Performance` divided by 100                    | An average over all processors, so it follows boost and power saving and can be above the base clock. Left out if Windows does not provide the counters.                                  |
+| Maximum clock, External clock                               | SMBIOS processor record                                                                                                                     | Reported by the firmware, not measured.                                                                                                                                                   |
+| L1 data, L1 instruction, L2, L3                             | `GetLogicalProcessorInformationEx`                                                                                                          | Shown as count × size. Mixed sizes (such as performance and efficiency cores) are listed together, for example `2 × 48 KB + 10 × 32 KB`. A cache shared by several cores is counted once. |
+| Instruction sets                                            | Run-time CPU feature detection in the Rust standard library                                                                                 | A fixed, short list. x64: SSE4.2, AVX, AVX2, FMA, AES, SHA, AVX-VNNI, AVX-512. ARM64: NEON, AES, SHA2, SHA3, CRC32, LSE, DotProd, FP16.                                                   |
+| Installed, Type, Speed, Modules                             | SMBIOS memory-device records                                                                                                                | Identical modules are merged (`8 × 4 GB, ...`), empty slots are counted, and individual rows appear only when modules differ.                                                             |
+| In use (live)                                               | `GlobalMemoryStatusEx`                                                                                                                      | Of the memory available to Windows, which is a little less than what is installed. Rounded to 100 MB so that small changes do not force a redraw.                                         |
+| Maker, Model, Version, BIOS vendor, BIOS version, BIOS date | Registry `...\System\BIOS`: `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion`, `BIOSReleaseDate` | Whatever the firmware stored.                                                                                                                                                             |
+
+**Core classes are inferred.** Windows reports only a relative efficiency class
+per core, higher meaning more performance-oriented. With two classes the app labels
+them "performance" and "efficiency", with three it adds "low-power", and with more
+it falls back to "class N". That is an interpretation of the numbers, not
+something Windows states; only the two-class case has been seen on hardware.
+
+**Speeds are in MT/s.** Memory is shown as transfers per second, the data rate
+the firmware reports, not the clock. For double-data-rate memory the clock is half
+that. "Rated" is the highest speed the module supports and the unlabeled value is
+what it is configured to run at; they are shown together only when they differ.
+
+**Identifying data is never read.** The firmware table that holds the memory and
+processor fields also holds serial numbers, asset tags and a unique ID. The reader
+takes a fixed list of descriptive fields by offset and ignores the rest, and tests
+fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read).
+
+**What this does not show**, compared with tools such as CPU-Z: core voltage and
+per-core clocks, the memory timings (CAS latency and so on), the SPD contents,
+graphics memory and driver details, and benchmarks. Voltage and timings need a
+kernel driver or vendor library; per-core clocks and the others are simply not
+implemented. None of that is faked or estimated.
+
 ## Administrator elevation
 
 The window can run as Administrator: **Settings > Run as** (Administrator by

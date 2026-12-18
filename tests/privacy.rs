@@ -280,6 +280,129 @@ fn the_settings_store_writes_only_its_own_key() {
     assert!(!text.contains("std::fs"));
 }
 
+/// Words that name data identifying a machine, its parts or its user. The
+/// program shows hardware specifications, never identity, so no source may
+/// read, hold or print any of these. Matched case-insensitively against code;
+/// comments may name them to explain what is excluded.
+const IDENTITY_TOKENS: &[&str] = &[
+    "serialnumber",
+    "serial_number",
+    "assettag",
+    "asset_tag",
+    "uuid",
+    "machineguid",
+    "hwprofile",
+    "productid",
+    "computername",
+    "getusername",
+    "macaddress",
+    "physicaladdress",
+    "getadapters",
+];
+
+/// The code of `text` without `//` comments.
+fn code_only(text: &str) -> String {
+    text.lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn sources_never_touch_identifying_data() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        let code = code_only(&read(&file)).to_lowercase();
+        for token in IDENTITY_TOKENS {
+            if code.contains(token) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "identifying data must never be read: {violations:#?}"
+    );
+}
+
+const SMBIOS_FILE: &str = "smbios.rs";
+
+#[test]
+fn only_the_smbios_parser_reads_the_firmware_table() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let violations: Vec<_> = files
+        .iter()
+        .filter(|file| !is_file_named(file, SMBIOS_FILE))
+        .filter(|file| read(file).contains("GetSystemFirmwareTable"))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "the firmware table also holds serial numbers; only {SMBIOS_FILE} may read it: {violations:?}"
+    );
+}
+
+/// The firmware table holds identifying strings next to the fields shown, so
+/// the parser reads fields by fixed offset and this list is complete: a new
+/// read, for instance of the serial number or asset tag, fails here until the
+/// owner approves it.
+#[test]
+fn the_smbios_parser_reads_only_whitelisted_fields() {
+    const ALLOWED_READS: &[&str] = &[
+        // Processor: external clock, maximum speed.
+        "u16_at(0x12)",
+        "u16_at(0x14)",
+        // Memory device: size, extended size, form factor, type, speeds.
+        "u16_at(0x0C)",
+        "u32_at(0x1C)",
+        "u8_at(0x0E)",
+        "u8_at(0x12)",
+        "u16_at(0x15)",
+        "u16_at(0x20)",
+        // Memory device strings: locator, manufacturer, part number.
+        "string_at(0x10)",
+        "string_at(0x17)",
+        "string_at(0x1A)",
+    ];
+
+    let path = manifest_dir().join("src").join("lib").join(SMBIOS_FILE);
+    let text = read(&path);
+    let production: String = text
+        .split("#[cfg(test)]")
+        .next()
+        .expect("source text")
+        .split_whitespace()
+        .collect();
+
+    // Every call of a field reader, whatever it is called on. The readers'
+    // own definitions and their internal forwarding (`offset`) are skipped.
+    let mut reads: Vec<String> = Vec::new();
+    for reader in ["u8_at", "u16_at", "u32_at", "string_at"] {
+        for (start, _) in production.match_indices(&format!("{reader}(")) {
+            let args = production[start + reader.len() + 1..]
+                .split(')')
+                .next()
+                .unwrap_or("");
+            if args != "offset" && !args.starts_with("&self") {
+                reads.push(format!("{reader}({args})"));
+            }
+        }
+    }
+    reads.sort();
+    reads.dedup();
+
+    let mut allowed: Vec<String> = ALLOWED_READS.iter().map(|s| s.to_string()).collect();
+    allowed.sort();
+    assert_eq!(
+        reads, allowed,
+        "the SMBIOS fields read changed; review them for identifying data"
+    );
+}
+
 fn u16_at(data: &[u8], offset: usize) -> usize {
     usize::from(u16::from_le_bytes([data[offset], data[offset + 1]]))
 }

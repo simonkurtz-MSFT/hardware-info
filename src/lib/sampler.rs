@@ -1,6 +1,7 @@
 //! One sampling pass over every sensor source.
 
 use crate::fan::AcpiFans;
+use crate::live::{ProcessorClock, memory_use};
 use crate::model::Snapshot;
 use crate::temperature::{ThermalZones, build_temperatures};
 
@@ -9,6 +10,7 @@ use crate::temperature::{ThermalZones, build_temperatures};
 pub struct Sampler {
     zones: Result<ThermalZones, String>,
     fans: AcpiFans,
+    clock: Option<ProcessorClock>,
 }
 
 impl Sampler {
@@ -16,6 +18,7 @@ impl Sampler {
         Self {
             zones: ThermalZones::open(),
             fans: AcpiFans::open(),
+            clock: ProcessorClock::open(),
         }
     }
 
@@ -31,6 +34,8 @@ impl Sampler {
         }
 
         snapshot.fans = self.fans.read();
+        snapshot.cpu_mhz = self.clock.as_mut().and_then(ProcessorClock::read);
+        snapshot.memory = memory_use();
         snapshot
     }
 }

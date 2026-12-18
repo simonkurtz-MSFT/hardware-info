@@ -33,7 +33,15 @@ diagnostics":
   owner-approved exception is the window's four settings (refresh interval,
   temperature unit, theme, run as), saved by `src/ui/settings_store.rs` under
   `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
-  registry or file write to that file. Never persist readings or device details.
+  registry or file write to that file. Never persist readings or device details;
+- reading data that identifies the machine, its parts or its user: serial
+  numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and
+  computer, user or domain names. The Processor, Memory and Mainboard details
+  show specifications only. The firmware's SMBIOS table is read only in
+  `src/lib/smbios.rs`, which takes a pinned list of descriptive fields by
+  offset; `tests/privacy.rs` fails if any source names identifying data or the
+  parser reads another field. Adding a field to that list needs the owner's
+  approval.
 
 `tests/privacy.rs` enforces this: it allowlists crates in `Cargo.lock`, forbids
 network `windows-sys` features, scans `src/` for forbidden APIs, and parses each

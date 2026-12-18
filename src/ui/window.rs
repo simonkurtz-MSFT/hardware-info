@@ -3,6 +3,7 @@
 //! freeze the window, and it pauses while the window is minimized.
 #![allow(unsafe_code)]
 
+use std::cell::Cell;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -45,7 +46,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::report::{
-    fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
+    detail_sections, fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
 };
 use hardware_info::sampler::Sampler;
 use hardware_info::system;
@@ -210,6 +211,11 @@ struct App {
     resources: Option<Resources>,
     scroll: i32,
     content_height: i32,
+    /// Top and bottom, in content coordinates, of the cards that show live
+    /// readings (processor speed and memory use), as last drawn. Lets a
+    /// sample that changed only those skip a redraw while they are scrolled
+    /// out of view.
+    live_span: Cell<(i32, i32)>,
     /// `(content height, page height, position)` last given to the scroll bar.
     scrollbar: (i32, i32, i32),
     /// The open drop-down, or null. Cleared when it reports closing.
@@ -269,6 +275,7 @@ pub fn run() -> i32 {
         resources: None,
         scroll: 0,
         content_height: 0,
+        live_span: Cell::new((0, 0)),
         scrollbar: (0, 0, 0),
         menu_popup: null_mut(),
         open_menu: None,
@@ -702,10 +709,15 @@ unsafe extern "system" fn window_proc(
                 .unwrap_or_else(PoisonError::into_inner)
                 .take();
             if let Some(sample) = latest {
-                // Skip repainting when nothing visible changed.
-                if sample.snapshot != app.snapshot || sample.process != app.process {
-                    app.snapshot = sample.snapshot;
-                    app.process = sample.process;
+                // Skip repainting when nothing visible changed. The live
+                // readings change on almost every sample, so they count only
+                // while the cards that show them are in view.
+                let structural = sample.snapshot.differs_beyond_live(&app.snapshot)
+                    || sample.process != app.process;
+                let live_changed = sample.snapshot != app.snapshot;
+                app.snapshot = sample.snapshot;
+                app.process = sample.process;
+                if structural || (live_changed && live_cards_visible(hwnd, app)) {
                     invalidate(hwnd);
                 }
             }
@@ -944,6 +956,12 @@ fn clamp_scroll(hwnd: HWND, app: &mut App) {
     app.scroll = app.scroll.clamp(0, max);
 }
 
+/// Whether any part of the cards that show live readings is on screen.
+fn live_cards_visible(hwnd: HWND, app: &App) -> bool {
+    let (top, bottom) = app.live_span.get();
+    bottom > app.scroll && top < app.scroll + client_height(hwnd)
+}
+
 fn scroll_by(hwnd: HWND, app: &mut App, delta: i32) {
     let before = app.scroll;
     app.scroll += delta;
@@ -977,7 +995,6 @@ fn paint(hwnd: HWND, app: &mut App) {
             let previous = SelectObject(memory, bitmap as HGDIOBJ);
 
             app.content_height = draw(memory, client, app);
-
             BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
             SelectObject(memory, previous);
             DeleteObject(bitmap as HGDIOBJ);
@@ -992,6 +1009,10 @@ fn paint(hwnd: HWND, app: &mut App) {
 
 struct Painter {
     dc: HDC,
+    /// Height of the visible area. Text wholly below it, or above the top, is
+    /// clipped anyway, so it is not laid out at all: most of a tall view is
+    /// off screen at any moment and this keeps each repaint cheap.
+    visible_height: i32,
 }
 
 impl Painter {
@@ -1001,6 +1022,10 @@ impl Painter {
     }
 
     fn text(&self, font: HFONT, color: COLORREF, text: &str, rect: &mut RECT, flags: u32) {
+        let measuring = flags & DT_CALCRECT != 0;
+        if !measuring && (rect.bottom <= 0 || rect.top >= self.visible_height) {
+            return;
+        }
         draw_text(self.dc, font, color, text, rect, flags);
     }
 
@@ -1047,7 +1072,10 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     };
     let palette = app.palette();
     let s = |value: i32| scale(value, app.dpi);
-    let painter = Painter { dc };
+    let painter = Painter {
+        dc,
+        visible_height: client.bottom - client.top,
+    };
 
     // SAFETY: plain state change on a DC owned by this paint pass.
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
@@ -1350,6 +1378,87 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
         painter.text(resources.body, palette.muted, note, &mut rect, DT_WORDBREAK);
     }
     y += card_height + s(16);
+
+    // Processor, memory and mainboard cards: a label column, then values that
+    // wrap onto further lines when they are long.
+    let value_left = inner_left + s(124);
+    let detail_row_height = s(26);
+    let mut live_span = (i32::MAX, i32::MIN);
+    for section in detail_sections(&app.info, &app.snapshot) {
+        let heights: Vec<i32> = section
+            .rows
+            .iter()
+            .map(|row| {
+                let wrapped =
+                    painter.wrapped_height(resources.body, &row.value, inner_right - value_left);
+                (wrapped + s(8)).max(detail_row_height)
+            })
+            .collect();
+        let card_height = inner_pad + s(28) + heights.iter().sum::<i32>() + inner_pad - s(4);
+        if section.live {
+            live_span = (
+                live_span.0.min(y + app.scroll),
+                live_span.1.max(y + card_height + app.scroll),
+            );
+        }
+        painter.card(
+            &RECT {
+                left,
+                top: y,
+                right,
+                bottom: y + card_height,
+            },
+            resources,
+            s(10),
+        );
+        let mut rect = RECT {
+            left: inner_left,
+            top: y + inner_pad,
+            right: inner_right,
+            bottom: y + inner_pad + s(28),
+        };
+        painter.text(
+            resources.heading,
+            palette.text,
+            section.heading,
+            &mut rect,
+            SINGLE_LINE,
+        );
+        let mut row_top = y + inner_pad + s(28);
+        for (row, height) in section.rows.iter().zip(&heights) {
+            // Label and value start at the same top edge so that their first
+            // lines share a baseline, however far the value wraps.
+            let mut rect = RECT {
+                left: inner_left,
+                top: row_top + s(4),
+                right: value_left,
+                bottom: row_top + detail_row_height,
+            };
+            painter.text(
+                resources.body,
+                palette.muted,
+                row.label,
+                &mut rect,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
+            );
+            let mut rect = RECT {
+                left: value_left,
+                top: row_top + s(4),
+                right: inner_right,
+                bottom: row_top + height,
+            };
+            painter.text(
+                resources.body,
+                palette.text,
+                &row.value,
+                &mut rect,
+                DT_WORDBREAK,
+            );
+            row_top += height;
+        }
+        y += card_height + s(16);
+    }
+    app.live_span.set(live_span);
 
     // This app card: the process's own CPU and memory use.
     let usage = process_rows(app.process.as_ref(), app.elevated);

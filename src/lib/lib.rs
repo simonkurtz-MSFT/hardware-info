@@ -11,10 +11,16 @@
 
 pub mod device;
 pub mod fan;
+pub mod hardware;
 pub mod model;
 pub mod report;
+pub mod smbios;
 pub mod system;
 pub mod temperature;
+pub mod topology;
+
+#[cfg(windows)]
+pub mod live;
 
 #[cfg(windows)]
 pub mod sampler;

@@ -62,9 +62,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on hardware. The x64 release executable grew by about 1.5 KB and ARM64 by about
   1.5 KB, and the window now loads `shell32.dll`, which raised its working set by
   roughly 3 MB and its private memory by roughly 0.3 MB on the x64 machine.
+- **Processor**, **Memory** and **Mainboard and BIOS** details, in new cards in
+  the window and as new sections in the terminal text and new `processor`,
+  `memory` and `mainboard` keys in `--json` (existing keys are unchanged). The
+  Processor card shows the vendor, family, model and stepping, cores and
+  threads with their inferred classes, base, current, maximum and external
+  clocks, L1, L2 and L3 caches and the instruction sets. The Memory card shows
+  installed size, type, speed (in MT/s), the modules and memory in use. The
+  Mainboard and BIOS card shows maker, model, version and BIOS vendor, version
+  and date. The current clock and memory in use update live; the rest is read
+  once. A value the machine does not supply is left out. Sources are Windows'
+  processor topology, the firmware's SMBIOS table, the firmware registry key,
+  `pdh.dll` counters and `GlobalMemoryStatusEx`, all through libraries the
+  program already imports, so no crate, DLL or allowlist was added; see
+  `docs/sensors.md`. The card layout and live updates add cost: the x64 window
+  executable grew from 350,720 to 393,216 bytes, private memory was unchanged at
+  about 5.5 MB, and idle CPU measured in cycles was about 20% higher on the x64
+  machine, with run-to-run spread as large as the difference. The ARM64 build
+  compiles but has not been run.
+- Privacy guards for the new readers in `tests/privacy.rs`: no source may name
+  identifying data (serial numbers, asset tags, UUIDs, machine GUIDs, product
+  IDs, computer or user names, MAC or physical addresses, adapter listings), only
+  `src/lib/smbios.rs` may read the firmware table, and the SMBIOS parser may read
+  only a pinned list of descriptive field offsets. The program never reads
+  serial numbers, asset tags, unique IDs or the computer or user name; see
+  `docs/privacy.md`.
 
 ### Changed
 
+- The minimum supported Rust version (`rust-version`) is now 1.89 (was 1.85),
+  because CPU feature detection for AVX-VNNI and AVX-512 and the language
+  features the new code uses need it. The pinned toolchain is unchanged at 1.91.0.
 - The version is now `1.0.0-beta.1` (a pre-release; nothing was tagged or
   released), set in `Cargo.toml`, which remains the canonical version. The
   terminal tool's `--version` and the About menu report it.

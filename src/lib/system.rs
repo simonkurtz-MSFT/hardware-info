@@ -26,8 +26,6 @@ mod platform {
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
         SetupDiGetDeviceRegistryPropertyW,
     };
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     use windows_sys::Win32::System::SystemInformation::{GetNativeSystemInfo, SYSTEM_INFO};
     use windows_sys::Win32::System::Threading::GetActiveProcessorCount;
     use windows_sys::core::GUID;
@@ -35,7 +33,7 @@ mod platform {
     use super::arch_from_code;
     use crate::device::{DeviceInfo, clean_adapter_names, clean_text};
     use crate::model::{Arch, SystemInfo};
-    use crate::win::{string_from_wide_buf, wide};
+    use crate::win::{local_machine_string, string_from_wide_buf};
 
     const ALL_PROCESSOR_GROUPS: u16 = 0xFFFF;
 
@@ -67,32 +65,12 @@ mod platform {
             npus: clean_adapter_names(device_names(&CLASS_COMPUTE_ACCELERATOR)),
             build_arch: Arch::current_build(),
             native_arch: native_arch(),
+            hardware: crate::hardware::detect(),
         }
     }
 
-    /// Reads a string value under `HKEY_LOCAL_MACHINE`.
     fn registry_string(subkey: &str, value: &str) -> Option<String> {
-        let subkey = wide(subkey);
-        let value = wide(value);
-        let mut buf = [0u16; 256];
-        let mut size = std::mem::size_of_val(&buf) as u32;
-        // SAFETY: the strings are NUL-terminated, and `buf`/`size` describe the
-        // same writable buffer.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                subkey.as_ptr(),
-                value.as_ptr(),
-                RRF_RT_REG_SZ,
-                null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return None;
-        }
-        clean_text(&string_from_wide_buf(&buf))
+        local_machine_string(subkey, value).and_then(|text| clean_text(&text))
     }
 
     fn cpu_name() -> Option<String> {

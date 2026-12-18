@@ -1,9 +1,60 @@
 //! Small FFI helpers shared by the Windows-specific modules.
 #![allow(unsafe_code)]
 
+use std::ptr::null_mut;
+
+use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use windows_sys::Win32::System::Registry::{
+    HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
+};
+
 /// Encodes `text` as NUL-terminated UTF-16.
 pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Reads a string value under `HKEY_LOCAL_MACHINE`, or `None` when it is
+/// missing, is not a string or does not fit 256 UTF-16 units.
+pub fn local_machine_string(subkey: &str, value: &str) -> Option<String> {
+    let subkey = wide(subkey);
+    let value = wide(value);
+    let mut buf = [0u16; 256];
+    let mut size = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: the strings are NUL-terminated, and `buf`/`size` describe the
+    // same writable buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then(|| string_from_wide_buf(&buf))
+}
+
+/// Reads a DWORD value under `HKEY_LOCAL_MACHINE`.
+pub fn local_machine_dword(subkey: &str, value: &str) -> Option<u32> {
+    let subkey = wide(subkey);
+    let value = wide(value);
+    let mut data: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the strings are NUL-terminated; `data`/`size` describe one DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut data).cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(data)
 }
 
 /// Reads a NUL-terminated UTF-16 string.
