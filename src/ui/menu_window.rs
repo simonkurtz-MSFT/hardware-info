@@ -1,4 +1,5 @@
-//! The Settings drop-down: a small popup window that the app draws itself.
+//! The bar's drop-downs (Settings and About): small popup windows that the app
+//! draws itself.
 //!
 //! Windows only draws its own menus in the dark through undocumented
 //! `uxtheme.dll` entry points, which would mean loading a library at run time
@@ -67,6 +68,7 @@ pub struct Colors {
 struct Objects {
     body: HFONT,
     heading: HFONT,
+    title: HFONT,
     background: HBRUSH,
     border: HBRUSH,
     hover: HBRUSH,
@@ -78,6 +80,7 @@ impl Objects {
         Self {
             body: gdi::font(dpi, 14, FW_NORMAL),
             heading: gdi::font(dpi, 12, FW_SEMIBOLD),
+            title: gdi::font(dpi, 18, FW_SEMIBOLD),
             background: gdi::brush(colors.background),
             border: gdi::brush(colors.border),
             hover: gdi::brush(colors.hover),
@@ -91,6 +94,7 @@ impl Drop for Objects {
         for object in [
             self.body,
             self.heading,
+            self.title,
             self.background,
             self.border,
             self.hover,
@@ -142,21 +146,23 @@ pub fn register() -> bool {
     unsafe { RegisterClassExW(&class) != 0 }
 }
 
-/// Shows the drop-down with its top-left corner at `anchor` (screen pixels),
-/// moved as needed to stay on the screen, and starts capturing the mouse.
-/// Returns its handle, or null if it could not be created. With `select_first`
-/// the first choice starts highlighted, for opening from the keyboard.
+/// Shows the drop-down, `width` 96-DPI pixels wide, with its top-left corner at
+/// `anchor` (screen pixels), moved as needed to stay on the screen, and starts
+/// capturing the mouse. Returns its handle, or null if it could not be created.
+/// With `select_first` the first choice starts highlighted, for opening from
+/// the keyboard.
 pub fn open(
     owner: HWND,
     anchor: (i32, i32),
     entries: Vec<Entry>,
+    width: i32,
     colors: Colors,
     dpi: u32,
     select_first: bool,
 ) -> HWND {
     let s = |value: i32| gdi::scale(value, dpi);
     let tops = menu::row_tops(&entries, s);
-    let (width, height) = (s(menu::POPUP_WIDTH), menu::popup_height(&tops, s));
+    let (width, height) = (s(width), menu::popup_height(&tops, s));
 
     let mut work = RECT {
         left: 0,
@@ -516,6 +522,17 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
             bottom,
         };
         match entry {
+            Entry::Title(text) => {
+                let mut rect = RECT {
+                    top: top + s(4),
+                    ..label_rect(s(16))
+                };
+                draw_text(dc, objects.title, colors.text, text, &mut rect, line);
+            }
+            Entry::Text(text) => {
+                let mut rect = label_rect(s(16));
+                draw_text(dc, objects.body, colors.text, text, &mut rect, line);
+            }
             Entry::Heading(label) => {
                 let mut rect = RECT {
                     top: top + s(6),

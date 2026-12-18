@@ -1,9 +1,10 @@
 [package]
 name = "hardware-info"
-version = "0.1.0"
+version = "1.0.0-beta.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Private, offline CPU/system temperature and fan monitor for Windows 11 (x64 and ARM64)."
+authors = ["Simon Kurtz"]
 license = "MIT"
 repository = "https://github.com/simonkurtz-MSFT/hardware-info"
 publish = false

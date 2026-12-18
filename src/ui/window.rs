@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::HiDpi::{
     GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_F10, VK_HOME, VK_NEXT,
+    TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_F1, VK_F10, VK_HOME, VK_NEXT,
     VK_PRIOR, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -53,7 +53,7 @@ use hardware_info::win::wide;
 
 use crate::elevation;
 use crate::gdi::{brush, client_point, draw_text, fill_rounded, font, pen, scale};
-use crate::menu::{self, ID_RESET, settings_entries, settings_for_command};
+use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::process::ProcessMeter;
 use crate::settings::Settings;
@@ -212,10 +212,12 @@ struct App {
     content_height: i32,
     /// `(content height, page height, position)` last given to the scroll bar.
     scrollbar: (i32, i32, i32),
-    /// The open Settings drop-down, or null. Cleared when it reports closing.
+    /// The open drop-down, or null. Cleared when it reports closing.
     menu_popup: HWND,
-    /// Whether the mouse is over the "Settings" item in the menu bar.
-    bar_hot: bool,
+    /// Which bar menu `menu_popup` belongs to.
+    open_menu: Option<BarMenu>,
+    /// The bar item the mouse is over.
+    bar_hot: Option<BarMenu>,
 }
 
 impl App {
@@ -269,7 +271,8 @@ pub fn run() -> i32 {
         content_height: 0,
         scrollbar: (0, 0, 0),
         menu_popup: null_mut(),
-        bar_hot: false,
+        open_menu: None,
+        bar_hot: None,
     });
     let app_ptr = Box::into_raw(app);
 
@@ -415,7 +418,7 @@ fn apply_title_bar_theme(hwnd: HWND, dark: bool) {
     };
 }
 
-/// Palette colors the Settings drop-down is drawn in.
+/// Palette colors the drop-downs are drawn in.
 fn menu_colors(palette: &Palette) -> menu_window::Colors {
     menu_window::Colors {
         background: palette.card,
@@ -426,24 +429,37 @@ fn menu_colors(palette: &Palette) -> menu_window::Colors {
     }
 }
 
-/// Opens the Settings drop-down under its bar item, or closes it if it is
-/// already open. Fetches the `App` itself, in two steps, because opening the
-/// drop-down changes the mouse capture, which re-enters the window procedure.
-fn toggle_menu(hwnd: HWND, from_keyboard: bool) {
+/// Opens the drop-down of `menu` under its bar item, or closes it if it is
+/// already open. Another menu's drop-down is replaced. Fetches the `App`
+/// itself, in steps, because opening the drop-down changes the mouse capture,
+/// which re-enters the window procedure.
+fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
     let Some(app) = app_from_window(hwnd) else {
         return;
     };
     if !app.menu_popup.is_null() {
+        let was_open = app.open_menu;
         menu_window::close(app.menu_popup);
-        return;
+        let Some(app) = app_from_window(hwnd) else {
+            return;
+        };
+        app.menu_popup = null_mut();
+        app.open_menu = None;
+        invalidate(hwnd);
+        if was_open == Some(menu) {
+            return;
+        }
     }
-    let item = menu::bar_item(|value| scale(value, app.dpi));
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    let item = menu::bar_item(menu, |value| scale(value, app.dpi));
     let mut anchor = POINT {
         x: item.left,
         y: scale(menu::BAR_HEIGHT, app.dpi),
     };
     let (entries, colors, dpi) = (
-        settings_entries(&app.settings),
+        menu.entries(&app.settings),
         menu_colors(app.palette()),
         app.dpi,
     );
@@ -453,12 +469,14 @@ fn toggle_menu(hwnd: HWND, from_keyboard: bool) {
         hwnd,
         (anchor.x, anchor.y),
         entries,
+        menu.popup_width(),
         colors,
         dpi,
         from_keyboard,
     );
     if let Some(app) = app_from_window(hwnd) {
         app.menu_popup = popup;
+        app.open_menu = (!popup.is_null()).then_some(menu);
     }
     invalidate(hwnd);
 }
@@ -754,27 +772,26 @@ unsafe extern "system" fn window_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = client_point(lparam);
-            let on_item = menu::bar_item(|value| scale(value, app.dpi)).contains(x, y);
-            if on_item {
-                toggle_menu(hwnd, false);
+            if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
+                toggle_menu(hwnd, menu, false);
             }
             0
         }
         WM_MOUSEMOVE => {
             let (x, y) = client_point(lparam);
-            let hot = menu::bar_item(|value| scale(value, app.dpi)).contains(x, y);
+            let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
             if hot != app.bar_hot {
                 app.bar_hot = hot;
                 invalidate(hwnd);
-                if hot {
+                if hot.is_some() {
                     track_mouse_leave(hwnd);
                 }
             }
             0
         }
         WM_MOUSELEAVE => {
-            if app.bar_hot {
-                app.bar_hot = false;
+            if app.bar_hot.is_some() {
+                app.bar_hot = None;
                 invalidate(hwnd);
             }
             0
@@ -783,7 +800,8 @@ unsafe extern "system" fn window_proc(
             // A late message about an older drop-down must not clear a newer one.
             if app.menu_popup == lparam as HWND {
                 app.menu_popup = null_mut();
-                app.bar_hot = false;
+                app.open_menu = None;
+                app.bar_hot = None;
                 invalidate(hwnd);
             }
             0
@@ -801,11 +819,15 @@ unsafe extern "system" fn window_proc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         // F10 and Alt+S open the Settings menu, as its underlined S did in the
-        // system menu bar it replaced.
+        // system menu bar it replaced; Alt+A opens About.
         WM_SYSKEYDOWN => {
             let alt_down = lparam & (1 << 29) != 0;
-            if wparam as u16 == VK_F10 || (alt_down && wparam as u16 == u16::from(b'S')) {
-                toggle_menu(hwnd, true);
+            let key = wparam as u16;
+            if key == VK_F10 || (alt_down && key == u16::from(b'S')) {
+                toggle_menu(hwnd, BarMenu::Settings, true);
+                0
+            } else if alt_down && key == u16::from(b'A') {
+                toggle_menu(hwnd, BarMenu::About, true);
                 0
             } else {
                 // SAFETY: default handling, which includes the system menu.
@@ -813,7 +835,11 @@ unsafe extern "system" fn window_proc(
             }
         }
         // Without this Windows beeps for an Alt+letter that matches no menu.
-        WM_SYSCHAR if wparam == usize::from(b's') || wparam == usize::from(b'S') => 0,
+        WM_SYSCHAR
+            if u8::try_from(wparam).is_ok_and(|c| matches!(c, b's' | b'S' | b'a' | b'A')) =>
+        {
+            0
+        }
         WM_MOUSEWHEEL => {
             if !app.menu_popup.is_null() {
                 return 0;
@@ -843,7 +869,12 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_KEYDOWN => {
-            // While the Settings menu is open it owns the keyboard.
+            // F1 opens About, which also replaces an open Settings menu.
+            if wparam as u16 == VK_F1 {
+                toggle_menu(hwnd, BarMenu::About, true);
+                return 0;
+            }
+            // While a drop-down is open it owns the keyboard.
             if !app.menu_popup.is_null() {
                 let key = wparam as u16;
                 if menu_window::handles_key(key) {
@@ -1435,9 +1466,9 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     y + app.scroll
 }
 
-/// The menu bar across the top: the "Settings" item, highlighted while the
-/// mouse is over it or its drop-down is open. Drawn last so that content
-/// scrolling up passes underneath it.
+/// The menu bar across the top: the "Settings" and "About" items, each
+/// highlighted while the mouse is over it or its drop-down is open. Drawn last
+/// so that content scrolling up passes underneath it.
 fn draw_menu_bar(
     painter: &Painter,
     resources: &Resources,
@@ -1466,21 +1497,23 @@ fn draw_menu_bar(
         resources.border,
     );
 
-    let item = menu::bar_item(s);
-    let mut rect = RECT {
-        left: item.left,
-        top: item.top,
-        right: item.right,
-        bottom: item.bottom,
-    };
-    if app.bar_hot || !app.menu_popup.is_null() {
-        fill_rounded(painter.dc, &rect, resources.track, s(8));
+    for menu in BarMenu::ALL {
+        let item = menu::bar_item(menu, s);
+        let mut rect = RECT {
+            left: item.left,
+            top: item.top,
+            right: item.right,
+            bottom: item.bottom,
+        };
+        if app.bar_hot == Some(menu) || app.open_menu == Some(menu) {
+            fill_rounded(painter.dc, &rect, resources.track, s(8));
+        }
+        painter.text(
+            resources.body,
+            palette.text,
+            menu.title(),
+            &mut rect,
+            SINGLE_LINE | DT_CENTER,
+        );
     }
-    painter.text(
-        resources.body,
-        palette.text,
-        "Settings",
-        &mut rect,
-        SINGLE_LINE | DT_CENTER,
-    );
 }

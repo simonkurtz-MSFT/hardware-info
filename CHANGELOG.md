@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
   `tests/privacy.rs` now confines every registry and file write to
   `src/ui/settings_store.rs`; no import allowlist was widened for this.
+- An **About** item in the menu bar (click it, or press F1 or Alt+A) showing the
+  program name, version, developer, the GitHub address of the source, the license
+  and the privacy promise. Its facts come from the package manifest (the new
+  `authors` field and the existing version, repository and license), so they
+  cannot drift from the build. The address is text only because the program
+  never opens links; no import or API was added for it.
 - A **Run as** setting (Administrator by default, or Standard user), applied at
   the next start. With Administrator, a window that is not already elevated asks
   Windows, through the UAC prompt, to start an elevated copy of itself and then
@@ -59,6 +65,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The version is now `1.0.0-beta.1` (a pre-release; nothing was tagged or
+  released), set in `Cargo.toml`, which remains the canonical version. The
+  terminal tool's `--version` and the About menu report it.
 - The Settings menu is now drawn by the app instead of by Windows, so the menu
   bar and its drop-down are dark when the window is dark (Windows draws its own
   menus light unless an app uses undocumented `uxtheme.dll` entry points, which

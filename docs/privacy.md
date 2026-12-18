@@ -13,6 +13,7 @@ yourself without trusting this document.
   opens URLs, runs other programs or loads libraries at run time. The only
   process it ever starts is **itself**, elevated, when the Run as setting asks for
   administrator rights (see [Administrator elevation](#administrator-elevation)).
+  The About menu therefore shows the GitHub address as plain text, not a link.
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
   your four settings (see [What it writes](#what-it-writes)). No files are

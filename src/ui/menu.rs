@@ -15,16 +15,62 @@ pub const ID_RESET: u32 = 1900;
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
 pub const BAR_HEIGHT: i32 = 36;
 const BAR_ITEM_LEFT: i32 = 12;
-const BAR_ITEM_WIDTH: i32 = 84;
+const BAR_ITEM_GAP: i32 = 4;
 const BAR_ITEM_INSET: i32 = 4;
-/// Width of the drop-down, in 96-DPI pixels.
-pub const POPUP_WIDTH: i32 = 248;
 const POPUP_PADDING: i32 = 6;
+
+/// One of the menus in the bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarMenu {
+    Settings,
+    About,
+}
+
+impl BarMenu {
+    /// Left to right, as drawn in the bar.
+    pub const ALL: [Self; 2] = [Self::Settings, Self::About];
+
+    /// The text of the bar item.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Settings => "Settings",
+            Self::About => "About",
+        }
+    }
+
+    /// Width of the bar item, in 96-DPI pixels.
+    fn item_width(self) -> i32 {
+        match self {
+            Self::Settings => 84,
+            Self::About => 68,
+        }
+    }
+
+    /// Width of the drop-down, in 96-DPI pixels.
+    pub fn popup_width(self) -> i32 {
+        match self {
+            Self::Settings => 248,
+            Self::About => 392,
+        }
+    }
+
+    /// The drop-down's rows for `settings`.
+    pub fn entries(self, settings: &Settings) -> Vec<Entry> {
+        match self {
+            Self::Settings => settings_entries(settings),
+            Self::About => about_entries(),
+        }
+    }
+}
 
 /// One row of the drop-down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
-    /// Names the group of choices below it.
+    /// The name of the program, larger than other text.
+    Title(&'static str),
+    /// A plain line of text that cannot be chosen.
+    Text(&'static str),
+    /// Names the group of choices or facts below it.
     Heading(&'static str),
     Separator,
     /// One of several mutually exclusive choices.
@@ -43,7 +89,7 @@ impl Entry {
     pub fn id(&self) -> Option<u32> {
         match self {
             Self::Choice { id, .. } | Self::Command { id, .. } => Some(*id),
-            Self::Heading(_) | Self::Separator => None,
+            Self::Title(_) | Self::Text(_) | Self::Heading(_) | Self::Separator => None,
         }
     }
 
@@ -54,11 +100,35 @@ impl Entry {
     /// Row height in 96-DPI pixels.
     fn height(&self) -> i32 {
         match self {
+            Self::Title(_) => 40,
+            Self::Text(_) => 26,
             Self::Heading(_) => 30,
             Self::Separator => 11,
             Self::Choice { .. } | Self::Command { .. } => 34,
         }
     }
+}
+
+/// The About drop-down: what the program is, who wrote it and where its source
+/// is. Every fact comes from the package manifest, so it cannot drift from the
+/// version, author, repository and license the build was made with. The
+/// repository is text only: the program never opens a link.
+pub fn about_entries() -> Vec<Entry> {
+    vec![
+        Entry::Title("Hardware Info"),
+        Entry::Text(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+        Entry::Separator,
+        Entry::Heading("Developer"),
+        Entry::Text(env!("CARGO_PKG_AUTHORS")),
+        Entry::Heading("Source code"),
+        Entry::Text(env!("CARGO_PKG_REPOSITORY")),
+        Entry::Heading("License"),
+        Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
+        Entry::Separator,
+        Entry::Heading("Privacy"),
+        Entry::Text("Reads this PC's sensors locally."),
+        Entry::Text("Nothing is sent anywhere."),
+    ]
 }
 
 /// The drop-down for `settings`: each group of choices under its heading, with
@@ -144,14 +214,28 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     None
 }
 
-/// The clickable "Settings" item in the bar, in client pixels.
-pub fn bar_item(scale: impl Fn(i32) -> i32) -> Area {
+/// The clickable item of `menu` in the bar, in client pixels. Items sit left
+/// to right in [`BarMenu::ALL`] order.
+pub fn bar_item(menu: BarMenu, scale: impl Fn(i32) -> i32) -> Area {
+    let left: i32 = BarMenu::ALL
+        .iter()
+        .take_while(|&&other| other != menu)
+        .map(|other| other.item_width() + BAR_ITEM_GAP)
+        .sum::<i32>()
+        + BAR_ITEM_LEFT;
     Area {
-        left: scale(BAR_ITEM_LEFT),
+        left: scale(left),
         top: scale(BAR_ITEM_INSET),
-        right: scale(BAR_ITEM_LEFT + BAR_ITEM_WIDTH),
+        right: scale(left + menu.item_width()),
         bottom: scale(BAR_HEIGHT - BAR_ITEM_INSET),
     }
+}
+
+/// The bar item at a client position, if any.
+pub fn bar_menu_at(x: i32, y: i32, scale: impl Fn(i32) -> i32 + Copy) -> Option<BarMenu> {
+    BarMenu::ALL
+        .into_iter()
+        .find(|&menu| bar_item(menu, scale).contains(x, y))
 }
 
 /// Top edge of every row plus the bottom edge of the last, so row `i` spans
@@ -390,11 +474,82 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_item_scales_and_sits_inside_the_bar() {
-        let item = bar_item(identity);
-        assert!(item.left > 0 && item.right > item.left);
-        assert!(item.top > 0 && item.bottom < BAR_HEIGHT);
-        let double = bar_item(|value| value * 2);
-        assert_eq!(double.right, item.right * 2);
+    fn the_bar_items_scale_sit_inside_the_bar_and_do_not_overlap() {
+        let settings = bar_item(BarMenu::Settings, identity);
+        let about = bar_item(BarMenu::About, identity);
+        assert!(settings.left > 0 && settings.right > settings.left);
+        assert!(settings.top > 0 && settings.bottom < BAR_HEIGHT);
+        assert!(about.left > settings.right, "a gap separates the items");
+        assert_eq!((about.top, about.bottom), (settings.top, settings.bottom));
+        let double = bar_item(BarMenu::About, |value| value * 2);
+        assert_eq!(double.right, about.right * 2);
+    }
+
+    #[test]
+    fn clicks_find_the_bar_item_under_them() {
+        let (settings, about) = (
+            bar_item(BarMenu::Settings, identity),
+            bar_item(BarMenu::About, identity),
+        );
+        let y = settings.top + 1;
+        assert_eq!(
+            bar_menu_at(settings.left, y, identity),
+            Some(BarMenu::Settings)
+        );
+        assert_eq!(bar_menu_at(about.left, y, identity), Some(BarMenu::About));
+        assert_eq!(
+            bar_menu_at(about.right - 1, y, identity),
+            Some(BarMenu::About)
+        );
+        assert_eq!(bar_menu_at(settings.right, y, identity), None, "the gap");
+        assert_eq!(bar_menu_at(about.right, y, identity), None);
+        assert_eq!(bar_menu_at(settings.left, BAR_HEIGHT, identity), None);
+    }
+
+    fn texts(entries: &[Entry]) -> Vec<&'static str> {
+        entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Title(text) | Entry::Text(text) | Entry::Heading(text) => Some(*text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn about_states_version_developer_repository_and_license_from_the_manifest() {
+        let entries = about_entries();
+        let texts = texts(&entries);
+        assert!(texts.contains(&"Hardware Info"));
+        assert!(texts.contains(&format!("Version {}", hardware_info::VERSION).as_str()));
+        assert!(texts.contains(&"Simon Kurtz"));
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.starts_with("https://github.com/") && t.ends_with("/hardware-info")),
+            "{texts:?}"
+        );
+        assert!(texts.contains(&"MIT License"));
+        assert!(texts.iter().any(|t| t.contains("Nothing is sent anywhere")));
+    }
+
+    #[test]
+    fn about_is_read_only_so_the_keyboard_has_nothing_to_choose() {
+        let entries = about_entries();
+        assert!(entries.iter().all(|entry| !entry.is_selectable()));
+        assert_eq!(step(&entries, None, true), None);
+        assert_eq!(step(&entries, None, false), None);
+    }
+
+    #[test]
+    fn each_bar_menu_opens_its_own_rows_at_its_own_width() {
+        let settings = Settings::default();
+        assert_eq!(
+            BarMenu::Settings.entries(&settings),
+            settings_entries(&settings)
+        );
+        assert_eq!(BarMenu::About.entries(&settings), about_entries());
+        assert!(BarMenu::About.popup_width() > BarMenu::Settings.popup_width());
+        assert_eq!(BarMenu::About.title(), "About");
     }
 }
