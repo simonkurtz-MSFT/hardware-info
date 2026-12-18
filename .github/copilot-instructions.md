@@ -45,7 +45,8 @@ and the changelog.
 - Keep pure logic (conversion, parsing, formatting, layout decisions) in safe,
   platform-independent modules with unit tests. Confine `unsafe` to thin FFI
   layers (`src/lib/win.rs`, the Windows readers in `src/lib/`, and
-  `src/ui/window.rs`, `process.rs` and `settings_store.rs`), each block with a
+  `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs` and
+  `settings_store.rs`), each block with a
   `// SAFETY:` comment (enforced by clippy).
 - Source layout: code both executables need (sensor readers, the data model,
   shared presentation logic) goes in `src/lib/`; code only the window needs goes

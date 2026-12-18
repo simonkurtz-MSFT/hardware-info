@@ -11,6 +11,14 @@ pub struct Area {
     pub bottom: i32,
 }
 
+impl Area {
+    /// Whether the point lies inside, counting the left and top edges but not
+    /// the right and bottom ones, as Windows does.
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        self.left <= x && x < self.right && self.top <= y && y < self.bottom
+    }
+}
+
 /// Where the top-left corner of a `width` by `height` window goes so that it is
 /// centered on `screen`, moved only as far as needed to stay inside `work` (the
 /// screen minus the taskbar) so it never opens underneath it. A window larger
@@ -101,6 +109,21 @@ mod tests {
         let taskbar_above = Area { top: 40, ..screen };
         // Centered would start at y = 25, under a taskbar along the top: moved down.
         assert_eq!(centered_origin(screen, taskbar_above, 800, 1030), (560, 40));
+    }
+
+    #[test]
+    fn an_area_contains_its_left_and_top_edges_but_not_the_right_and_bottom() {
+        let area = Area {
+            left: 10,
+            top: 20,
+            right: 30,
+            bottom: 40,
+        };
+        assert!(area.contains(10, 20));
+        assert!(area.contains(29, 39));
+        assert!(!area.contains(30, 39));
+        assert!(!area.contains(29, 40));
+        assert!(!area.contains(9, 25));
     }
 
     #[test]

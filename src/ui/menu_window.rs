@@ -1,0 +1,575 @@
+//! The Settings drop-down: a small popup window that the app draws itself.
+//!
+//! Windows only draws its own menus in the dark through undocumented
+//! `uxtheme.dll` entry points, which would mean loading a library at run time
+//! and importing a DLL this program deliberately does not use (see
+//! `docs/privacy.md`). Drawing the menu here keeps it in the window's colors in
+//! both themes, lets it be taller than the system's, and adds no import.
+//!
+//! The popup never takes the keyboard focus: it captures the mouse, and the
+//! window forwards key presses to it with [`send_key`]. It tells the window
+//! about its choice and its closing with posted messages, so it never calls
+//! back into the window while the window is mid-message.
+#![allow(unsafe_code)]
+
+use std::mem::{size_of, zeroed};
+use std::ptr::{null, null_mut};
+
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DT_END_ELLIPSIS, DT_SINGLELINE,
+    DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, FrameRect,
+    HBRUSH, HDC, HFONT, HGDIOBJ, InvalidateRect, PAINTSTRUCT, SRCCOPY, SelectObject, SetBkMode,
+    TRANSPARENT,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN, VK_SPACE, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
+    GetClientRect, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, PostMessageW,
+    RegisterClassExW, SPI_GETWORKAREA, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW,
+    ShowWindow, SystemParametersInfoW, WM_APP, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
+};
+
+use hardware_info::win::wide;
+
+use crate::gdi::{self, client_point, draw_text, fill_rounded};
+use crate::menu::{self, Entry};
+use crate::view::Area;
+
+/// Posted to the owner when the popup is destroyed; `lparam` is the popup's
+/// handle, so a late message about an old popup cannot clear a newer one.
+pub const WM_MENU_CLOSED: u32 = WM_APP + 2;
+/// Sent by [`send_key`]; `wparam` is the virtual-key code.
+const WM_MENU_KEY: u32 = WM_APP + 3;
+
+const CLASS_NAME: &str = "HardwareInfoMenu";
+
+/// The colors the popup is drawn in, taken from the window's palette.
+#[derive(Clone, Copy)]
+pub struct Colors {
+    pub background: COLORREF,
+    pub border: COLORREF,
+    pub text: COLORREF,
+    pub muted: COLORREF,
+    pub hover: COLORREF,
+}
+
+/// GDI objects, created on the first paint and deleted with the popup.
+struct Objects {
+    body: HFONT,
+    heading: HFONT,
+    background: HBRUSH,
+    border: HBRUSH,
+    hover: HBRUSH,
+    text: HBRUSH,
+}
+
+impl Objects {
+    fn new(dpi: u32, colors: &Colors) -> Self {
+        Self {
+            body: gdi::font(dpi, 14, FW_NORMAL),
+            heading: gdi::font(dpi, 12, FW_SEMIBOLD),
+            background: gdi::brush(colors.background),
+            border: gdi::brush(colors.border),
+            hover: gdi::brush(colors.hover),
+            text: gdi::brush(colors.text),
+        }
+    }
+}
+
+impl Drop for Objects {
+    fn drop(&mut self) {
+        for object in [
+            self.body,
+            self.heading,
+            self.background,
+            self.border,
+            self.hover,
+            self.text,
+        ] {
+            // SAFETY: each object was created by `Objects::new` and is deleted once.
+            unsafe { DeleteObject(object) };
+        }
+    }
+}
+
+struct Menu {
+    owner: HWND,
+    entries: Vec<Entry>,
+    /// Row edges from [`menu::row_tops`], in pixels.
+    tops: Vec<i32>,
+    colors: Colors,
+    dpi: u32,
+    width: i32,
+    /// The highlighted row: under the mouse, or chosen with the keyboard.
+    hot: Option<usize>,
+    closing: bool,
+    objects: Option<Objects>,
+}
+
+/// What a message handler asks for once it has finished with the popup's state.
+/// These re-enter the window procedure, so they run only after the state
+/// borrow has ended.
+enum Next {
+    Nothing,
+    Close,
+    Choose { owner: HWND, id: u32 },
+}
+
+/// Registers the popup's window class. Call once before [`open`].
+pub fn register() -> bool {
+    let name = wide(CLASS_NAME);
+    // SAFETY: WNDCLASSEXW is plain data; every used field is set below.
+    let mut class: WNDCLASSEXW = unsafe { zeroed() };
+    class.cbSize = size_of::<WNDCLASSEXW>() as u32;
+    class.style = CS_DROPSHADOW;
+    class.lpfnWndProc = Some(menu_proc);
+    // SAFETY: a null module name returns the handle of this executable.
+    class.hInstance = unsafe { GetModuleHandleW(null()) };
+    // SAFETY: loads a shared system cursor; no ownership is transferred.
+    class.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
+    class.lpszClassName = name.as_ptr();
+    // SAFETY: `class` is fully initialized and `name` outlives the call.
+    unsafe { RegisterClassExW(&class) != 0 }
+}
+
+/// Shows the drop-down with its top-left corner at `anchor` (screen pixels),
+/// moved as needed to stay on the screen, and starts capturing the mouse.
+/// Returns its handle, or null if it could not be created. With `select_first`
+/// the first choice starts highlighted, for opening from the keyboard.
+pub fn open(
+    owner: HWND,
+    anchor: (i32, i32),
+    entries: Vec<Entry>,
+    colors: Colors,
+    dpi: u32,
+    select_first: bool,
+) -> HWND {
+    let s = |value: i32| gdi::scale(value, dpi);
+    let tops = menu::row_tops(&entries, s);
+    let (width, height) = (s(menu::POPUP_WIDTH), menu::popup_height(&tops, s));
+
+    let mut work = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `work` is a valid RECT out-pointer.
+    unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0) };
+    let (x, y) = if work.right > work.left {
+        let work = Area {
+            left: work.left,
+            top: work.top,
+            right: work.right,
+            bottom: work.bottom,
+        };
+        menu::popup_origin(anchor, width, height, work)
+    } else {
+        anchor
+    };
+
+    let hot = if select_first {
+        menu::step(&entries, None, true)
+    } else {
+        None
+    };
+    // The window procedure takes this in WM_NCCREATE; if creation fails before
+    // that, it simply drops here with nothing to clean up.
+    let mut state = Some(Menu {
+        owner,
+        entries,
+        tops,
+        colors,
+        dpi,
+        width,
+        hot,
+        closing: false,
+        objects: None,
+    });
+    let class_name = wide(CLASS_NAME);
+    // SAFETY: a null module name returns the handle of this executable.
+    let instance = unsafe { GetModuleHandleW(null()) };
+    // SAFETY: the class is registered, and `state` outlives the call, during
+    // which WM_NCCREATE moves it into the window.
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            class_name.as_ptr(),
+            null(),
+            WS_POPUP,
+            x,
+            y,
+            width,
+            height,
+            owner,
+            null_mut(),
+            instance,
+            (&raw mut state).cast(),
+        )
+    };
+    if hwnd.is_null() {
+        return hwnd;
+    }
+
+    let rounded = DWMWCP_ROUND;
+    // SAFETY: `rounded` is a 4-byte value as this attribute requires. It only
+    // has an effect on Windows 11, which is the only version supported.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const rounded).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    // SAFETY: `hwnd` is a live window owned by this thread. Capturing the mouse
+    // lets the popup see a click anywhere and close itself.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetCapture(hwnd);
+    }
+    hwnd
+}
+
+/// Closes the drop-down. Harmless for a null or already closed handle.
+pub fn close(popup: HWND) {
+    if popup.is_null() {
+        return;
+    }
+    let Some(menu) = menu_from_window(popup) else {
+        return;
+    };
+    // Releasing the mouse capture below reports WM_CAPTURECHANGED, which would
+    // otherwise close the popup a second time.
+    if menu.closing {
+        return;
+    }
+    menu.closing = true;
+    // SAFETY: `popup` is a live popup window owned by this thread; the state
+    // borrow above has ended, as destroying the window frees it.
+    unsafe {
+        ReleaseCapture();
+        DestroyWindow(popup);
+    }
+}
+
+/// Forwards a key press from the owner: Up, Down, Home, End move the highlight,
+/// Enter or Space chooses it and Escape closes the drop-down.
+pub fn send_key(popup: HWND, key: u16) {
+    if popup.is_null() {
+        return;
+    }
+    // SAFETY: `popup` is a window of this thread, so this calls its procedure
+    // directly.
+    unsafe { SendMessageW(popup, WM_MENU_KEY, WPARAM::from(key), 0) };
+}
+
+/// Whether `key` is one the open drop-down uses.
+pub fn handles_key(key: u16) -> bool {
+    matches!(
+        key,
+        VK_UP | VK_DOWN | VK_HOME | VK_END | VK_RETURN | VK_SPACE | VK_ESCAPE
+    )
+}
+
+fn menu_from_window<'a>(hwnd: HWND) -> Option<&'a mut Menu> {
+    // SAFETY: GWLP_USERDATA holds either null or the Box<Menu> pointer stored in
+    // WM_NCCREATE, which stays valid until WM_NCDESTROY clears it. Messages are
+    // dispatched on one thread, and callers drop their borrow before anything
+    // that can re-enter the procedure.
+    unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Menu).as_mut() }
+}
+
+fn invalidate(hwnd: HWND) {
+    // SAFETY: a null rect invalidates the whole client area of a live window.
+    unsafe { InvalidateRect(hwnd, null(), 0) };
+}
+
+impl Menu {
+    /// The selectable row at a client position, if any.
+    fn row_at(&self, x: i32, y: i32) -> Option<usize> {
+        if x < 0 || x >= self.width {
+            return None;
+        }
+        menu::row_at(&self.tops, y).filter(|&i| self.entries[i].is_selectable())
+    }
+
+    fn choose(&self, row: Option<usize>) -> Next {
+        match row.and_then(|i| self.entries[i].id()) {
+            Some(id) => Next::Choose {
+                owner: self.owner,
+                id,
+            },
+            None => Next::Nothing,
+        }
+    }
+
+    fn height(&self) -> i32 {
+        menu::popup_height(&self.tops, |value| gdi::scale(value, self.dpi))
+    }
+
+    /// Highlights the row after or before `from` (see [`menu::step`]).
+    fn move_highlight(&mut self, hwnd: HWND, from: Option<usize>, forward: bool) -> Next {
+        self.hot = menu::step(&self.entries, from, forward);
+        invalidate(hwnd);
+        Next::Nothing
+    }
+}
+
+unsafe extern "system" fn menu_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // These need no state, and BeginPaint sends the erase message while the
+    // paint handler still holds the state.
+    match message {
+        WM_ERASEBKGND => return 1,
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
+        WM_NCCREATE => {
+            // SAFETY: for WM_NCCREATE, lparam points to a CREATESTRUCTW whose
+            // parameter is the `Option<Menu>` that `open` passed.
+            let create = unsafe { &*(lparam as *const CREATESTRUCTW) };
+            // SAFETY: as above; `open` keeps the slot alive for the call.
+            let slot = unsafe { &mut *create.lpCreateParams.cast::<Option<Menu>>() };
+            if let Some(menu) = slot.take() {
+                // SAFETY: stores the Box, reclaimed in WM_NCDESTROY.
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(menu)) as isize)
+                };
+            }
+            // SAFETY: default handling continues window creation.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        WM_NCDESTROY => {
+            // SAFETY: reclaims the Box stored in WM_NCCREATE exactly once and
+            // clears it; no state borrow is live while a window is destroyed.
+            unsafe {
+                let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Menu;
+                SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+                if !ptr.is_null() {
+                    drop(Box::from_raw(ptr));
+                }
+            }
+            // SAFETY: default handling.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        _ => {}
+    }
+
+    let Some(menu) = menu_from_window(hwnd) else {
+        // SAFETY: default handling for messages before/after the state exists.
+        return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+    };
+
+    let next = match message {
+        WM_PAINT => {
+            paint(hwnd, menu);
+            Next::Nothing
+        }
+        WM_MOUSEMOVE => {
+            let (x, y) = client_point(lparam);
+            let hot = menu.row_at(x, y);
+            if hot != menu.hot {
+                menu.hot = hot;
+                invalidate(hwnd);
+            }
+            Next::Nothing
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
+            let (x, y) = client_point(lparam);
+            if x < 0 || y < 0 || x >= menu.width || y >= menu.height() {
+                Next::Close
+            } else {
+                Next::Nothing
+            }
+        }
+        // Releasing over a row chooses it, as with a system menu. The release
+        // that ends the click which opened the drop-down lands on the bar, not
+        // on a row, so it chooses nothing.
+        WM_LBUTTONUP => {
+            let (x, y) = client_point(lparam);
+            menu.choose(menu.row_at(x, y))
+        }
+        WM_MENU_KEY => match wparam as u16 {
+            VK_DOWN => menu.move_highlight(hwnd, menu.hot, true),
+            VK_UP => menu.move_highlight(hwnd, menu.hot, false),
+            VK_HOME => menu.move_highlight(hwnd, None, true),
+            VK_END => menu.move_highlight(hwnd, None, false),
+            VK_RETURN | VK_SPACE => menu.choose(menu.hot),
+            VK_ESCAPE => Next::Close,
+            _ => Next::Nothing,
+        },
+        WM_CAPTURECHANGED => {
+            if lparam as HWND == hwnd {
+                Next::Nothing
+            } else {
+                Next::Close
+            }
+        }
+        WM_DESTROY => {
+            // SAFETY: posting to a window that may already be gone is harmless.
+            unsafe { PostMessageW(menu.owner, WM_MENU_CLOSED, 0, hwnd as LPARAM) };
+            // SAFETY: default handling.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        _ => {
+            // SAFETY: default handling for everything else.
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+    };
+
+    // The state borrow has ended; these may re-enter this procedure.
+    match next {
+        Next::Nothing => {}
+        Next::Close => close(hwnd),
+        Next::Choose { owner, id } => {
+            close(hwnd);
+            // SAFETY: posting to a window that may already be gone is harmless.
+            unsafe { PostMessageW(owner, WM_COMMAND, id as WPARAM, 0) };
+        }
+    }
+    0
+}
+
+fn paint(hwnd: HWND, menu: &mut Menu) {
+    // SAFETY: PAINTSTRUCT is plain data filled by BeginPaint.
+    let mut ps: PAINTSTRUCT = unsafe { zeroed() };
+    // SAFETY: paired with EndPaint below on the same window.
+    let screen = unsafe { BeginPaint(hwnd, &mut ps) };
+
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `client` is a valid out-pointer.
+    unsafe { GetClientRect(hwnd, &mut client) };
+    let (width, height) = (client.right - client.left, client.bottom - client.top);
+
+    if width > 0 && height > 0 {
+        let objects = menu
+            .objects
+            .take()
+            .unwrap_or_else(|| Objects::new(menu.dpi, &menu.colors));
+        // SAFETY: the memory DC and bitmap are created, used and deleted here.
+        unsafe {
+            let memory = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let previous = SelectObject(memory, bitmap as HGDIOBJ);
+
+            draw(memory, &client, menu, &objects);
+
+            BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
+            SelectObject(memory, previous);
+            DeleteObject(bitmap as HGDIOBJ);
+            DeleteDC(memory);
+        }
+        menu.objects = Some(objects);
+    }
+
+    // SAFETY: matches the BeginPaint above.
+    unsafe { EndPaint(hwnd, &ps) };
+}
+
+fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
+    let s = |value: i32| gdi::scale(value, menu.dpi);
+    let colors = &menu.colors;
+    let line = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
+
+    // SAFETY: plain state change and fills on a DC owned by this paint pass.
+    unsafe {
+        SetBkMode(dc, TRANSPARENT as i32);
+        FillRect(dc, client, objects.background);
+    }
+
+    for (i, entry) in menu.entries.iter().enumerate() {
+        let (top, bottom) = (menu.tops[i], menu.tops[i + 1]);
+        let middle = (top + bottom) / 2;
+        let highlight_row = || {
+            if menu.hot == Some(i) {
+                let highlight = RECT {
+                    left: s(4),
+                    top: top + s(1),
+                    right: client.right - s(4),
+                    bottom: bottom - s(1),
+                };
+                fill_rounded(dc, &highlight, objects.hover, s(8));
+            }
+        };
+        let label_rect = |left: i32| RECT {
+            left,
+            top,
+            right: client.right - s(12),
+            bottom,
+        };
+        match entry {
+            Entry::Heading(label) => {
+                let mut rect = RECT {
+                    top: top + s(6),
+                    ..label_rect(s(16))
+                };
+                draw_text(dc, objects.heading, colors.muted, label, &mut rect, line);
+            }
+            Entry::Separator => {
+                let rule = RECT {
+                    left: s(12),
+                    top: middle,
+                    right: client.right - s(12),
+                    bottom: middle + 1,
+                };
+                // SAFETY: `rule` and the brush are valid for the call.
+                unsafe { FillRect(dc, &rule, objects.border) };
+            }
+            Entry::Choice { label, checked, .. } => {
+                highlight_row();
+                if *checked {
+                    let diameter = s(7);
+                    let left = s(22) - diameter / 2;
+                    let top = middle - diameter / 2;
+                    let dot = RECT {
+                        left,
+                        top,
+                        right: left + diameter,
+                        bottom: top + diameter,
+                    };
+                    fill_rounded(dc, &dot, objects.text, diameter);
+                }
+                draw_text(
+                    dc,
+                    objects.body,
+                    colors.text,
+                    label,
+                    &mut label_rect(s(38)),
+                    line,
+                );
+            }
+            Entry::Command { label, .. } => {
+                highlight_row();
+                draw_text(
+                    dc,
+                    objects.body,
+                    colors.text,
+                    label,
+                    &mut label_rect(s(16)),
+                    line,
+                );
+            }
+        }
+    }
+
+    // SAFETY: `client` and the brush are valid for the call.
+    unsafe { FrameRect(dc, client, objects.border) };
+}

@@ -48,6 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Settings menu is now drawn by the app instead of by Windows, so the menu
+  bar and its drop-down are dark when the window is dark (Windows draws its own
+  menus light unless an app uses undocumented `uxtheme.dll` entry points, which
+  would need a library loaded at run time and a new import the privacy rules
+  forbid). The bar is taller (36 instead of about 20 pixels at 100% scale) and so
+  are the menu rows. The three groups of choices now sit under headings in one
+  drop-down instead of nested submenus, and F10 or Alt+S open it. Choices, saved
+  values and behavior are otherwise unchanged. The release executable grew by
+  about 8 KB (2.4%) on x64 and 6.5 KB (2.1%) on ARM64; no import was added.
 - The window now opens centered on the primary screen instead of on the area
   above the taskbar, so with a taskbar along the bottom the gaps above and below
   are equal. It is moved only as far as needed to stay clear of the taskbar.
