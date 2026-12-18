@@ -931,11 +931,10 @@ unsafe extern "system" fn window_proc(
             let (x, y) = client_point(lparam);
             if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
                 toggle_menu(hwnd, menu, false);
-            } else if y >= scale(menu::BAR_HEIGHT, app.dpi) {
-                if app.hints.click(x, y) {
-                    invalidate(hwnd);
-                }
-            } else if app.hints.dismiss() {
+            } else if app.hints.focused.is_some()
+                && !app.hints.popup.is_some_and(|r| r.contains(x, y))
+            {
+                app.hints.dismiss();
                 invalidate(hwnd);
             }
             0
@@ -943,18 +942,20 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => {
             let (x, y) = client_point(lparam);
             let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
-            if hot != app.bar_hot {
+            let over_content = y >= scale(menu::BAR_HEIGHT, app.dpi) && app.menu_popup.is_null();
+            let hint_changed = app.hints.hover(over_content.then_some((x, y)));
+            if hot != app.bar_hot || hint_changed {
                 app.bar_hot = hot;
                 invalidate(hwnd);
-                if hot.is_some() {
+                if hot.is_some() || app.hints.open.is_some() {
                     track_mouse_leave(hwnd);
                 }
             }
             0
         }
         WM_MOUSELEAVE => {
-            if app.bar_hot.is_some() {
-                app.bar_hot = None;
+            let hint_changed = app.hints.hover(None);
+            if app.bar_hot.take().is_some() || hint_changed {
                 invalidate(hwnd);
             }
             0
@@ -1417,7 +1418,7 @@ impl Dashboard<'_> {
             return;
         }
         let pad = s(14);
-        let area = hint_area(hint.button, bounds, s(356), s(4), |width| {
+        let area = hint_area(hint.button, bounds, s(356), |width| {
             p.wrapped_height(r.body, hint.text, width - 2 * pad) + 2 * pad
         });
         self.hints.popup = Some(area);

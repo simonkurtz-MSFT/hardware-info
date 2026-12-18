@@ -153,8 +153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   administrator option can now enable a read-only Surface Serial Hub query.
   The process-launch policy still has only the UAC exception below.
 - The dashboard uses two columns when wide and one when narrow. Multicolor
-  SVG icons identify the cards; blue information buttons open contextual notes
-  without taking space from readings. The artwork is compiled into the window
+  SVG icons identify the cards. Hovering over a blue information icon opens
+  its note without a click; moving away dismisses it. Keyboard access is
+  unchanged. The artwork is compiled into the window
   and smoothed at the current display scale. Terminal output is unchanged.
 
 ### Fixed

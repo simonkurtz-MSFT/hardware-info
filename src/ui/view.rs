@@ -109,6 +109,8 @@ pub struct Hints {
     pub focused: Option<Card>,
     pub open: Option<Card>,
     pub popup: Option<Area>,
+    // Keep the last hover after Escape so pointer jitter cannot reopen the note.
+    hovered: Option<Card>,
 }
 
 impl Hints {
@@ -120,22 +122,29 @@ impl Hints {
         visible
     }
 
-    pub fn click(&mut self, x: i32, y: i32) -> bool {
-        if self.popup.is_some_and(|rect| rect.contains(x, y)) {
+    /// None means the pointer has left the dashboard, including for the menu bar.
+    pub fn hover(&mut self, point: Option<(i32, i32)>) -> bool {
+        let hit = if let Some((x, y)) = point {
+            if self.popup.is_some_and(|rect| rect.contains(x, y)) {
+                return false;
+            }
+            self.buttons
+                .iter()
+                .find(|h| h.button.contains(x, y))
+                .map(|h| h.card)
+        } else {
+            None
+        };
+        if hit == self.hovered {
             return false;
         }
-        let hit = self
-            .buttons
-            .iter()
-            .find(|h| h.button.contains(x, y))
-            .map(|h| h.card);
-        let old = self.open;
-        let changed = self.dismiss();
-        if hit.is_some() && hit != old {
-            self.open = hit;
-            return true;
+        self.hovered = hit;
+        if hit.is_none() && self.focused.is_some() {
+            return false;
         }
-        changed
+        let changed = self.dismiss();
+        self.open = hit;
+        changed || hit.is_some()
     }
 
     pub fn tab(&mut self, backwards: bool) -> Option<Area> {
@@ -157,26 +166,19 @@ impl Hints {
     }
 }
 
-/// Prefer above the button to keep the reading visible. In a short window,
-/// reflow beside the button rather than covering the control that closes it.
-pub fn hint_area(
-    button: Area,
-    bounds: Area,
-    width: i32,
-    gap: i32,
-    measure: impl Fn(i32) -> i32,
-) -> Area {
+/// Prefer above the icon to keep the reading visible. Touch the button's
+/// padded hit area so the pointer can move onto the note without closing it.
+pub fn hint_area(button: Area, bounds: Area, width: i32, measure: impl Fn(i32) -> i32) -> Area {
     let mut width = width.min(bounds.right - bounds.left);
     let mut height = measure(width);
     let mut right = button.right.min(bounds.right).max(bounds.left + width);
-    let above = button.top - gap - height;
-    let below = button.bottom + gap;
+    let above = button.top - height;
     let top = if above >= bounds.top {
         above
-    } else if below + height <= bounds.bottom {
-        below
+    } else if button.bottom + height <= bounds.bottom {
+        button.bottom
     } else {
-        right = button.left - gap;
+        right = button.left;
         width = width.min(right - bounds.left);
         height = measure(width);
         (button.top + button.bottom - height) / 2
@@ -267,45 +269,76 @@ mod tests {
         }
     }
 
-    #[test]
-    fn information_buttons_switch_toggle_and_cycle_in_both_directions() {
-        let a = Area {
+    fn hints() -> Hints {
+        let button = Area {
             left: 20,
             top: 50,
             right: 50,
             bottom: 80,
         };
-        let b = Area {
-            top: 150,
-            bottom: 180,
-            ..a
-        };
-        let mut hints = Hints::default();
-        hints.buttons.push(Hint {
-            card: Card::Fans,
-            button: a,
-            text: "RPM",
-        });
-        hints.buttons.push(Hint {
-            card: Card::App,
-            button: b,
-            text: "RAM",
-        });
-        assert!(hints.click(20, 50));
-        assert_eq!(hints.open, Some(Card::Fans));
-        assert!(hints.click(30, 160));
-        assert_eq!(hints.open, Some(Card::App));
-        assert!(hints.click(30, 160));
-        assert_eq!(hints.open, None);
-        assert_eq!(hints.tab(true), Some(b));
-        assert_eq!(hints.tab(false), Some(a));
-        assert!(hints.click(50, 50));
-        assert_eq!(hints.open, None);
-        assert_eq!(hints.focused, None);
+        Hints {
+            buttons: vec![
+                Hint {
+                    card: Card::Fans,
+                    button,
+                    text: "RPM",
+                },
+                Hint {
+                    card: Card::App,
+                    button: Area {
+                        top: 150,
+                        bottom: 180,
+                        ..button
+                    },
+                    text: "RAM",
+                },
+            ],
+            ..Hints::default()
+        }
     }
 
     #[test]
-    fn popups_flip_and_stay_inside_the_scrolled_viewport() {
+    fn hover_opens_and_switches_notes_without_repainting_on_every_move() {
+        let mut hints = hints();
+        assert!(hints.hover(Some((20, 50))));
+        assert_eq!(hints.open, Some(Card::Fans));
+        hints.popup = Some(Area {
+            left: 10,
+            top: 80,
+            right: 50,
+            bottom: 120,
+        });
+        assert!(!hints.hover(Some((30, 79))));
+        assert!(!hints.hover(Some((30, 80))));
+        assert_eq!(hints.open, Some(Card::Fans));
+        assert!(hints.hover(Some((30, 160))));
+        assert_eq!(hints.open, Some(Card::App));
+        assert!(hints.hover(Some((50, 160))));
+        assert_eq!(hints.open, None);
+        assert!(hints.hover(Some((30, 160))));
+        assert!(hints.hover(None));
+        assert_eq!(hints.open, None);
+    }
+
+    #[test]
+    fn escape_stays_dismissed_until_reentry_and_pointer_exit_respects_keyboard_focus() {
+        let mut hints = hints();
+        hints.hover(Some((30, 60)));
+        hints.dismiss();
+        assert!(!hints.hover(Some((31, 60))));
+        assert_eq!(hints.open, None);
+        hints.hover(None);
+        assert!(hints.hover(Some((31, 60))));
+        assert_eq!(hints.tab(true), Some(hints.buttons[1].button));
+        assert_eq!(hints.tab(false), Some(hints.buttons[0].button));
+        hints.open = hints.focused;
+        assert!(!hints.hover(None));
+        assert_eq!(hints.open, Some(Card::Fans));
+        assert_eq!(hints.focused, Some(Card::Fans));
+    }
+
+    #[test]
+    fn popups_touch_the_hover_target_and_stay_inside_the_scrolled_viewport() {
         let bounds = Area {
             left: 8,
             top: 36,
@@ -323,20 +356,19 @@ mod tests {
                 button,
                 bounds,
                 356,
-                4,
                 |width| if width < 332 { 145 } else { 120 },
             );
             assert!(popup.top >= bounds.top && popup.bottom <= bounds.bottom);
             assert!(popup.left >= bounds.left && popup.right <= bounds.right);
             if top == 130 {
-                assert!(popup.right < button.left);
+                assert_eq!(popup.right, button.left);
                 assert_eq!(popup.bottom - popup.top, 145);
             }
             if top == 20 {
-                assert!(popup.top > button.bottom);
+                assert_eq!(popup.top, button.bottom);
             }
             if top == 255 {
-                assert!(popup.bottom < button.top);
+                assert_eq!(popup.bottom, button.top);
             }
         }
     }

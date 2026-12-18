@@ -80,7 +80,7 @@ Aggregator Module (SAM) for the fan count, then reads the tachometer for each
 reported fan (one or two supported). A zero count triggers no RPM requests.
 The `Surface fan 1` and `Surface fan 2` rows replace unreadable ACPI rows;
 there is no reliable mapping between the two numbering schemes. A failed or
-unsupported query leaves the speed unavailable. Click the blue **i** beside
+unsupported query leaves the speed unavailable. Hover over the blue **i** beside
 **Fans** in the window for the reason, elevation hint or firmware caveat.
 The terminal prints these notes inline and includes them in JSON `warnings`.
 A transport failure or timeout disables further hub requests until restart.

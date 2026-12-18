@@ -125,10 +125,10 @@ The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
 ## Using the window
 
 The dashboard opens in two columns when space permits and stacks the cards
-when narrowed. Click a blue **i** beside a heading for details such as fan
-reading limitations, temperature grouping or memory accounting. Click it
-again, click outside the popup or press Escape to close it. Tab and Shift+Tab
-move between information buttons; Enter or Space toggles the selected note.
+when narrowed. Hover over a blue **i** beside a heading for details such as fan
+reading limitations, temperature grouping or memory accounting. Move away from
+the icon and popup, or press Escape, to close it. Tab and Shift+Tab move
+between information buttons; Enter or Space toggles the selected note.
 You can switch between Settings and About with a single click.
 
 - It refreshes every second by default, follows the Windows light/dark setting,
