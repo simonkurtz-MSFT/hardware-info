@@ -105,6 +105,26 @@ CPU model.
 GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
 multi-GPU machines have not been observed.
 
+## Administrator elevation
+
+The window can run as Administrator: **Settings > Run as** (Administrator by
+default, applied at the next start) makes it ask Windows, through the UAC prompt,
+to start an elevated copy of itself, and the "This app" card shows which rights it
+has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation)
+page. The terminal tool never elevates itself.
+
+**Today it unlocks no reading.** The terminal tool was run once normally and once
+from an elevated prompt (High integrity level). The reports matched in everything
+compared: the same thermal zones with the same valid readings, the same device,
+GPU and NPU names, and the fan still "n/a". Elevation alone does not expose
+embedded-controller or fan data. Windows also has no public per-fan interface of
+its own; Surface and other laptops keep fans behind the embedded controller or a
+vendor interface. Other hardware might behave differently and has not been tried.
+
+The option exists so that a future reading that needs administrator rights has a
+reviewed way to get them. Reading it would still need a source that passes the
+privacy checks (see below), and that is **not** added by elevation.
+
 ## Deliberately not used
 
 These could reveal more sensors but are excluded to protect privacy, security and
@@ -113,16 +133,12 @@ simplicity:
 - **Kernel drivers** for embedded-controller or SuperIO access (for example
   WinRing0 or PawnIO). They need administrator rights, must be signed, and have
   been a source of privilege-escalation vulnerabilities.
-- **Administrator elevation.** Tested and not used. The terminal tool was run once
-  normally and once from an elevated prompt (High integrity level). The reports
-  matched in everything compared: the same thermal zones with the same valid
-  readings, the same device, GPU and NPU names, and the fan still "n/a".
-  Elevation alone does not unlock embedded-controller or fan data; that needs a
-  kernel driver, which is excluded above. Offering "run as administrator" would
-  also mean relaunching the program with a different privilege level, which the
-  privacy rules forbid (no launching other processes). So there is no such
-  setting. Revisit it only if a specific sensor is shown to need it on real
-  hardware, with the owner's approval.
+- **Third-party hardware libraries and DLLs** (for example the sensor libraries
+  of monitoring tools or a manufacturer's management library). Loading one means
+  running code that `tests/privacy.rs` cannot inspect, and the program does not
+  load libraries at run time. Even with administrator rights available, adding
+  one needs the owner's explicit approval of the specific library, how it would
+  be linked, and a note in [Privacy](privacy.md).
 - **Vendor-specific WMI or private interfaces.** They differ per manufacturer and
   cannot be tested without that hardware. They may be added as separate, optional
   providers later.
@@ -134,8 +150,9 @@ simplicity:
    `src/lib/temperature.rs` and `src/lib/fan.rs`).
 2. Keep the Windows API calls in a small `platform` module with `SAFETY` comments.
 3. Return the shared `model` types from `Sampler`.
-4. Confirm it needs no network, no process launching, no dynamic loading, no
-   elevation and no driver. If it imports a new DLL, `tests/privacy.rs` will fail
+4. Confirm it needs no network, no process launching, no dynamic loading and no
+   driver. If it needs administrator rights, say so and show the value as
+   unavailable without them. If it imports a new DLL, `tests/privacy.rs` will fail
    until the owner approves widening the allowlist and the change is documented in
    [Privacy](privacy.md).
 5. Record the change in [CHANGELOG.md](../CHANGELOG.md).

@@ -11,6 +11,8 @@ mod usage;
 mod view;
 
 #[cfg(windows)]
+mod elevation;
+#[cfg(windows)]
 mod gdi;
 #[cfg(windows)]
 mod menu_window;

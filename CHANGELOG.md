@@ -41,10 +41,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged.
 - A **Settings** menu in the window: refresh interval (1, 2 or 5 seconds),
   temperature unit (Celsius or Fahrenheit), theme (match Windows, light or dark)
-  and Reset to defaults. The choices are saved as three values under
+  and Reset to defaults. The choices are saved as four values (the three display
+  choices plus the run-as choice below) under
   `HKEY_CURRENT_USER\Software\Hardware Info`, written only when a setting changes.
   `tests/privacy.rs` now confines every registry and file write to
-  `src/ui/settings_store.rs`; no import allowlist was widened.
+  `src/ui/settings_store.rs`; no import allowlist was widened for this.
+- A **Run as** setting (Administrator by default, or Standard user), applied at
+  the next start. With Administrator, a window that is not already elevated asks
+  Windows, through the UAC prompt, to start an elevated copy of itself and then
+  exits; if the prompt is declined it keeps running with the rights it has. The
+  "This app" card gains a Privileges row. Elevation unlocks no new reading today
+  (see `docs/sensors.md`). The terminal tool does not elevate. The relaunch is
+  unit-tested for its decision rule only; the UAC prompt itself has not been run
+  on hardware. The x64 release executable grew by about 1.5 KB and ARM64 by about
+  1.5 KB, and the window now loads `shell32.dll`, which raised its working set by
+  roughly 3 MB and its private memory by roughly 0.3 MB on the x64 machine.
 
 ### Changed
 
@@ -74,6 +85,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identified" line. The explanatory note remains. `--json` is unchanged.
 - The "No data at rest" privacy guarantee now reads "No sensor data at rest":
   readings and device details are still never written, and the only thing saved
-  is the three display settings above. No run-as-administrator option was added:
-  running the terminal tool elevated gave identical output (see
-  `docs/sensors.md`).
+  is the four settings above.
+- The privacy guarantee "No elevation, no drivers" now reads "No kernel drivers,
+  and no third-party code", and "No other processes" gained the one narrow
+  exception below. Running the terminal tool elevated gave identical output, so
+  elevation adds no reading today (see `docs/sensors.md`).
+
+### Security
+
+- Owner-approved, narrow exception to "never launch another process": one
+  `ShellExecuteW` call in `src/ui/elevation.rs` with the `runas` verb, this
+  program's own path and no arguments. `shell32.dll` was added to the import
+  allowlist for it, and `tests/privacy.rs` pins the call (exactly one, exact
+  arguments, own path only) and rejects any other process launch or Shell API
+  use. No library loading, driver, network access or new crate was added; see
+  `docs/privacy.md`.

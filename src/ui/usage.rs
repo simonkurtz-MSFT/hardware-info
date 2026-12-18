@@ -74,23 +74,33 @@ pub const MEMORY_NOTE: &str = "All three are what is in RAM right now. Private i
      this app uses, which Task Manager shows as Memory. Shared is Windows code \
      that other programs use too. Total is private plus shared.";
 
-/// Rows describing this program's own resource use, or `n/a` rows when it
-/// could not be read.
-pub fn process_rows(usage: Option<&ProcessUsage>) -> Vec<Row> {
-    match usage {
-        Some(usage) => vec![
+/// Rows describing this program itself: the rights it runs with, then its own
+/// resource use (or `n/a` rows when that could not be read).
+///
+/// `elevated` is whether the process is running as Administrator, or `None`
+/// when Windows would not say.
+pub fn process_rows(usage: Option<&ProcessUsage>, elevated: Option<bool>) -> Vec<Row> {
+    let privileges = match elevated {
+        Some(true) => Row::found("Privileges", "Administrator"),
+        Some(false) => Row::found("Privileges", "Standard user"),
+        None => Row::missing("Privileges", "n/a"),
+    };
+    let mut rows = vec![privileges];
+    rows.extend(match usage {
+        Some(usage) => [
             Row::found("CPU", format_cpu(usage.cpu_tenths)),
             Row::found("Private memory", format_megabytes(usage.private_tenth_mb)),
             Row::found("Shared memory", format_megabytes(usage.shared_tenth_mb())),
             Row::found("Total memory", format_megabytes(usage.total_tenth_mb)),
         ],
-        None => vec![
+        None => [
             Row::missing("CPU", "n/a"),
             Row::missing("Private memory", "n/a"),
             Row::missing("Shared memory", "n/a"),
             Row::missing("Total memory", "n/a"),
         ],
-    }
+    });
+    rows
 }
 
 #[cfg(test)]
@@ -157,7 +167,7 @@ mod tests {
 
     #[test]
     fn process_rows_show_cpu_private_shared_and_total_or_n_a() {
-        let rows = process_rows(Some(&usage(54, 206)));
+        let rows = process_rows(Some(&usage(54, 206)), Some(false));
         assert_eq!(values(&rows, "CPU"), ["0.4%"]);
         assert_eq!(values(&rows, "Private memory"), ["5.4 MB"]);
         assert_eq!(values(&rows, "Shared memory"), ["15.2 MB"]);
@@ -167,11 +177,33 @@ mod tests {
             cpu_tenths: None,
             ..usage(54, 206)
         };
-        assert_eq!(values(&process_rows(Some(&first)), "CPU"), ["measuring"]);
+        assert_eq!(
+            values(&process_rows(Some(&first), Some(false)), "CPU"),
+            ["measuring"]
+        );
 
-        let unread = process_rows(None);
-        assert_eq!(unread.len(), 4);
+        let unread = process_rows(None, Some(false));
+        assert_eq!(unread.len(), 5);
         assert_eq!(values(&unread, "Total memory"), ["n/a"]);
-        assert!(unread.iter().all(|row| row.missing));
+        assert_eq!(
+            unread.iter().filter(|row| row.missing).count(),
+            4,
+            "only the four readings are missing; privileges are known"
+        );
+    }
+
+    #[test]
+    fn privileges_row_says_what_the_window_runs_as() {
+        let privileges = |elevated| {
+            let rows = process_rows(Some(&usage(54, 206)), elevated);
+            assert_eq!(rows[0].label, "Privileges", "shown first");
+            (rows[0].value.clone(), rows[0].missing)
+        };
+        assert_eq!(privileges(Some(true)), ("Administrator".to_string(), false));
+        assert_eq!(
+            privileges(Some(false)),
+            ("Standard user".to_string(), false)
+        );
+        assert_eq!(privileges(None), ("n/a".to_string(), true));
     }
 }

@@ -9,15 +9,18 @@ yourself without trusting this document.
 - **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
   reporting, accounts or licensing. The program does not even link a networking
   library.
-- **No other processes or code loading.** It never launches programs, opens URLs
-  or loads libraries at run time.
+- **No other processes or code loading, with one narrow exception.** It never
+  opens URLs, runs other programs or loads libraries at run time. The only
+  process it ever starts is **itself**, elevated, when the Run as setting asks for
+  administrator rights (see [Administrator elevation](#administrator-elevation)).
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
-  your three display settings (see [What it writes](#what-it-writes)). No files
-  are written.
-- **No elevation, no drivers.** It runs as a normal user and installs nothing.
-  Running it elevated was tested and unlocks no extra reading, see
-  [Sensors and limitations](sensors.md#deliberately-not-used).
+  your four settings (see [What it writes](#what-it-writes)). No files are
+  written.
+- **No kernel drivers, and no third-party code.** It installs nothing and loads
+  no vendor libraries. By default the window asks Windows to run it as
+  Administrator, which you can approve, decline or turn off; today that unlocks
+  no extra reading, see [Sensors and limitations](sensors.md#administrator-elevation).
 
 ## What it reads
 
@@ -32,18 +35,49 @@ yourself without trusting this document.
 | Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call             | Fan speed                                                                                        |
 | `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                       | Architecture and processor count                                                                 |
 | `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)   | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
+| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)             | The "This app" card's Privileges row, and whether to ask for administrator rights at start.      |
+
+## Administrator elevation
+
+The **Settings > Run as** choice (Administrator by default, applied at the next
+start) is the one exception to "never starts another process", approved by the
+owner for the sake of future sensor access that needs administrator rights. When
+it is Administrator and the window is not already elevated, startup does exactly
+this, in `src/ui/elevation.rs`:
+
+1. Reads the path of its own executable (`GetModuleFileNameW`).
+2. Calls `ShellExecuteW` once, with the `runas` verb, that path and **no
+   arguments**. Windows shows its UAC prompt. If you approve, an elevated copy
+   of this same program starts and the first copy exits. If you decline, the
+   first copy keeps running with the rights it has.
+
+Nothing else is launched, no URL or document is opened, no library or driver is
+loaded, and nothing is sent anywhere. The relaunch is skipped when the window is
+already elevated (which also prevents a loop) and when Windows will not say
+whether it is. This is also why `shell32.dll` appears in the import list below.
+Choosing **Standard user** removes the prompt entirely. As a standard user,
+approving the prompt means entering an administrator's credentials, and the
+window then runs as that account, with that account's saved settings.
+
+Elevation by itself grants no network access, and today it unlocks no reading:
+the terminal tool gave identical output elevated and not (see
+[Sensors and limitations](sensors.md#administrator-elevation)). Calling a vendor
+library or driver for more readings is **not** part of this and would need a
+separate approval, because the checks below can only vouch for this program's own
+code, not for what a library it loads does.
 
 ## What it writes
 
-Only the window's display settings, and only when you change one in the
-**Settings** menu: three DWORD values under
+Only the window's settings, and only when you change one in the
+**Settings** menu: four DWORD values under
 `HKEY_CURRENT_USER\Software\Hardware Info`.
 
-| Value             | Meaning                                     |
-| ----------------- | ------------------------------------------- |
-| `RefreshSeconds`  | How often sensors are read: 1, 2 or 5       |
-| `TemperatureUnit` | 0 for Celsius, 1 for Fahrenheit             |
-| `Theme`           | 0 to match Windows, 1 for light, 2 for dark |
+| Value                | Meaning                                                         |
+| -------------------- | --------------------------------------------------------------- |
+| `RefreshSeconds`     | How often sensors are read: 1, 2 or 5                           |
+| `TemperatureUnit`    | 0 for Celsius, 1 for Fahrenheit                                 |
+| `Theme`              | 0 to match Windows, 1 for light, 2 for dark                     |
+| `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 
 They hold preferences only, never readings or anything about the machine, and
 only the current user's own registry hive is touched. **Settings > Reset to
@@ -60,10 +94,14 @@ terminal tool ignores them and reads and writes nothing.
    `windows-link`.
 2. `Cargo.toml` enables a `windows-sys` feature for networking or cryptography.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading
-   API.
+   API. The single exception is the one `ShellExecuteW` call in
+   `src/ui/elevation.rs`, which a second test pins: exactly one call, the
+   `runas` verb, the program's own path from `GetModuleFileNameW` and no
+   arguments. Any other use of the Shell API, anywhere, fails.
 4. Either built executable imports any DLL outside a short allowlist of core
-   Windows libraries. A network library such as `ws2_32.dll`, `winhttp.dll` or
-   `wininet.dll` is therefore rejected even if the source scan missed it.
+   Windows libraries (which now includes `shell32.dll`, for that one call). A
+   network library such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` is
+   therefore rejected even if the source scan missed it.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
    file-write API, or `settings_store.rs` changes its key, touches another
    registry hive or uses the file system.
@@ -71,7 +109,9 @@ terminal tool ignores them and reads and writes nothing.
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)
 was exercised the same way with a registry-write call in another file, and failed
-as intended.
+as intended. The elevation guards were exercised by adding a parameter to the
+`ShellExecuteW` call and by adding a `ShellExecuteExW` use in another file; both
+failed as intended.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's
 explicit approval, a note on this page and a changelog entry.
@@ -94,7 +134,7 @@ dumpbin /imports target\release\hardware-info.exe
 ```
 
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
-`ntdll` and `api-ms-win-core-*`.
+`ntdll`, `shell32` (the elevation relaunch) and `api-ms-win-core-*`.
 
 See exactly what the program has saved (nothing until you change a setting, and
 nothing at all after **Settings > Reset to defaults**):

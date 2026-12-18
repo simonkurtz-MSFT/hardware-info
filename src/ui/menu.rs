@@ -1,7 +1,7 @@
 //! The Settings menu as data and geometry, kept free of any drawing or window
 //! code so its behavior can be unit tested.
 
-use crate::settings::{RefreshInterval, Settings, TemperatureUnit, Theme};
+use crate::settings::{RefreshInterval, RunAs, Settings, TemperatureUnit, Theme};
 use crate::view::Area;
 
 /// Menu command IDs: each group is a contiguous run, one ID per choice in the
@@ -9,6 +9,7 @@ use crate::view::Area;
 const ID_REFRESH: u32 = 1100;
 const ID_UNIT: u32 = 1200;
 const ID_THEME: u32 = 1300;
+const ID_RUN_AS: u32 = 1400;
 pub const ID_RESET: u32 = 1900;
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
@@ -91,6 +92,12 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: v.menu_label(),
         checked: *v == settings.theme,
     }));
+    entries.push(Entry::Heading("Run as (at next start)"));
+    entries.extend(RunAs::ALL.iter().enumerate().map(|(i, v)| Entry::Choice {
+        id: ID_RUN_AS + i as u32,
+        label: v.menu_label(),
+        checked: *v == settings.run_as,
+    }));
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -125,6 +132,12 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if let Some(i) = index(ID_THEME, Theme::ALL.len()) {
         return Some(Settings {
             theme: Theme::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_RUN_AS, RunAs::ALL.len()) {
+        return Some(Settings {
+            run_as: RunAs::ALL[i],
             ..current
         });
     }
@@ -200,7 +213,7 @@ pub fn popup_origin(anchor: (i32, i32), width: i32, height: i32, work: Area) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
+    use crate::settings::{RefreshInterval, RunAs, TemperatureUnit, Theme};
 
     fn identity(value: i32) -> i32 {
         value
@@ -224,16 +237,27 @@ mod tests {
     fn checks_exactly_the_current_choice_in_each_group() {
         assert_eq!(
             checked_labels(&Settings::default()),
-            ["Every second", "Celsius (\u{b0}C)", "Match Windows"]
+            [
+                "Every second",
+                "Celsius (\u{b0}C)",
+                "Match Windows",
+                "Administrator"
+            ]
         );
         let changed = Settings {
             refresh: RefreshInterval::FiveSeconds,
             unit: TemperatureUnit::Fahrenheit,
             theme: Theme::Dark,
+            run_as: RunAs::StandardUser,
         };
         assert_eq!(
             checked_labels(&changed),
-            ["Every 5 seconds", "Fahrenheit (\u{b0}F)", "Dark"]
+            [
+                "Every 5 seconds",
+                "Fahrenheit (\u{b0}F)",
+                "Dark",
+                "Standard user"
+            ]
         );
     }
 
@@ -263,11 +287,16 @@ mod tests {
             refresh: RefreshInterval::TwoSeconds,
             unit: TemperatureUnit::Fahrenheit,
             theme: Theme::Light,
+            run_as: RunAs::Administrator,
         };
         let dark = settings_for_command(current, ID_THEME + 2).unwrap();
         assert_eq!(dark.theme, Theme::Dark);
         assert_eq!(dark.refresh, current.refresh);
         assert_eq!(dark.unit, current.unit);
+        assert_eq!(dark.run_as, current.run_as);
+        let standard = settings_for_command(current, ID_RUN_AS + 1).unwrap();
+        assert_eq!(standard.run_as, RunAs::StandardUser);
+        assert_eq!(standard.theme, current.theme);
         assert_eq!(
             settings_for_command(current, ID_RESET),
             Some(Settings::default())
@@ -288,6 +317,10 @@ mod tests {
         );
         assert_eq!(
             settings_for_command(current, ID_THEME + Theme::ALL.len() as u32),
+            None
+        );
+        assert_eq!(
+            settings_for_command(current, ID_RUN_AS + RunAs::ALL.len() as u32),
             None
         );
     }

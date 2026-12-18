@@ -51,6 +51,7 @@ use hardware_info::sampler::Sampler;
 use hardware_info::system;
 use hardware_info::win::wide;
 
+use crate::elevation;
 use crate::gdi::{brush, client_point, draw_text, fill_rounded, font, pen, scale};
 use crate::menu::{self, ID_RESET, settings_entries, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
@@ -202,6 +203,8 @@ struct App {
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
+    /// Whether this process runs as Administrator; `None` if Windows would not say.
+    elevated: Option<bool>,
     dark: bool,
     dpi: u32,
     resources: Option<Resources>,
@@ -231,6 +234,14 @@ pub fn run() -> i32 {
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
     let settings = settings_store::load();
+    let elevated = elevation::is_elevated();
+    // When the rights cannot be determined, never relaunch: a copy that kept
+    // failing the check would otherwise ask again at every start.
+    if settings.run_as.needs_relaunch(elevated.unwrap_or(true)) && elevation::relaunch_elevated() {
+        // The elevated copy takes over; if the prompt is declined this copy
+        // simply keeps running with the rights it has.
+        return 0;
+    }
     let dark = settings.theme.is_dark(system_uses_dark_theme());
     let shared = Arc::new(Shared {
         latest: Mutex::new(None),
@@ -250,6 +261,7 @@ pub fn run() -> i32 {
         shared: Arc::clone(&shared),
         worker: None,
         settings,
+        elevated,
         dark,
         dpi: 96,
         resources: None,
@@ -1309,7 +1321,7 @@ fn draw(dc: HDC, client: RECT, app: &App) -> i32 {
     y += card_height + s(16);
 
     // This app card: the process's own CPU and memory use.
-    let usage = process_rows(app.process.as_ref());
+    let usage = process_rows(app.process.as_ref(), app.elevated);
     if !usage.is_empty() {
         let memory_note = app.process.is_some().then_some(MEMORY_NOTE);
         let note_height = memory_note.map_or(0, |note| {

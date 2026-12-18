@@ -11,6 +11,8 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 
 /// DLLs the executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
+/// `shell32.dll` was added, with the owner's approval, solely for the single
+/// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
     "user32.dll",
@@ -20,6 +22,7 @@ const ALLOWED_DLLS: &[&str] = &[
     "setupapi.dll",
     "dwmapi.dll",
     "ntdll.dll",
+    "shell32.dll",
 ];
 const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
 
@@ -97,6 +100,15 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
+/// The only source file that may start a process, and only to ask Windows to
+/// relaunch this same program elevated (the UAC prompt).
+const ELEVATION_FILE: &str = "elevation.rs";
+const SHELL_EXECUTE: &str = "ShellExecute";
+
+fn is_file_named(file: &Path, name: &str) -> bool {
+    file.file_name().is_some_and(|found| found == name)
+}
+
 #[test]
 fn sources_contain_no_network_or_process_launching_code() {
     let mut files = Vec::new();
@@ -107,6 +119,12 @@ fn sources_contain_no_network_or_process_launching_code() {
     for file in files {
         let text = read(&file);
         for token in FORBIDDEN_SOURCE_TOKENS {
+            // The elevation module is exempt from this one token only; every
+            // other token stays forbidden there, and the next test pins what
+            // it may do with it.
+            if *token == SHELL_EXECUTE && is_file_named(&file, ELEVATION_FILE) {
+                continue;
+            }
             if text.contains(token) {
                 violations.push(format!("{} uses `{token}`", file.display()));
             }
@@ -115,8 +133,87 @@ fn sources_contain_no_network_or_process_launching_code() {
     assert!(violations.is_empty(), "forbidden code: {violations:#?}");
 }
 
+fn elevation_source() -> String {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let modules: Vec<_> = files
+        .iter()
+        .filter(|file| is_file_named(file, ELEVATION_FILE))
+        .collect();
+    assert_eq!(
+        modules.len(),
+        1,
+        "expected exactly one {ELEVATION_FILE}: {modules:?}"
+    );
+    read(modules[0])
+}
+
+/// Elevation may start exactly one process: this program itself, with the
+/// `runas` verb and no arguments. Anything broader is a privacy decision that
+/// needs the owner's approval and a note in docs/privacy.md.
+#[test]
+fn the_only_process_started_is_this_program_through_the_uac_prompt() {
+    let text = elevation_source();
+    // Whitespace and rustfmt's trailing commas must not matter.
+    let compact: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+
+    assert_eq!(
+        compact.matches("ShellExecuteW(").count(),
+        1,
+        "{ELEVATION_FILE} must call ShellExecuteW exactly once"
+    );
+    assert_eq!(
+        compact.matches(SHELL_EXECUTE).count(),
+        compact.matches("ShellExecuteW").count(),
+        "no other ShellExecute variant is allowed"
+    );
+    // Exact arguments: no owner window, the `runas` verb, our own path, then no
+    // parameters and no working directory.
+    assert!(
+        compact.contains(
+            "ShellExecuteW(null_mut(),verb.as_ptr(),path.as_ptr(),null(),null(),SW_SHOWNORMAL)"
+        ),
+        "the ShellExecuteW call changed; review what it launches"
+    );
+    assert_eq!(compact.matches("wide(").count(), 1, "one string is encoded");
+    assert!(compact.contains("letverb=wide(\"runas\");"));
+    // The path comes from this executable's own module and nowhere else.
+    assert!(compact.contains("GetModuleFileNameW(null_mut(),"));
+    assert!(!compact.contains("current_exe"));
+    assert!(!compact.contains("env::args"));
+}
+
+/// The Shell API surface is large (it can open documents and URLs), so nothing
+/// but the one reviewed import may use it.
+#[test]
+fn the_only_shell_api_used_is_shell_execute() {
+    const ALLOWED_IMPORT: &str = "use windows_sys::Win32::UI::Shell::ShellExecuteW;";
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+
+    let mut violations = Vec::new();
+    for file in files {
+        for line in read(&file).lines() {
+            if !line.contains("UI::Shell") {
+                continue;
+            }
+            if !(is_file_named(&file, ELEVATION_FILE) && line.trim() == ALLOWED_IMPORT) {
+                violations.push(format!("{}: `{}`", file.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "unreviewed Shell API: {violations:#?}"
+    );
+}
+
 /// APIs that write to the registry or the file system. Only the settings
-/// store may use them, and it saves three user preferences, never readings.
+/// store may use them, and it saves four user preferences, never readings.
 const WRITE_TOKENS: &[&str] = &[
     "RegSetValue",
     "RegSetKeyValue",

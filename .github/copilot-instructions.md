@@ -23,10 +23,15 @@ diagnostics":
 
 - network access of any kind (sockets, HTTP, DNS, update checks, telemetry,
   crash reporting, license checks), or any dependency that brings it in;
-- launching other processes, loading libraries dynamically, or opening URLs;
+- launching other processes, loading libraries dynamically, or opening URLs. The
+  one owner-approved exception is the window's "Run as" setting: a single
+  `ShellExecuteW` call in `src/ui/elevation.rs` that asks Windows (the UAC
+  prompt) to relaunch this same executable elevated, with the `runas` verb, its
+  own path and no arguments. `tests/privacy.rs` pins that call and rejects any
+  other process launch or Shell API use. Never extend it to run anything else;
 - persisting or exporting data beyond what the user explicitly prints. The one
-  owner-approved exception is the window's three display settings (refresh
-  interval, temperature unit, theme), saved by `src/ui/settings_store.rs` under
+  owner-approved exception is the window's four settings (refresh interval,
+  temperature unit, theme, run as), saved by `src/ui/settings_store.rs` under
   `HKEY_CURRENT_USER\Software\Hardware Info`; `tests/privacy.rs` confines every
   registry or file write to that file. Never persist readings or device details.
 
@@ -45,19 +50,21 @@ and the changelog.
 - Keep pure logic (conversion, parsing, formatting, layout decisions) in safe,
   platform-independent modules with unit tests. Confine `unsafe` to thin FFI
   layers (`src/lib/win.rs`, the Windows readers in `src/lib/`, and
-  `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs` and
-  `settings_store.rs`), each block with a
+  `src/ui/window.rs`, `menu_window.rs`, `gdi.rs`, `process.rs`, `elevation.rs`
+  and `settings_store.rs`), each block with a
   `// SAFETY:` comment (enforced by clippy).
 - Source layout: code both executables need (sensor readers, the data model,
   shared presentation logic) goes in `src/lib/`; code only the window needs goes
   in `src/ui/`; code only the terminal tool needs goes in `src/cli/`. The
   window and the terminal tool depend on the library and never on each other.
-- No elevated privileges and no kernel drivers. If a sensor needs them, show the
-  value as unavailable and explain why; do not guess or fabricate readings.
-  Elevation was tested and unlocked no reading (see
-  `docs/sensors.md`), and relaunching elevated would break the no-process-launch
-  rule, so do not add a run-as-administrator option without the owner's approval
-  and evidence that a specific sensor needs it.
+- No kernel drivers, and no reading that needs administrator rights may be
+  guessed. The window asks for administrator rights by default through the
+  "Run as" setting (UAC prompt, applied at the next start), but elevation was
+  tested and unlocks no reading today (see `docs/sensors.md`). If a sensor needs
+  rights it does not have, show the value as unavailable and explain why; do not
+  guess or fabricate readings. Do not load vendor or third-party libraries or
+  DLLs to read more sensors without the owner's explicit approval of the specific
+  library: `tests/privacy.rs` cannot vouch for code it loads.
 - Validate before committing, using the same commands as CI:
 
   ```powershell
