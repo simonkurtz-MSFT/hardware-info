@@ -191,7 +191,8 @@ You can switch between Settings and About with a single click.
   **Private / Shared / Total** (for example `5.4 MB / 15.2 MB / 20.6 MB`), all
   measured in RAM right now: **Private** is memory only this app uses (like Task
   Manager's Memory column), **Shared** is memory other programs can also use,
-  and **Total** is private plus shared. CPU reads "measuring" for the
+  and **Total** is private plus shared. The Private label and its MB value
+  appear in blue when a reading is available. CPU reads "measuring" for the
   first second and after the window is restored from minimized.
 - Sampling pauses while the window is minimized, so an idle window costs almost
   nothing.

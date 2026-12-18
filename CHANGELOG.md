@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The **This app** card uses the theme's blue accent for **Private** and its
+  memory value, without changing the font weight.
 - The minimum supported Rust version (`rust-version`) is now 1.89 (was 1.85),
   because CPU feature detection for AVX-VNNI and AVX-512 and the language
   features the new code uses need it. The pinned toolchain is unchanged at 1.91.0.

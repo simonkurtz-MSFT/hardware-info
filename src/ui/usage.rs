@@ -81,6 +81,23 @@ pub fn format_memory(usage: &ProcessUsage) -> String {
     )
 }
 
+/// Separate the private field from the rest of the first line and any wrapped
+/// text. Keep the slash with the neutral text, not the highlighted field.
+pub fn memory_spans(text: &str, fits: impl Fn(&str) -> bool) -> (&str, &str, &str) {
+    let Some(split) = text.find(" / ") else {
+        return ("", text, "");
+    };
+    if fits(text) {
+        return (&text[..split], &text[split..], "");
+    }
+    // Move the whole total to the next line rather than stranding its unit.
+    let mut end = text.rfind(" / ").unwrap_or(split);
+    while end > split && !fits(&text[..end]) {
+        end = text[..end].rfind(' ').unwrap_or(split);
+    }
+    (&text[..split], &text[split..end], text[end..].trim_start())
+}
+
 /// Working-set explanation for the This app information button.
 pub const MEMORY_NOTE: &str = "Private is RAM used only by this app, like Task Manager's \
      Memory column. Shared is RAM that other apps can also use. Total is private plus shared.";
@@ -199,6 +216,24 @@ mod tests {
             2,
             "only the two readings are missing; privileges are known"
         );
+    }
+
+    #[test]
+    fn only_the_private_label_and_amount_are_accented_even_when_the_row_wraps() {
+        assert_eq!(
+            memory_spans(MEMORY_LABEL, |_| true),
+            ("Private", " / Shared / Total", "")
+        );
+        let value = format_memory(&usage(1234, 2000));
+        assert_eq!(
+            memory_spans(&value, |_| true),
+            ("123.4 MB", " / 76.6 MB / 200.0 MB", "")
+        );
+        assert_eq!(
+            memory_spans(&value, |s| s.len() <= 26),
+            ("123.4 MB", " / 76.6 MB", "/ 200.0 MB")
+        );
+        assert_eq!(memory_spans("n/a", |_| true), ("", "n/a", ""));
     }
 
     #[test]

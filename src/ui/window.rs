@@ -64,7 +64,7 @@ use crate::process::ProcessMeter;
 use crate::settings::{MinimizeTo, Settings};
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
-use crate::usage::{MEMORY_NOTE, ProcessUsage, process_rows};
+use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
     Area, Card, Columns, Heat, Hint, Hints, bar_fraction, centered_origin, format_temperature,
     heat, hint_area,
@@ -1243,6 +1243,12 @@ impl Painter {
         draw_text(self.dc, font, color, text, rect, flags);
     }
 
+    fn line_size(&self, font: HFONT, text: &str) -> RECT {
+        let mut bounds = RECT::default();
+        self.text(font, 0, text, &mut bounds, DT_SINGLELINE | DT_CALCRECT);
+        bounds
+    }
+
     /// Height that `text` needs when wrapped to `width`.
     fn wrapped_height(&self, font: HFONT, text: &str, width: i32) -> i32 {
         let mut rect = RECT {
@@ -1351,6 +1357,28 @@ impl Dashboard<'_> {
         }
     }
 
+    fn memory_field(&self, font: HFONT, color: COLORREF, text: &str, mut bounds: RECT) {
+        let p = self.painter;
+        if bounds.bottom <= 0 || bounds.top >= p.visible_height {
+            return;
+        }
+        let (private, rest, wrapped) = memory_spans(text, |line| {
+            p.line_size(font, line).right <= bounds.right - bounds.left
+        });
+        // The label column fits its text exactly; values align to the card's right edge.
+        let mut first = RECT {
+            right: bounds.right - p.line_size(font, rest).right,
+            ..bounds
+        };
+        let flags = DT_SINGLELINE | DT_RIGHT;
+        p.text(font, self.palette.accent, private, &mut first, flags);
+        p.text(font, color, rest, &mut bounds, flags);
+        if !wrapped.is_empty() {
+            bounds.top += p.line_size(font, private).bottom;
+            p.text(font, color, wrapped, &mut bounds, DT_WORDBREAK | DT_RIGHT);
+        }
+    }
+
     fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> RECT {
         let dpi = self.dpi;
         let s = |v| scale(v, dpi);
@@ -1363,17 +1391,7 @@ impl Dashboard<'_> {
         };
         let label_width = match card {
             Card::System => s(100),
-            Card::App => {
-                let mut label = RECT::default();
-                p.text(
-                    font,
-                    0,
-                    crate::usage::MEMORY_LABEL,
-                    &mut label,
-                    DT_SINGLELINE | DT_CALCRECT,
-                );
-                label.right + s(6)
-            }
+            Card::App => p.line_size(font, MEMORY_LABEL).right + s(6),
             _ => s(124),
         };
         let heights: Vec<_> = rows
@@ -1397,6 +1415,12 @@ impl Dashboard<'_> {
                 right: body.right,
                 ..label
             };
+            top += height;
+            if card == Card::App && row.label == MEMORY_LABEL && !row.missing {
+                self.memory_field(font, self.palette.muted, row.label, label);
+                self.memory_field(font, self.palette.text, &row.value, value);
+                continue;
+            }
             p.text(
                 font,
                 self.palette.muted,
@@ -1411,7 +1435,6 @@ impl Dashboard<'_> {
             };
             let align = if card == Card::App { DT_RIGHT } else { 0 };
             p.text(font, color, &row.value, &mut value, DT_WORDBREAK | align);
-            top += height;
         }
         body
     }
