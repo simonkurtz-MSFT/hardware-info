@@ -66,8 +66,8 @@ use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
-    Area, Card, Columns, Heat, Hint, Hints, bar_fraction, centered_origin, format_temperature,
-    heat, hint_area,
+    Area, Card, Columns, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
+    format_temperature, heat, hint_area, scroll_limit,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -78,7 +78,7 @@ const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
 /// this size and then fitted to its content, see `initial_placement`.
-const START_WIDTH: i32 = 980;
+const START_WIDTH: i32 = 1080;
 const START_HEIGHT: i32 = 760;
 const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
@@ -236,7 +236,7 @@ struct App {
     /// sample that changed only those skip a redraw while they are scrolled
     /// out of view.
     live_span: Cell<(i32, i32)>,
-    /// `(content height, page height, position)` last given to the scroll bar.
+    /// `(scroll limit, page height, position)` last given to the scroll bar.
     scrollbar: (i32, i32, i32),
     /// The open drop-down, or null. Cleared when it reports closing.
     menu_popup: HWND,
@@ -254,6 +254,14 @@ struct App {
 impl App {
     fn palette(&self) -> &'static Palette {
         if self.dark { &DARK } else { &LIGHT }
+    }
+
+    fn page_height(&self, height: i32) -> i32 {
+        (height - scale(menu::BAR_HEIGHT, self.dpi)).max(1)
+    }
+
+    fn scroll_limit(&self, height: i32) -> i32 {
+        scroll_limit(self.content_height, height, scale(MARGIN, self.dpi))
     }
 
     fn rebuild_resources(&mut self) {
@@ -731,7 +739,7 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
             content = measure_content(app, actual_width);
         }
     }
-    let client_height = content.clamp(min_client, max_client);
+    let client_height = (content + scale(MARGIN, dpi)).clamp(min_client, max_client);
     let height = client_height + extra_height;
     let work_area = Area {
         left: work.left,
@@ -747,7 +755,10 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
 /// Kept separate from [`apply_scrollbar`] because applying it can send
 /// messages straight back to the window procedure.
 fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
-    let state = (app.content_height, client_height(hwnd), app.scroll);
+    let height = client_height(hwnd);
+    let page = app.page_height(height);
+    let limit = app.scroll_limit(height);
+    let state = (limit, page, app.scroll);
     if state == app.scrollbar {
         return None;
     }
@@ -756,9 +767,9 @@ fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
         cbSize: size_of::<SCROLLINFO>() as u32,
         fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
         nMin: 0,
-        nMax: (state.0 - 1).max(0),
-        nPage: state.1.max(0) as u32,
-        nPos: state.2,
+        nMax: limit + page - 1,
+        nPage: page as u32,
+        nPos: app.scroll,
         nTrackPos: 0,
     })
 }
@@ -1040,7 +1051,7 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_VSCROLL => {
-            let page = client_height(hwnd) * 9 / 10;
+            let page = app.page_height(client_height(hwnd)) * 9 / 10;
             let line = scale(48, app.dpi);
             let target = match (wparam & 0xFFFF) as _ {
                 SB_LINEUP => app.scroll - line,
@@ -1072,7 +1083,7 @@ unsafe extern "system" fn window_proc(
                 }
                 return 0;
             }
-            let page = client_height(hwnd) * 9 / 10;
+            let page = app.page_height(client_height(hwnd)) * 9 / 10;
             let line = scale(48, app.dpi);
             match wparam as u16 {
                 VK_TAB => {
@@ -1154,8 +1165,7 @@ fn client_height(hwnd: HWND) -> i32 {
 }
 
 fn clamp_scroll(hwnd: HWND, app: &mut App) {
-    let max = (app.content_height - client_height(hwnd)).max(0);
-    app.scroll = app.scroll.clamp(0, max);
+    app.scroll = app.scroll.clamp(0, app.scroll_limit(client_height(hwnd)));
 }
 
 /// Whether any part of the cards that show live readings is on screen.
@@ -1505,7 +1515,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     unsafe { SetBkMode(dc, TRANSPARENT as i32) };
     painter.fill(&client, resources.background);
 
-    let margin = s(16);
+    let margin = s(MARGIN);
     let left = margin;
     let right = (client.right - margin).max(left + s(100));
     let bar_height = s(menu::BAR_HEIGHT);
@@ -1689,10 +1699,9 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         &process_rows(app.process.as_ref(), app.elevated),
         app.process.is_some().then_some(MEMORY_NOTE),
     );
-    let mut y = board.columns.footer_top();
-
-    // Warnings and footer.
+    let mut y = board.columns.bottom();
     for warning in &app.snapshot.warnings {
+        y += s(8);
         let message = format!("Warning: {warning}");
         let height = painter.wrapped_height(resources.small, &message, right - left);
         let mut rect = RECT {
@@ -1708,27 +1717,8 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             &mut rect,
             DT_WORDBREAK,
         );
-        y += height + s(8);
+        y += height;
     }
-    let footer = format!(
-        "Reads this PC's sensors locally. Nothing is sent anywhere. {}",
-        app.settings.refresh.footer_text()
-    );
-    let footer_height = painter.wrapped_height(resources.small, &footer, right - left);
-    let mut rect = RECT {
-        left,
-        top: y,
-        right,
-        bottom: y + footer_height,
-    };
-    painter.text(
-        resources.small,
-        palette.muted,
-        &footer,
-        &mut rect,
-        DT_WORDBREAK,
-    );
-    y += footer_height + margin;
 
     board.popup(client);
     draw_menu_bar(&painter, resources, palette, app, client.right);

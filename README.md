@@ -168,10 +168,11 @@ You can switch between Settings and About with a single click.
   promise. The version, developer, repository and license come from the package
   manifest, so they always match the build. The GitHub address is shown as text
   only: the program never opens links, so copy it by hand into a browser.
-- It opens tall enough to show as much as fits, up to 90% of the screen's usable
-  height, and centered on the primary screen (moved only as far as needed to stay
-  clear of the taskbar). If the content is taller than the window, a scrollbar
-  appears. Scroll with it, the mouse wheel, arrow keys, Page Up/Down, Home or End.
+- The window opens centered on the primary display, clear of the taskbar. The
+  dashboard defaults to 1,080 logical pixels wide (less on smaller screens) and
+  the window uses up to 90% of the available height. A vertical scrollbar
+  appears only when cards or sensor warnings extend below the window. Scroll
+  with it, the mouse wheel, arrow keys, Page Up/Down, Home or End.
 - The **Processor**, **Memory** and **Mainboard and BIOS** cards show the kind of
   detail a system-information tool shows. Cores, caches and instruction sets come
   from Windows' processor topology and CPU feature checks. Installed memory and

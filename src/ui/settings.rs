@@ -31,15 +31,6 @@ impl RefreshInterval {
             Self::FiveSeconds => "Every 5 seconds",
         }
     }
-
-    /// The sentence shown at the bottom of the window.
-    pub fn footer_text(self) -> &'static str {
-        match self {
-            Self::OneSecond => "Refreshes every second.",
-            Self::TwoSeconds => "Refreshes every 2 seconds.",
-            Self::FiveSeconds => "Refreshes every 5 seconds.",
-        }
-    }
 }
 
 /// The unit temperatures are shown in. Readings, color coding and the bars
@@ -385,17 +376,5 @@ mod tests {
         assert!(!Theme::System.is_dark(false));
         assert!(!Theme::Light.is_dark(true));
         assert!(Theme::Dark.is_dark(false));
-    }
-
-    #[test]
-    fn footer_names_the_chosen_interval() {
-        assert_eq!(
-            RefreshInterval::OneSecond.footer_text(),
-            "Refreshes every second."
-        );
-        assert_eq!(
-            RefreshInterval::FiveSeconds.footer_text(),
-            "Refreshes every 5 seconds."
-        );
     }
 }

@@ -129,7 +129,6 @@ pub fn about_entries() -> Vec<Entry> {
         Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
         Entry::Separator,
         Entry::Heading("Privacy"),
-        Entry::Text("Reads this PC's sensors locally."),
         Entry::Text("Nothing is sent anywhere."),
     ]
 }

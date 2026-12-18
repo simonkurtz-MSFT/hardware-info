@@ -19,6 +19,18 @@ impl Area {
     }
 }
 
+pub const MARGIN: i32 = 16;
+
+/// Leave room below the last card or warning when scrolling, but never
+/// introduce a scrollbar just to reveal empty space.
+pub fn scroll_limit(bottom: i32, viewport: i32, margin: i32) -> i32 {
+    if bottom <= viewport {
+        0
+    } else {
+        bottom - viewport + margin
+    }
+}
+
 /// Card stacks share a scrollbar. On narrow screens both stacks use the same cursor.
 pub struct Columns {
     pub width: i32,
@@ -30,7 +42,7 @@ pub struct Columns {
 
 impl Columns {
     pub fn new(width: i32, top: i32, scale: impl Fn(i32) -> i32) -> Self {
-        let left = scale(16);
+        let left = scale(MARGIN);
         let gap = scale(12);
         let available = (width - 2 * left).max(1);
         let split = available >= 2 * scale(380) + gap;
@@ -66,8 +78,8 @@ impl Columns {
         }
     }
 
-    pub fn footer_top(&self) -> i32 {
-        self.next[0].max(self.next[1])
+    pub fn bottom(&self) -> i32 {
+        self.next[0].max(self.next[1]) - self.gap
     }
 }
 
@@ -258,13 +270,24 @@ mod tests {
                     assert_eq!(sensors.top, cpu.top);
                     assert!(cpu.left > sensors.right);
                     assert_eq!(app.left, cpu.left);
-                    assert_eq!(columns.footer_top(), sensors.bottom + scale(12));
+                    assert_eq!(columns.bottom(), sensors.bottom);
                 } else {
                     assert!(cpu.top > sensors.bottom);
                     assert_eq!(sensors.left, cpu.left);
-                    assert_eq!(columns.footer_top(), app.bottom + scale(12));
+                    assert_eq!(columns.bottom(), app.bottom);
                 }
                 assert!(app.top > cpu.bottom);
+            }
+        }
+    }
+
+    #[test]
+    fn only_clipped_content_requires_scrolling() {
+        for margin in [16, 20, 32] {
+            assert_eq!(scroll_limit(997, 1000, margin), 0);
+            assert_eq!(scroll_limit(1000, 1000, margin), 0);
+            for bottom in [1001, 2800] {
+                assert_eq!(bottom - scroll_limit(bottom, 1000, margin), 1000 - margin);
             }
         }
     }

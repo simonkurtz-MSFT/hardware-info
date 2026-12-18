@@ -136,8 +136,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the terminal tool share, `src/ui/` for the window and `src/cli/` for the
   terminal tool, which can no longer depend on each other. Behavior, binary
   sizes and the privacy allowlists are unchanged.
-- The window opens taller, up to 90% of the screen's usable height and centered,
-  and shows a native scrollbar when the content is taller than that.
+- The centered dashboard now defaults to 1,080 logical pixels wide and the
+  window uses up to 90% of the screen's usable height. The privacy and refresh
+  footer is gone; About retains the privacy promise and Settings shows the
+  refresh interval.
 - The window no longer repeats the "Hardware Info" title inside its content (it
   stays in the title bar) and no longer shows a "Hottest" summary beside
   Temperatures. The terminal tool keeps its one-line "Hottest" summary.
@@ -162,6 +164,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The dashboard no longer shows a nearly immovable scrollbar when only the
+  blank margin below the last card or warning extends past the window.
 - A window hidden in the system tray returns to the taskbar, still minimized,
   if Explorer cannot register its icon again. Settings points to the hidden
   icons arrow by the main display's clock, and the icon is sized for that display.
