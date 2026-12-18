@@ -4,6 +4,28 @@ Hardware Info is designed so that nothing it reads can leave your computer.
 This page states the guarantees, how they are enforced, and how to check them
 yourself without trusting this document.
 
+## Author website: approved browser handoff
+
+The owner explicitly approved one fixed external website link in About:
+`https://www.simondoescloud.com`. Only clicking that URL or activating it with
+Enter or Space asks Windows to open the default browser. Opening About, starting
+the app, sampling and changing settings never open it. There is no background
+request or destination probe, and no query, fragment, arguments, hardware
+readings, device details or settings are passed to the browser.
+
+The browser makes its own request. The website can see the public IP address,
+request time and normal browser request metadata; the browser may also use its
+own cookies. The app cannot control the browser's subsequent behavior. This
+permission does not enable networking in the app, telemetry, release checks or
+any other URL. The CLI and shared library remain offline.
+
+The separate `ShellExecuteW` call in `src/ui/github_links.rs` uses only `open`,
+the fixed HTTPS destination and no arguments or working directory. Failure is
+shown in a dialog rather than silently ignored. The source guard permits this
+one file and pins its destination, arguments and command activation path.
+No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already
+used by elevation and the tray. The source repository address stays plain text.
+
 ## Approved exception for a future version
 
 **Not implemented in the current build.** The [repository instructions](../.github/copilot-instructions.md#github-release-check-and-links)
@@ -26,11 +48,11 @@ The current build provides the following guarantees:
 - **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
   reporting, accounts or licensing. The program does not even link a networking
   library.
-- **No other processes or code loading, with one narrow exception.** It never
-  opens URLs, runs other programs or loads libraries at run time. The only
-  process it ever starts is **itself**, elevated, when the Run as setting asks for
-  administrator rights (see [Administrator elevation](#administrator-elevation)).
-  The About menu therefore shows the GitHub address as plain text, not a link.
+- **No code loading; two narrow launch exceptions.** It never loads libraries
+  at run time. It may start **itself**, elevated, when the Run as setting asks for
+  administrator rights (see [Administrator elevation](#administrator-elevation)),
+  or explicitly hand the fixed author website to the default browser as described
+  above. No other program, document or URL may be launched.
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
   your five settings (see [What it writes](#what-it-writes)). No files are
@@ -91,8 +113,8 @@ a unique ID, none of which this program wants. The rules:
 ## Administrator elevation
 
 The **Settings > Run as** choice (Administrator by default, applied at the next
-start) is the one exception to "never starts another process", approved by the
-owner for the sake of future sensor access that needs administrator rights. When
+start) is the self-relaunch exception, approved by the owner for the sake of
+future sensor access that needs administrator rights. When
 it is Administrator and the window is not already elevated, startup does exactly
 this, in `src/ui/elevation.rs`:
 
@@ -102,8 +124,8 @@ this, in `src/ui/elevation.rs`:
    of this same program starts and the first copy exits. If you decline, the
    first copy keeps running with the rights it has.
 
-Nothing else is launched, no URL or document is opened, no library or driver is
-loaded, and nothing is sent anywhere. The relaunch is skipped when the window is
+This elevation path launches nothing else, opens no URL or document, loads no
+library or driver, and sends nothing anywhere. The relaunch is skipped when the window is
 already elevated (which also prevents a loop) and when Windows will not say
 whether it is. This is also why `shell32.dll` appears in the import list below.
 Choosing **Standard user** removes the prompt entirely. As a standard user,
@@ -182,10 +204,12 @@ terminal tool ignores them and reads and writes nothing.
    `windows-link`.
 2. `Cargo.toml` enables a `windows-sys` feature for networking or cryptography.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading
-   API. The single exception is the one `ShellExecuteW` call in
-   `src/ui/elevation.rs`, which a second test pins: exactly one call, the
+   API. One exception is the `ShellExecuteW` call in
+   `src/ui/elevation.rs`, which a separate test pins: exactly one call, the
    `runas` verb, the program's own path from `GetModuleFileNameW` and no
-   arguments. The only other use of the Shell API allowed is the fixed list of
+   arguments. Another pinned call in `src/ui/github_links.rs` may open only the
+   fixed author website with `open`, no arguments and explicit command activation.
+   The only other use of the Shell API allowed is the fixed list of
    names `src/ui/tray.rs` imports (add, set the version of and delete one
    notification-area icon); a third test pins that list, the four
    `Shell_NotifyIconW` calls, the tooltip and the absence of balloon
@@ -193,8 +217,8 @@ terminal tool ignores them and reads and writes nothing.
    call for the taskbar-created message. Any other use of the Shell API,
    anywhere, fails.
 4. Either built executable imports any DLL outside a short allowlist of core
-   Windows libraries (which now includes `shell32.dll`, for the elevation
-   relaunch and the tray icon). A
+   Windows libraries (which includes `shell32.dll`, for the elevation
+   relaunch, tray icon and explicit author-website handoff). A
    network library such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` is
    therefore rejected even if the source scan missed it.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
@@ -222,6 +246,8 @@ extra field read to the parser; both failed as intended. The tray guards were
 exercised by importing a balloon-notification flag in `tray.rs`, importing a
 Shell name in `window.rs` and adding a second message-filter call; all three
 failed as intended.
+The author-website guard was exercised by adding an unapproved query to the
+fixed destination; it failed as intended, without launching a browser.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's
 explicit approval, a note on this page and a changelog entry.
@@ -244,7 +270,7 @@ dumpbin /imports target\release\hardware-info.exe
 ```
 
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
-`ntdll`, `shell32` (the elevation relaunch and the tray icon) and `api-ms-win-core-*`.
+`ntdll`, `shell32` (elevation, tray and the author-website handoff) and `api-ms-win-core-*`.
 
 See exactly what the program has saved (nothing until you change a setting, and
 nothing at all after **Settings > Reset to defaults**):
@@ -261,7 +287,8 @@ New-NetFirewallRule -DisplayName "Block Hardware Info" -Direction Outbound `
   -Program "C:\path\to\hardware-info.exe" -Action Block
 ```
 
-The app behaves identically with the rule in place.
+The app behaves identically with the rule in place. Opening the author website
+hands it to a separate browser process, which this firewall rule does not block.
 
 ## What these checks do not prove
 

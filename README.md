@@ -10,7 +10,9 @@ BIOS. It appears in a small window or as text/JSON in a terminal. It is built fo
 x64 and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
 
 **It never touches the network.** There is no telemetry, no update check, no
-account and no cloud. Everything is read locally and shown on screen.
+account and no cloud. Everything is read locally and shown on screen. Selecting
+the author's website in About explicitly opens your browser; the browser makes
+its own request, without any hardware readings or device details from the app.
 
 ## Why use it
 
@@ -148,8 +150,9 @@ You can switch between Settings and About with a single click.
 - **Run as** applies at the next start. With Administrator (the default) the
   window asks Windows to start a copy of itself elevated through the standard UAC
   prompt and then exits; if you decline the prompt it keeps running as it is.
-  The "This app" card shows which rights it has. Elevation is the only time the
-  app starts another process, and the process it starts is itself; see
+  The   "This app" card shows which rights it has. Apart from explicitly opening the
+  author's website in your browser, the only process the app starts is itself
+  for elevation; see
   [Privacy](docs/privacy.md#administrator-elevation).
 - **Minimize to** (Taskbar by default) chooses where the window goes when you
   minimize it. With **System tray** it leaves the taskbar and a small icon (a
@@ -172,8 +175,12 @@ You can switch between Settings and About with a single click.
 - **About** (click it, or press F1 or Alt+A) names the program and its version,
   its developer, where the source is on GitHub, its license and the privacy
   promise. The version, developer, repository and license come from the package
-  manifest, so they always match the build. The GitHub address is shown as text
-  only: the program never opens links, so copy it by hand into a browser.
+  manifest, so they always match the build. **Author's website (opens browser)**
+  links to exactly `https://www.simondoescloud.com`: click the URL, or open About
+  with the keyboard and press Enter or Space. Merely opening About does not open
+  the browser. The website can see your public IP address and normal browser
+  request metadata, and the browser may use its own cookies. No readings, device
+  details or settings are passed to it. The GitHub address remains plain text.
 - The window opens centered on the primary display, clear of the taskbar. The
   dashboard defaults to 1,080 logical pixels wide (less on smaller screens) and
   the window uses up to 90% of the available height. A vertical scrollbar
@@ -213,6 +220,10 @@ mouse messages on hidden windows, not a physical mouse. The window measurements
 and screenshots described below predate this layout. ARM64 was cross-built,
 not run.
 
+The About-menu interaction observations below predate the author website link.
+The new link's selection and fixed destination are covered by unit and privacy
+tests; a live browser launch has not been exercised.
+
 | Area                                         | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | x64, Windows 11                              | Built, unit/integration tested, and run on one machine: thermal zones listed, CPU, GPU and NPU named, window rendered, 0 TCP/UDP endpoints, about 5.4 MB private memory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -249,7 +260,7 @@ cargo test --locked
 The window and the terminal tool each depend on the library and never on each
 other. Pure logic has unit tests beside it; `unsafe` is confined to the thin
 Windows layers (`win.rs`, the sensor and hardware readers, `window.rs`, `menu_window.rs`,
-`gdi.rs`, `process.rs`, `elevation.rs`, `tray.rs` and `settings_store.rs`), each block with a
+`gdi.rs`, `process.rs`, `elevation.rs`, `tray.rs`, `github_links.rs` and `settings_store.rs`), each block with a
 `SAFETY` comment.
 
 The dashboard icons are original SVGs in `src/ui/icons/`. `build.rs` accepts
@@ -264,6 +275,12 @@ in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes a
 recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the shared
 [simonkurtz-MSFT/best-practices](https://github.com/simonkurtz-MSFT/best-practices)
 reference (a private collection; linking to it is permitted).
+For the author-link change, `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` were reviewed at collection commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. They inform `src/ui/menu.rs`,
+`src/ui/github_links.rs`, `src/ui/window.rs` and `tests/privacy.rs`: existing Rust
+unit tests and explicitly approved source-level privacy pins are retained rather
+than adopting new tooling or copying assets.
 
 ## License
 

@@ -13,7 +13,8 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
 /// `shell32.dll` was added, with the owner's approval, for the single
 /// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt, and is
-/// also used by `tray.rs` to show one notification-area icon.
+/// also used by `tray.rs` to show one notification-area icon and by
+/// `github_links.rs` for the explicitly activated, fixed author website.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
     "user32.dll",
@@ -101,13 +102,20 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
-/// The only source file that may start a process, and only to ask Windows to
+/// The source file that may start this program, and only to ask Windows to
 /// relaunch this same program elevated (the UAC prompt).
 const ELEVATION_FILE: &str = "elevation.rs";
 const SHELL_EXECUTE: &str = "ShellExecute";
 
 fn is_file_named(file: &Path, name: &str) -> bool {
     file.file_name().is_some_and(|found| found == name)
+}
+
+fn is_browser_handoff(file: &Path) -> bool {
+    file == manifest_dir()
+        .join("src")
+        .join("ui")
+        .join("github_links.rs")
 }
 
 #[test]
@@ -120,10 +128,11 @@ fn sources_contain_no_network_or_process_launching_code() {
     for file in files {
         let text = read(&file);
         for token in FORBIDDEN_SOURCE_TOKENS {
-            // The elevation module is exempt from this one token only; every
-            // other token stays forbidden there, and the next test pins what
-            // it may do with it.
-            if *token == SHELL_EXECUTE && is_file_named(&file, ELEVATION_FILE) {
+            // Each exception is pinned separately below; every other token
+            // remains forbidden in these files.
+            if *token == SHELL_EXECUTE
+                && (is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file))
+            {
                 continue;
             }
             if text.contains(token) {
@@ -195,7 +204,7 @@ fn elevation_source() -> String {
 /// `runas` verb and no arguments. Anything broader is a privacy decision that
 /// needs the owner's approval and a note in docs/privacy.md.
 #[test]
-fn the_only_process_started_is_this_program_through_the_uac_prompt() {
+fn elevation_only_starts_this_program_through_the_uac_prompt() {
     let text = elevation_source();
     // Whitespace and rustfmt's trailing commas must not matter.
     let compact: String = text
@@ -231,9 +240,8 @@ fn the_only_process_started_is_this_program_through_the_uac_prompt() {
 }
 
 /// The Shell API surface is large (it can open documents and URLs), so only
-/// two reviewed uses of it exist: the single launch in `elevation.rs`, and the
-/// handful of names `tray.rs` needs to draw one notification-area icon. Any
-/// other file, or any other name, fails.
+/// reviewed uses exist: elevation, the fixed author website, and the handful
+/// of names `tray.rs` needs to draw one notification-area icon.
 #[test]
 fn only_reviewed_shell_apis_are_used() {
     const ALLOWED_IMPORT: &str = "use windows_sys::Win32::UI::Shell::ShellExecuteW;";
@@ -267,7 +275,9 @@ fn only_reviewed_shell_apis_are_used() {
             if !line.contains("UI::Shell") {
                 continue;
             }
-            if !(is_file_named(&file, ELEVATION_FILE) && line.trim() == ALLOWED_IMPORT) {
+            if !((is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file))
+                && line.trim() == ALLOWED_IMPORT)
+            {
                 violations.push(format!("{}: `{}`", file.display(), line.trim()));
             }
         }
@@ -276,6 +286,47 @@ fn only_reviewed_shell_apis_are_used() {
         violations.is_empty(),
         "unreviewed Shell API: {violations:#?}"
     );
+}
+
+#[test]
+fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
+    let root = manifest_dir();
+    let text = read(&root.join("src").join("ui").join("github_links.rs"));
+    let compact = text
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 1);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 2);
+    assert_eq!(compact.matches("UI::Shell").count(), 1);
+    assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("letverb=wide(\"open\");"));
+    assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
+    assert_eq!(compact.matches("wide(").count(), 2);
+    assert!(compact.contains(
+        "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
+    ));
+    assert!(compact.contains("ifresult>32{Ok(())}else{Err(result)}"));
+
+    let menu = read(&root.join("src").join("ui").join("menu.rs"));
+    assert!(
+        menu.contains("pub const AUTHOR_WEBSITE_URL: &str = \"https://www.simondoescloud.com\";")
+    );
+    let mut files = Vec::new();
+    rust_sources(&root.join("src"), &mut files);
+    for file in files {
+        let text = read(&file);
+        let calls = text.matches("open_author_website(").count();
+        let window = file == root.join("src").join("ui").join("window.rs");
+        assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
+        if window {
+            let compact = text.split_whitespace().collect::<String>();
+            assert!(compact.contains(concat!(
+                "ifmessage==WM_COMMAND&&wparam==menu::ID_AUTHOR_WEBSITEasusize&&lparam==0{",
+                "ifletErr(code)=crate::github_links::open_author_website(hwnd)"
+            )));
+        }
+    }
 }
 
 /// The only source file that may talk to the notification area, and the only

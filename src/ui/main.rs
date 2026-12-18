@@ -17,6 +17,8 @@ mod elevation;
 #[cfg(windows)]
 mod gdi;
 #[cfg(windows)]
+mod github_links;
+#[cfg(windows)]
 mod menu_window;
 #[cfg(windows)]
 mod process;
