@@ -260,12 +260,22 @@ fn privilege_handoff_starts_and_verifies_only_this_executable() {
     // The standard-user launch is bound to the shell's non-elevated token and
     // the same executable path; neither a caller-supplied path nor credentials
     // can become a launch target.
-    assert!(compact.contains("ifprofile.is_elevated()!=Some(false){returnErr(5);}"));
+    assert!(compact.contains("handoff::validate_standard_token(profile.is_elevated())?;"));
     assert!(compact.contains("CreateProcessWithTokenW(profile.primary_handle(),0,"));
-    assert!(compact.contains("path.as_ptr(),command_line.as_ptr().cast_mut(),0,null(),null(),"));
+    assert!(compact.contains("path.as_ptr(),command_line.as_mut_ptr(),0,null(),null(),"));
     assert!(
-        compact.contains("letcommand_line=wide(&format!(\"\\\"{path_text}\\\"{arguments}\"));")
+        compact.contains("letmutcommand_line=wide(&format!(\"\\\"{path_text}\\\"{arguments}\"));")
     );
+    assert!(compact.contains("letstartup=standard_startup_info();"));
+    assert!(!compact.contains("startup.lpDesktop="));
+    let handoff = read(&manifest_dir().join("src").join("ui").join("handoff.rs"));
+    let handoff = handoff
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert!(handoff.contains(
+        "matchelevated{Some(false)=>Ok(()),Some(true)=>Err(HandoffError::StandardTokenElevated),None=>Err(HandoffError::StandardTokenUnknown),}"
+    ));
     let window = read(&manifest_dir().join("src").join("ui").join("window.rs"));
     let window = window.split_whitespace().collect::<String>();
     assert!(window.contains("letarguments=handoff::arguments(request);"));

@@ -14,3 +14,10 @@ fn current_profile_tokens_can_be_duplicated_for_the_handoff_worker() {
         .expect("token handles can be duplicated");
     assert_eq!(profile.is_elevated(), duplicate.is_elevated());
 }
+
+#[test]
+fn standard_launch_inherits_the_callers_desktop() {
+    let startup = standard_startup_info();
+    assert_eq!(startup.cb as usize, size_of::<STARTUPINFOW>());
+    assert!(startup.lpDesktop.is_null());
+}

@@ -850,17 +850,18 @@ impl HandoffPlatform for WindowsHandoff {
         request: HandoffRequest,
     ) -> Result<Self::Child, HandoffError> {
         let arguments = handoff::arguments(request);
-        let result = match target {
-            RunAs::Administrator => elevation::start_elevated(self.owner, &arguments),
-            RunAs::StandardUser => elevation::start_standard_user(&self.profile, &arguments),
-        };
-        result.map_err(|error| {
-            if error == 1223 {
-                HandoffError::Cancelled
-            } else {
-                HandoffError::LaunchFailed(error)
+        match target {
+            RunAs::Administrator => {
+                elevation::start_elevated(self.owner, &arguments).map_err(|error| {
+                    if error == 1223 {
+                        HandoffError::Cancelled
+                    } else {
+                        HandoffError::LaunchFailed(error)
+                    }
+                })
             }
-        })
+            RunAs::StandardUser => elevation::start_standard_user(&self.profile, &arguments),
+        }
     }
 
     fn wait_until_ready(

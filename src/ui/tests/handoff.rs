@@ -132,7 +132,13 @@ fn successful_transitions_finish_only_after_ready_and_commit() {
 #[test]
 fn launch_failures_do_not_wait_commit_abort_or_finish() {
     for target in RunAs::ALL {
-        for cause in [HandoffError::Cancelled, HandoffError::LaunchFailed(5)] {
+        for cause in [
+            HandoffError::Cancelled,
+            HandoffError::LaunchFailed(5),
+            HandoffError::StandardTokenElevated,
+            HandoffError::StandardTokenUnknown,
+            HandoffError::StandardLaunchFailed(5),
+        ] {
             let request = request(target, false);
             let mut platform = FakePlatform {
                 launch_result: Some(Err(cause)),
@@ -145,6 +151,19 @@ fn launch_failures_do_not_wait_commit_abort_or_finish() {
             assert_eq!(platform.events, [Event::Launch(target, request)]);
         }
     }
+}
+
+#[test]
+fn standard_launch_requires_a_known_unelevated_shell_token() {
+    assert_eq!(validate_standard_token(Some(false)), Ok(()));
+    assert_eq!(
+        validate_standard_token(Some(true)),
+        Err(HandoffError::StandardTokenElevated)
+    );
+    assert_eq!(
+        validate_standard_token(None),
+        Err(HandoffError::StandardTokenUnknown)
+    );
 }
 
 #[test]
@@ -240,6 +259,9 @@ fn handoff_failures_survive_the_window_message_boundary() {
         HandoffError::ProcessCheckFailed(u32::MAX),
         HandoffError::WorkerStartFailed(8),
         HandoffError::UnexpectedResult(254),
+        HandoffError::StandardTokenElevated,
+        HandoffError::StandardTokenUnknown,
+        HandoffError::StandardLaunchFailed(u32::MAX),
     ] {
         for rollback_error in [None, Some(0), Some(u32::MAX)] {
             for cleanup_error in [
@@ -311,6 +333,15 @@ fn each_failure_message_identifies_the_failure_and_a_next_step() {
         ),
         (HandoffError::WorkerStartFailed(234), "error 234"),
         (HandoffError::UnexpectedResult(254), "status 254"),
+        (
+            HandoffError::StandardTokenElevated,
+            "shell is running elevated",
+        ),
+        (HandoffError::StandardTokenUnknown, "could not determine"),
+        (
+            HandoffError::StandardLaunchFailed(5),
+            "user token (error 5)",
+        ),
     ] {
         let message = failure_message(
             RunAs::Administrator,

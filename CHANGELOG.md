@@ -196,6 +196,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Standard-user restarts now inherit the caller's desktop so Windows can grant
+  the interactive user access. Token verification failures are distinguished
+  from Windows launch errors. The reported error 5 still needs live retesting.
 - The dashboard no longer shows a nearly immovable scrollbar when only the
   blank margin below the last card or warning extends past the window.
 - If Windows hides the tray icon, launching Hardware Info again with the same

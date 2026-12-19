@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use hardware_info::win::wide;
 
-use crate::handoff::ChildCleanup;
+use crate::handoff::{self, ChildCleanup, HandoffError};
 
 const MAX_PATH_UNITS: usize = 32_768;
 const ERROR_CANCELLED: u32 = 1223;
@@ -338,21 +338,18 @@ pub fn start_elevated(owner: usize, arguments: &str) -> Result<ChildProcess, u32
 /// Starts this executable with the interactive shell token, which is not
 /// elevated. The command line is built from this executable's path and
 /// validated numeric settings only.
-pub fn start_standard_user(profile: &UserProfile, arguments: &str) -> Result<ChildProcess, u32> {
-    if profile.is_elevated() != Some(false) {
-        return Err(5);
-    }
+pub fn start_standard_user(
+    profile: &UserProfile,
+    arguments: &str,
+) -> Result<ChildProcess, HandoffError> {
+    handoff::validate_standard_token(profile.is_elevated())?;
     let Some(path) = own_path() else {
         // SAFETY: own_path returns None after a failed GetModuleFileNameW call.
-        return Err(unsafe { GetLastError() });
+        return Err(HandoffError::LaunchFailed(unsafe { GetLastError() }));
     };
     let path_text = String::from_utf16_lossy(&path[..path.len().saturating_sub(1)]);
-    let command_line = wide(&format!("\"{path_text}\" {arguments}"));
-    let desktop = wide("winsta0\\default");
-    // SAFETY: this Windows structure is plain data initialized before use.
-    let mut startup: STARTUPINFOW = unsafe { zeroed() };
-    startup.cb = size_of::<STARTUPINFOW>() as u32;
-    startup.lpDesktop = desktop.as_ptr().cast_mut();
+    let mut command_line = wide(&format!("\"{path_text}\" {arguments}"));
+    let startup = standard_startup_info();
     // SAFETY: this Windows structure is plain data and the API fills its handles.
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
     // SAFETY: the primary token is the interactive shell's, the executable
@@ -363,7 +360,7 @@ pub fn start_standard_user(profile: &UserProfile, arguments: &str) -> Result<Chi
             profile.primary_handle(),
             0,
             path.as_ptr(),
-            command_line.as_ptr().cast_mut(),
+            command_line.as_mut_ptr(),
             0,
             null(),
             null(),
@@ -373,17 +370,28 @@ pub fn start_standard_user(profile: &UserProfile, arguments: &str) -> Result<Chi
     };
     if ok == 0 {
         // SAFETY: CreateProcessWithTokenW just failed on this thread.
-        return Err(unsafe { GetLastError() });
+        return Err(HandoffError::StandardLaunchFailed(unsafe {
+            GetLastError()
+        }));
     }
     // SAFETY: CreateProcessWithTokenW returned this owned thread handle.
     unsafe { CloseHandle(process_info.hThread) };
     let Some(process) = OwnedHandle::new(process_info.hProcess) else {
-        return Err(6);
+        return Err(HandoffError::StandardLaunchFailed(6));
     };
     Ok(ChildProcess {
         process,
         process_id: process_info.dwProcessId,
     })
+}
+
+fn standard_startup_info() -> STARTUPINFOW {
+    // SAFETY: STARTUPINFOW is plain data, and zero means no optional fields.
+    let mut startup: STARTUPINFOW = unsafe { zeroed() };
+    startup.cb = size_of::<STARTUPINFOW>() as u32;
+    // A null desktop inherits the caller's desktop and lets Windows grant
+    // the token's user access, as required by CreateProcessWithTokenW.
+    startup
 }
 
 /// Returns the executable's own absolute path as a NUL-terminated UTF-16

@@ -65,6 +65,17 @@ pub enum HandoffError {
     ProcessCheckFailed(u32),
     WorkerStartFailed(u32),
     UnexpectedResult(u32),
+    StandardTokenElevated,
+    StandardTokenUnknown,
+    StandardLaunchFailed(u32),
+}
+
+pub fn validate_standard_token(elevated: Option<bool>) -> Result<(), HandoffError> {
+    match elevated {
+        Some(false) => Ok(()),
+        Some(true) => Err(HandoffError::StandardTokenElevated),
+        None => Err(HandoffError::StandardTokenUnknown),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +179,9 @@ pub fn encode_result(result: Result<(), HandoffFailure>) -> (usize, isize) {
         HandoffError::ProcessCheckFailed(error) => (14, error),
         HandoffError::WorkerStartFailed(error) => (15, error),
         HandoffError::UnexpectedResult(error) => (16, error),
+        HandoffError::StandardTokenElevated => (17, 0),
+        HandoffError::StandardTokenUnknown => (18, 0),
+        HandoffError::StandardLaunchFailed(error) => (19, error),
     };
     let rollback = failure
         .rollback_error
@@ -205,6 +219,9 @@ pub fn decode_failure(status: usize, error: isize) -> HandoffFailure {
         14 => HandoffError::ProcessCheckFailed(cause_code),
         15 => HandoffError::WorkerStartFailed(cause_code),
         16 => HandoffError::UnexpectedResult(cause_code),
+        17 => HandoffError::StandardTokenElevated,
+        18 => HandoffError::StandardTokenUnknown,
+        19 => HandoffError::StandardLaunchFailed(cause_code),
         code => HandoffError::UnexpectedResult(code as u32),
     };
     HandoffFailure {
@@ -254,6 +271,11 @@ pub fn failure_message(
         ),
         HandoffError::UnexpectedResult(code) => format!(
             "Hardware Info received an unexpected restart result (status {code}). Close extra Hardware Info windows and retry."
+        ),
+        HandoffError::StandardTokenElevated => "The interactive desktop's shell is running elevated, so its token cannot start a standard-user replacement. Sign in to a standard desktop session and retry.".to_owned(),
+        HandoffError::StandardTokenUnknown => "Windows could not determine the interactive desktop shell's privilege level. Start Hardware Info from the interactive desktop and retry.".to_owned(),
+        HandoffError::StandardLaunchFailed(code) => format!(
+            "Windows could not start the replacement with the interactive desktop user token (error {code}). Check that the standard user can read and run the executable and that the desktop is accessible, then retry."
         ),
     };
     let recovery = match (failure.rollback_error, persistence) {

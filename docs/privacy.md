@@ -126,9 +126,11 @@ only process/token handoff module:
    For Administrator, it calls `ShellExecuteExW` once with the `runas` verb and
    a generated numeric settings payload; Windows owns the consent or credential
    prompt. For Standard user, it duplicates the token of the interactive shell
-   process and calls `CreateProcessWithTokenW` for this executable. It never
-   accepts a target executable path or credentials from the user or command
-   line.
+   process and calls `CreateProcessWithTokenW` for this executable. The child
+   inherits the caller's desktop; Windows grants the token's user access to the
+   inherited window station and desktop. The app does not set those permissions
+   itself. It never accepts a target executable path or credentials from the
+   user or command line.
 2. The parent queries the child it started, verifies its image path is this
    executable and checks the actual token's elevation state. The replacement
    creates its window hidden. After those checks, the parent saves the requested
