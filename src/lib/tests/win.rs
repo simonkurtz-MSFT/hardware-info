@@ -1,0 +1,22 @@
+use super::*;
+
+#[test]
+fn wide_round_trips_through_a_pointer() {
+    let encoded = wide("Thermal °C");
+    // SAFETY: `encoded` is NUL-terminated and alive.
+    let decoded = unsafe { string_from_wide_ptr(encoded.as_ptr()) };
+    assert_eq!(decoded, "Thermal °C");
+}
+
+#[test]
+fn null_pointer_reads_as_empty() {
+    // SAFETY: null is explicitly allowed.
+    let decoded = unsafe { string_from_wide_ptr(std::ptr::null()) };
+    assert_eq!(decoded, "");
+}
+
+#[test]
+fn buffer_stops_at_the_first_nul() {
+    let buf = [b'a' as u16, b'b' as u16, 0, b'c' as u16];
+    assert_eq!(string_from_wide_buf(&buf), "ab");
+}

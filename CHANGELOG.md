@@ -118,6 +118,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Separated Rust unit-test modules from production source files, moved the
+  automation test suite under `tests/automation/`, and documented test discovery
+  and naming conventions.
 - After the first minimize to **System tray**, restoring the window keeps the
   icon. Clicking it again brings the window forward without changing its size.
   Switching to **Taskbar**, resetting settings or exiting removes the icon.

@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: '26'
       - run: npx --yes markdownlint-cli2@0.24.2 --no-modules
-      - run: node --test .github/scripts/sync-main.test.cjs
+      - run: node --test tests/automation/sync-main.test.cjs
 
   windows-x64:
     name: Windows x64 (format, lint, test, build)

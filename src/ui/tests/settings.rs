@@ -1,0 +1,119 @@
+use super::*;
+
+#[test]
+fn defaults_match_the_original_behavior() {
+    let settings = Settings::default();
+    assert_eq!(settings.refresh.seconds(), 1);
+    assert_eq!(settings.unit, TemperatureUnit::Celsius);
+    assert_eq!(settings.theme, Theme::System);
+    assert_eq!(settings.run_as, RunAs::Administrator);
+    assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
+}
+
+#[test]
+fn every_choice_survives_a_round_trip() {
+    for refresh in RefreshInterval::ALL {
+        for unit in TemperatureUnit::ALL {
+            for theme in Theme::ALL {
+                for run_as in RunAs::ALL {
+                    for minimize_to in MinimizeTo::ALL {
+                        let settings = Settings {
+                            refresh,
+                            unit,
+                            theme,
+                            run_as,
+                            minimize_to,
+                        };
+                        let (r, u, t, a, m) = settings.to_stored();
+                        assert_eq!(
+                            Settings::from_stored(Some(r), Some(u), Some(t), Some(a), Some(m)),
+                            settings
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn unknown_or_missing_values_fall_back_one_by_one() {
+    let restored = Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1));
+    assert_eq!(restored.refresh, RefreshInterval::OneSecond);
+    assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
+    assert_eq!(restored.theme, Theme::System);
+    assert_eq!(restored.run_as, RunAs::StandardUser);
+    assert_eq!(restored.minimize_to, MinimizeTo::SystemTray);
+    assert_eq!(
+        Settings::from_stored(None, Some(99), Some(99), Some(99), Some(99)),
+        Settings::default()
+    );
+}
+
+#[test]
+fn run_as_is_saved_as_a_yes_or_no_value() {
+    let saved = |run_as| {
+        Settings {
+            run_as,
+            ..Settings::default()
+        }
+        .to_stored()
+        .3
+    };
+    assert_eq!(saved(RunAs::Administrator), 1);
+    assert_eq!(saved(RunAs::StandardUser), 0);
+}
+
+#[test]
+fn minimize_to_is_saved_as_a_yes_or_no_value() {
+    let saved = |minimize_to| {
+        Settings {
+            minimize_to,
+            ..Settings::default()
+        }
+        .to_stored()
+        .4
+    };
+    assert_eq!(saved(MinimizeTo::SystemTray), 1);
+    assert_eq!(saved(MinimizeTo::Taskbar), 0);
+}
+
+#[test]
+fn settings_saved_before_run_as_existed_ask_for_administrator() {
+    let restored = Settings::from_stored(Some(2), Some(0), Some(1), None, None);
+    assert_eq!(restored.run_as, RunAs::Administrator);
+    assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
+}
+
+#[test]
+fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
+    let restored = Settings::from_stored(Some(2), Some(0), Some(1), Some(0), None);
+    assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
+    assert_eq!(restored.run_as, RunAs::StandardUser);
+}
+
+#[test]
+fn relaunches_only_to_gain_administrator_rights_it_does_not_have() {
+    assert!(RunAs::Administrator.needs_relaunch(false));
+    // Already elevated, including the relaunched copy: never again.
+    assert!(!RunAs::Administrator.needs_relaunch(true));
+    assert!(!RunAs::StandardUser.needs_relaunch(false));
+    assert!(!RunAs::StandardUser.needs_relaunch(true));
+}
+
+#[test]
+fn fahrenheit_conversion_is_exact_at_known_points() {
+    let f = TemperatureUnit::Fahrenheit;
+    assert_eq!(f.convert_celsius(0.0), 32.0);
+    assert_eq!(f.convert_celsius(100.0), 212.0);
+    assert_eq!(f.convert_celsius(-40.0), -40.0);
+    assert_eq!(TemperatureUnit::Celsius.convert_celsius(54.7), 54.7);
+}
+
+#[test]
+fn explicit_themes_ignore_the_windows_setting() {
+    assert!(Theme::System.is_dark(true));
+    assert!(!Theme::System.is_dark(false));
+    assert!(!Theme::Light.is_dark(true));
+    assert!(Theme::Dark.is_dark(false));
+}

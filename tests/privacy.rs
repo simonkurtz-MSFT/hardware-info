@@ -64,6 +64,9 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("readable source directory") {
         let path = entry.expect("directory entry").path();
         if path.is_dir() {
+            if path.file_name().is_some_and(|name| name == "tests") {
+                continue;
+            }
             rust_sources(&path, out);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             out.push(path);
