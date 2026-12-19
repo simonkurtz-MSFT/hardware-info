@@ -58,9 +58,11 @@ launch shows a UAC prompt**. Approve it, or decline and it keeps running as a
 standard user. **Settings > Run as** switches between Administrator and Standard
 user immediately: the current window stays available until Windows has started
 and verified its replacement. If elevation is cancelled or the replacement
-fails, the current window remains open. If a failure happens after preferences
-are written for the replacement, the app attempts to restore the previous
-preferences and reports an error if Windows cannot restore them.
+fails, the current window remains open and its active mode is saved as the
+next-start preference; the app attempts to preserve its other preferences too.
+If saving fails, the app reports the error. If preferences were written for the
+replacement, the app attempts to restore them and reports an error if Windows
+cannot restore them.
 If ACPI provides no fan speed on a Surface, administrator rights may allow a
 read-only query through the installed [Surface Serial Hub](docs/sensors.md#surface-serial-hub).
 To try it, select **Settings > Run as > Administrator** and approve UAC.

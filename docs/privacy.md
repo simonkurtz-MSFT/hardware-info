@@ -205,8 +205,10 @@ request for a minimize-to-tray feature.
 
 ## What it writes
 
-Only the window's settings, and only when you change one in the
-**Settings** menu: five DWORD values under
+Only the window's settings: normally when you change one in the **Settings**
+menu, and also an attempt to save the active run-as mode after a failed
+privilege restart so the next start uses the mode that actually remained
+active. These are five DWORD values under
 `HKEY_CURRENT_USER\Software\Hardware Info` in the interactive desktop user's
 profile. The process uses the shell token to select that profile when it is
 elevated; when running unelevated without a shell token it uses its own profile.
@@ -220,7 +222,10 @@ elevated; when running unelevated without a shell token it uses its own profile.
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 
 They hold preferences only, never readings or anything about the machine, and
-only that user's own registry hive is touched. **Settings > Reset to
+only that user's own registry hive is touched. After a failed privilege
+restart, the app attempts to preserve the other preferences while recording
+the still-active mode.
+**Settings > Reset to
 defaults** deletes the key, and deleting `Software\Hardware Info` yourself does
 the same. An unreadable or unknown value falls back to its default. If the
 registry cannot be written, the settings simply last for that session. The

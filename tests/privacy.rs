@@ -269,6 +269,11 @@ fn privilege_handoff_starts_and_verifies_only_this_executable() {
     let window = read(&manifest_dir().join("src").join("ui").join("window.rs"));
     let window = window.split_whitespace().collect::<String>();
     assert!(window.contains("letarguments=handoff::arguments(request);"));
+    assert!(
+        window.contains("PostMessageW(self.child_window,WM_NULL,HANDOFF_COMMIT_MARKER,0,)")
+            && window.contains("ifmessage==WM_NULL&&wparam==HANDOFF_COMMIT_MARKER&&lparam==0")
+    );
+    assert!(!window.contains("WM_HANDOFF_COMMIT"));
 }
 
 #[test]

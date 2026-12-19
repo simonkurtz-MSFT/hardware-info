@@ -18,7 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   user's profile without transferring credentials. `tests/privacy.rs` pins the
   process, token, shell and registry boundaries. This approved exception adds
   `ole32.dll` for COM initialization; no crates or network capabilities are
-  added. Live UAC and alternate-credential behavior remain unverified.
+  added. A failed restart now saves the mode that remained active as the
+  next-start preference, and reports a persistence failure. Its commit signal
+  uses a UIPI-permitted system message without widening the message-filter
+  allowance. Live UAC and alternate-credential behavior remain unverified.
 - A pinned Markdown lint check for contributors and CI, including whitespace
   inside fenced examples.
 - Read-only CI coverage for the mocked sync-main script tests.

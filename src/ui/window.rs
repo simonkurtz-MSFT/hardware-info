@@ -43,7 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
     WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
     WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW,
     WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
@@ -79,9 +79,9 @@ const WM_APP_SAMPLE: u32 = WM_APP + 1;
 /// tray happens outside the size message that announced the minimizing.
 const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
 const WM_RECOVER_TRAY: u32 = WM_APP + 6;
-const WM_HANDOFF_COMMIT: u32 = WM_APP + 7;
 const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
 const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
+const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
@@ -768,7 +768,35 @@ fn show_settings_error(hwnd: HWND, error: u32) {
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
-fn show_handoff_error(hwnd: HWND, target: RunAs, active: Option<bool>, error: HandoffError) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveModePersistence {
+    NotApplicable,
+    Saved,
+    ProfileUnavailable,
+    Failed(u32),
+}
+
+fn persist_active_mode(app: &mut App) -> ActiveModePersistence {
+    let Some(elevated) = app.elevated else {
+        return ActiveModePersistence::NotApplicable;
+    };
+    app.settings = app.settings.with_active_mode(elevated);
+    let Some(profile) = app.profile.as_ref() else {
+        return ActiveModePersistence::ProfileUnavailable;
+    };
+    match settings_store::save(profile.impersonation_handle(), &app.settings) {
+        Ok(()) => ActiveModePersistence::Saved,
+        Err(error) => ActiveModePersistence::Failed(error),
+    }
+}
+
+fn show_handoff_error(
+    hwnd: HWND,
+    target: RunAs,
+    active: Option<bool>,
+    error: HandoffError,
+    persistence: ActiveModePersistence,
+) {
     let requested = target.menu_label();
     let effective = match active {
         Some(true) => "Administrator",
@@ -793,22 +821,59 @@ fn show_handoff_error(hwnd: HWND, target: RunAs, active: Option<bool>, error: Ha
         HandoffError::SettingsWriteFailed(code) => {
             format!("The requested settings could not be saved (Windows error {code}).")
         }
-        HandoffError::SettingsRollbackFailed(code) => {
-            format!(
+        HandoffError::SettingsRollbackFailed(code) => match persistence {
+            ActiveModePersistence::Saved => format!(
+                "The first settings rollback failed (Windows error {code}), but a later save \
+                 of the active settings succeeded."
+            ),
+            ActiveModePersistence::Failed(retry_error) => format!(
+                "Settings rollback failed (Windows error {code}), and the follow-up save also \
+                 failed (Windows error {retry_error}); saved preferences may differ from the \
+                 active window."
+            ),
+            ActiveModePersistence::ProfileUnavailable => format!(
+                "Settings rollback failed (Windows error {code}), and the interactive user's \
+                 profile was unavailable for a follow-up save."
+            ),
+            ActiveModePersistence::NotApplicable => format!(
                 "The previous saved settings could not be restored (Windows error {code}); \
                  saved preferences may now differ from the active window."
-            )
-        }
+            ),
+        },
         HandoffError::CommitFailed(code) => {
             format!("The replacement could not complete its startup handoff (error {code}).")
         }
     };
+    let persistence_note = match (error, persistence) {
+        (HandoffError::SettingsRollbackFailed(_), _) | (_, ActiveModePersistence::NotApplicable) => {
+            String::new()
+        }
+        (_, ActiveModePersistence::Saved) => {
+            "The active mode is saved as the next-start preference.".to_owned()
+        }
+        (_, ActiveModePersistence::ProfileUnavailable) => {
+            "The active mode could not be saved because the interactive user's profile was unavailable."
+                .to_owned()
+        }
+        (_, ActiveModePersistence::Failed(code)) => format!(
+            "The active mode could not be saved as the next-start preference (Windows error {code})."
+        ),
+    };
+    let message = if persistence_note.is_empty() {
+        format!(
+            "{detail}\n\nHardware Info remains open as {effective}; it has not handed off. \
+             The requested mode is {requested}. Correct the reported problem and select \
+             that mode again to retry."
+        )
+    } else {
+        format!(
+            "{detail}\n\n{persistence_note}\n\nHardware Info remains open as {effective}; it \
+             has not handed off. The requested mode is {requested}. Correct the reported \
+             problem and select that mode again to retry."
+        )
+    };
     let title = wide("Hardware Info");
-    let message = wide(&format!(
-        "{detail}\n\nHardware Info remains open as {effective}; it has not handed off. \
-         The requested mode is {requested}. Correct the reported problem and select \
-         that mode again to retry."
-    ));
+    let message = wide(&message);
     // SAFETY: both strings are NUL-terminated and live through the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
@@ -827,7 +892,9 @@ fn begin_handoff(hwnd: HWND, app: &mut App, settings: Settings, reset: bool) {
         post_handoff_result(hwnd, Err(HandoffError::ProfileUnavailable));
         return;
     };
-    let old_settings = app.settings;
+    let old_settings = app.elevated.map_or(app.settings, |elevated| {
+        app.settings.with_active_mode(elevated)
+    });
     let request = HandoffRequest { settings, reset };
     let cancelled = Arc::clone(&app.handoff_cancelled);
     let owner = hwnd as usize;
@@ -947,13 +1014,14 @@ impl HandoffPlatform for WindowsHandoff {
         };
         persisted.map_err(HandoffError::SettingsWriteFailed)?;
 
-        // SAFETY: `child_window` was found in the launched process and is
-        // waiting for this private in-process commit message.
+        // SAFETY: `child_window` belongs to the verified process. WM_NULL is
+        // permitted across UIPI integrity levels; the marker distinguishes this
+        // commit from ordinary null messages without widening the message filter.
         if unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
                 self.child_window,
-                WM_HANDOFF_COMMIT,
-                0,
+                WM_NULL,
+                HANDOFF_COMMIT_MARKER,
                 0,
             )
         } == 0
@@ -1332,7 +1400,7 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
-    if message == WM_HANDOFF_COMMIT {
+    if message == WM_NULL && wparam == HANDOFF_COMMIT_MARKER && lparam == 0 {
         let is_child = app_from_window(hwnd).is_some_and(|app| {
             if app.handoff_child {
                 app.handoff_committed.store(true, Ordering::Relaxed);
@@ -1358,15 +1426,30 @@ unsafe extern "system" fn window_proc(
             let active = app.elevated;
             app.handoff_pending = false;
             app.handoff_target = None;
-            (target, active)
+            let persistence = if wparam == 0 {
+                ActiveModePersistence::NotApplicable
+            } else {
+                let result = persist_active_mode(app);
+                if result != ActiveModePersistence::NotApplicable {
+                    invalidate(hwnd);
+                }
+                result
+            };
+            (target, active, persistence)
         });
-        if let Some((target, active)) = result {
+        if let Some((target, active, persistence)) = result {
             if wparam == 0 {
                 // SAFETY: the replacement is visible and ready; closing this
                 // window stops its sampler and removes its tray icon.
                 unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
             } else {
-                show_handoff_error(hwnd, target, active, decode_handoff_result(wparam, lparam));
+                show_handoff_error(
+                    hwnd,
+                    target,
+                    active,
+                    decode_handoff_result(wparam, lparam),
+                    persistence,
+                );
             }
         }
         return 0;

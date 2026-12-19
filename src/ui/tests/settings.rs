@@ -65,6 +65,31 @@ fn run_as_is_saved_as_a_yes_or_no_value() {
 }
 
 #[test]
+fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
+    let settings = Settings {
+        refresh: RefreshInterval::FiveSeconds,
+        unit: TemperatureUnit::Fahrenheit,
+        theme: Theme::Dark,
+        run_as: RunAs::Administrator,
+        minimize_to: MinimizeTo::SystemTray,
+    };
+    assert_eq!(
+        settings.with_active_mode(false),
+        Settings {
+            run_as: RunAs::StandardUser,
+            ..settings
+        }
+    );
+    assert_eq!(
+        settings.with_active_mode(true),
+        Settings {
+            run_as: RunAs::Administrator,
+            ..settings
+        }
+    );
+}
+
+#[test]
 fn minimize_to_is_saved_as_a_yes_or_no_value() {
     let saved = |minimize_to| {
         Settings {

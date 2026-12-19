@@ -131,6 +131,14 @@ pub enum RunAs {
 impl RunAs {
     pub const ALL: [Self; 2] = [Self::Administrator, Self::StandardUser];
 
+    pub fn from_elevation(elevated: bool) -> Self {
+        if elevated {
+            Self::Administrator
+        } else {
+            Self::StandardUser
+        }
+    }
+
     pub fn menu_label(self) -> &'static str {
         match self {
             Self::Administrator => "Administrator",
@@ -240,6 +248,11 @@ impl Default for Settings {
 pub type Stored = (u32, u32, u32, u32, u32);
 
 impl Settings {
+    pub fn with_active_mode(mut self, elevated: bool) -> Self {
+        self.run_as = RunAs::from_elevation(elevated);
+        self
+    }
+
     pub fn to_stored(self) -> Stored {
         (
             self.refresh.seconds(),
