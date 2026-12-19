@@ -5,7 +5,9 @@
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ASSIGN_PRIMARY,
     TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_IMPERSONATE, TOKEN_QUERY, TokenElevation,
@@ -25,6 +27,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use hardware_info::win::wide;
+
+use crate::handoff::ChildCleanup;
 
 const MAX_PATH_UNITS: usize = 32_768;
 const ERROR_CANCELLED: u32 = 1223;
@@ -155,9 +159,8 @@ impl ChildProcess {
         self.process_id
     }
 
-    pub fn is_running(&self) -> bool {
-        // SAFETY: the owned process handle remains open for this query.
-        unsafe { WaitForSingleObject(self.process.get(), 0) == WAIT_TIMEOUT }
+    pub fn is_running(&self) -> Result<bool, u32> {
+        self.wait_for_exit(0).map(|exited| !exited)
     }
 
     pub fn is_own_executable(&self) -> bool {
@@ -187,17 +190,31 @@ impl ChildProcess {
         let token = OwnedHandle::new(token)?;
         token_elevated(token.get())
     }
+}
 
-    pub fn close_if_unresponsive(&self) {
+impl ChildCleanup for ChildProcess {
+    fn wait_for_exit(&self, timeout_ms: u32) -> Result<bool, u32> {
         // SAFETY: this waits only on the process handle returned by our launch API.
-        if unsafe { WaitForSingleObject(self.process.get(), 1_000) } == WAIT_TIMEOUT
-            && self.is_own_executable()
-        {
-            // SAFETY: the retained process handle belongs to the exact child
-            // we launched and verified as this executable.
-            unsafe { TerminateProcess(self.process.get(), 1) };
-            // SAFETY: waits only on the same owned process handle.
-            unsafe { WaitForSingleObject(self.process.get(), 1_000) };
+        match unsafe { WaitForSingleObject(self.process.get(), timeout_ms) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            // SAFETY: the wait failed and the error belongs to this thread.
+            _ => Err(unsafe { GetLastError() }),
+        }
+    }
+
+    fn is_own_executable(&self) -> bool {
+        ChildProcess::is_own_executable(self)
+    }
+
+    fn terminate(&self) -> Result<(), u32> {
+        // SAFETY: the retained process handle belongs to the exact child
+        // we launched and verified as this executable.
+        if unsafe { TerminateProcess(self.process.get(), 1) } == 0 {
+            // SAFETY: TerminateProcess just failed on this thread.
+            Err(unsafe { GetLastError() })
+        } else {
+            Ok(())
         }
     }
 }

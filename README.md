@@ -159,8 +159,10 @@ You can switch between Settings and About with a single click.
   user, an elevated window starts a replacement with the interactive desktop
   user's standard token. The current window remains usable until the replacement
   is verified and ready, then closes. If the restart fails or UAC is cancelled,
-  the original remains open and its saved settings are unchanged. The "This app"
-  card shows the active rights. The app starts only itself and inspects only the
+  the original remains open and the app attempts to save its active mode for the
+  next start. Errors explain the failure, possible recovery steps and whether
+  settings or replacement-process cleanup also failed. The "This app" card
+  shows the active rights. The app starts only itself and inspects only the
   shell process token needed for a standard-user launch; see
   [Privacy](docs/privacy.md#administrator-elevation).
 - **Minimize to** (Taskbar by default) chooses where the window goes when you

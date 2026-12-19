@@ -131,15 +131,15 @@ only process/token handoff module:
    line.
 2. The parent queries the child it started, verifies its image path is this
    executable and checks the actual token's elevation state. The replacement
-   creates its window hidden and cannot show it until the parent confirms those
-   checks. The parent saves the requested preferences for the interactive
-   desktop user's profile, commits the child, waits for its window to appear,
-   then closes its own window.
+   creates its window hidden. After those checks, the parent saves the requested
+   preferences for the interactive desktop user's profile and signals the child
+   to show its window; the parent waits for it to appear before closing.
 3. If UAC is cancelled, startup times out, the child exits, verification fails
    or the settings cannot be saved, the original stays open and reports the
    failure. A hidden uncommitted child has a watchdog; the parent closes it and
    attempts to restore the original saved preferences on handoff failure. If
-   that rollback also fails, the error is reported.
+   cleanup or rollback also fails, the error is reported along with the
+   original failure.
 
 The handoff does not read or transfer credentials, sensor readings, device
 details or identifying data. It queries only two other processes: the Windows

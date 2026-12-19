@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next-start preference, and reports a persistence failure. Its commit signal
   uses a UIPI-permitted system message without widening the message-filter
   allowance. Live UAC and alternate-credential behavior remain unverified.
+- Expanded privilege-handoff tests cover both modes, failure ordering, settings
+  restoration, replacement cleanup and actionable diagnostics. Errors now retain
+  the original cause alongside any rollback or cleanup failure.
 - A pinned Markdown lint check for contributors and CI, including whitespace
   inside fenced examples.
 - Read-only CI coverage for the mocked sync-main script tests.
