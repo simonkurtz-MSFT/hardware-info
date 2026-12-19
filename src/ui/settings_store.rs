@@ -1,6 +1,6 @@
-//! Saves the window's settings in one small registry key of the current user
-//! (`HKEY_CURRENT_USER\Software\Hardware Info`): five DWORD values, written
-//! only when the user changes a setting and removed by "Reset to defaults".
+//! Saves the window's settings in one small registry key of the interactive
+//! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): five DWORD
+//! values, written only when the user changes a setting and removed by reset.
 //!
 //! This is the only code in the program that writes anything, and
 //! `tests/privacy.rs` keeps registry writes confined to this file. Failures are
@@ -10,9 +10,12 @@
 
 use std::ptr::{null, null_mut};
 
+use windows_sys::Win32::Security::{ImpersonateLoggedOnUser, RevertToSelf};
+#[cfg(test)]
+use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegSetValueExW,
+    HKEY, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
+    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegOpenCurrentUser, RegSetValueExW,
 };
 
 use crate::settings::Settings;
@@ -26,33 +29,80 @@ const RUN_AS_VALUE: &str = "RunAsAdministrator";
 const MINIMIZE_VALUE: &str = "MinimizeToTray";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
+const DELETE_ACCESS: u32 = 0x0001_0000;
 
 /// The saved settings, or the defaults for anything not saved or not valid.
-pub fn load() -> Settings {
-    load_from(KEY)
+pub fn load(profile_token: usize) -> Result<Settings, u32> {
+    with_current_user(profile_token, KEY_READ, |root| Ok(load_at(root, KEY)))
 }
 
-/// Saves `settings`. Returns whether every value was written.
-pub fn save(settings: &Settings) -> bool {
-    save_to(KEY, settings)
+/// Saves `settings` to the interactive user's profile.
+pub fn save(profile_token: usize, settings: &Settings) -> Result<(), u32> {
+    with_current_user(profile_token, KEY_WRITE, |root| {
+        save_at(root, KEY, settings)
+    })
 }
 
-/// Removes everything this program saved. Returns whether nothing is left.
-pub fn clear() -> bool {
-    clear_at(KEY)
+/// Removes everything this program saved from the intended user's profile.
+pub fn clear(profile_token: usize) -> Result<(), u32> {
+    with_current_user(profile_token, KEY_WRITE | DELETE_ACCESS, |root| {
+        clear_from(root, KEY)
+    })
 }
 
+fn with_current_user<T>(
+    profile_token: usize,
+    access: u32,
+    operation: impl FnOnce(HKEY) -> Result<T, u32>,
+) -> Result<T, u32> {
+    let impersonating = profile_token != 0;
+    if impersonating {
+        // SAFETY: the profile token is an open impersonation token owned by
+        // `UserProfile` for the duration of this call.
+        if unsafe { ImpersonateLoggedOnUser(profile_token as _) } == 0 {
+            // SAFETY: retrieve the error reported by the failed impersonation call.
+            return Err(unsafe { windows_sys::Win32::Foundation::GetLastError() });
+        }
+    }
+
+    let mut root: HKEY = null_mut();
+    // SAFETY: `root` is writable; the API selects the current or impersonated
+    // user's hive rather than the process-cached HKEY_CURRENT_USER mapping.
+    let status = unsafe { RegOpenCurrentUser(access, &mut root) };
+    let result = if status == 0 {
+        let result = operation(root);
+        // SAFETY: `root` was opened above and is closed exactly once.
+        unsafe { RegCloseKey(root) };
+        result
+    } else {
+        Err(status)
+    };
+
+    if impersonating {
+        // SAFETY: balances the successful ImpersonateLoggedOnUser call above.
+        if unsafe { RevertToSelf() } == 0 {
+            std::process::abort();
+        }
+    }
+    result
+}
+
+#[cfg(test)]
 fn load_from(key: &str) -> Settings {
+    load_at(HKEY_CURRENT_USER, key)
+}
+
+fn load_at(root: HKEY, key: &str) -> Settings {
     Settings::from_stored(
-        read_dword(key, REFRESH_VALUE),
-        read_dword(key, UNIT_VALUE),
-        read_dword(key, THEME_VALUE),
-        read_dword(key, RUN_AS_VALUE),
-        read_dword(key, MINIMIZE_VALUE),
+        read_dword(root, key, REFRESH_VALUE),
+        read_dword(root, key, UNIT_VALUE),
+        read_dword(root, key, THEME_VALUE),
+        read_dword(root, key, RUN_AS_VALUE),
+        read_dword(root, key, MINIMIZE_VALUE),
     )
 }
 
-fn read_dword(key: &str, name: &str) -> Option<u32> {
+fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
     let subkey = wide(key);
     let value = wide(name);
     let mut data: u32 = 0;
@@ -60,7 +110,7 @@ fn read_dword(key: &str, name: &str) -> Option<u32> {
     // SAFETY: the strings are NUL-terminated; `data`/`size` describe one DWORD.
     let status = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             subkey.as_ptr(),
             value.as_ptr(),
             RRF_RT_REG_DWORD,
@@ -72,14 +122,19 @@ fn read_dword(key: &str, name: &str) -> Option<u32> {
     (status == 0).then_some(data)
 }
 
+#[cfg(test)]
 fn save_to(key: &str, settings: &Settings) -> bool {
+    save_at(HKEY_CURRENT_USER, key, settings).is_ok()
+}
+
+fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
     let subkey = wide(key);
     let mut handle: HKEY = null_mut();
     // SAFETY: `subkey` is NUL-terminated and `handle` is a valid out-pointer;
     // the optional class, security and disposition arguments are null.
     let status = unsafe {
         RegCreateKeyExW(
-            HKEY_CURRENT_USER,
+            root,
             subkey.as_ptr(),
             0,
             null(),
@@ -91,26 +146,27 @@ fn save_to(key: &str, settings: &Settings) -> bool {
         )
     };
     if status != 0 {
-        return false;
+        return Err(status);
     }
     let (refresh, unit, theme, run_as, minimize_to) = settings.to_stored();
-    let written = [
+    let mut first_error = None;
+    for (name, value) in [
         (REFRESH_VALUE, refresh),
         (UNIT_VALUE, unit),
         (THEME_VALUE, theme),
         (RUN_AS_VALUE, run_as),
         (MINIMIZE_VALUE, minimize_to),
-    ]
-    .into_iter()
-    .fold(true, |ok, (name, value)| {
-        set_dword(handle, name, value) && ok
-    });
+    ] {
+        if let Err(error) = set_dword(handle, name, value) {
+            first_error.get_or_insert(error);
+        }
+    }
     // SAFETY: `handle` was opened above and is closed exactly once.
     unsafe { RegCloseKey(handle) };
-    written
+    first_error.map_or(Ok(()), Err)
 }
 
-fn set_dword(handle: HKEY, name: &str, value: u32) -> bool {
+fn set_dword(handle: HKEY, name: &str, value: u32) -> Result<(), u32> {
     let name = wide(name);
     // SAFETY: `handle` is open for writing, `name` is NUL-terminated and the
     // data pointer covers exactly the 4 bytes given.
@@ -124,14 +180,23 @@ fn set_dword(handle: HKEY, name: &str, value: u32) -> bool {
             size_of::<u32>() as u32,
         )
     };
-    status == 0
+    (status == 0).then_some(()).ok_or(status)
 }
 
+#[cfg(test)]
 fn clear_at(key: &str) -> bool {
+    clear_from(HKEY_CURRENT_USER, key).is_ok()
+}
+
+fn clear_from(root: HKEY, key: &str) -> Result<(), u32> {
     let subkey = wide(key);
     // SAFETY: `subkey` is NUL-terminated; the key has no subkeys.
-    let status = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, subkey.as_ptr()) };
-    status == 0 || status == ERROR_FILE_NOT_FOUND
+    let status = unsafe { RegDeleteKeyW(root, subkey.as_ptr()) };
+    if status == 0 || status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(status)
+    }
 }
 
 #[cfg(test)]

@@ -150,11 +150,34 @@ impl RunAs {
         Self::ALL.into_iter().find(|v| v.stored() == value)
     }
 
-    /// Whether starting with this choice means asking Windows to relaunch the
-    /// program elevated. Never when it already is elevated, which is also what
-    /// stops the relaunched copy from relaunching again.
-    pub fn needs_relaunch(self, elevated: bool) -> bool {
-        self == Self::Administrator && !elevated
+    pub fn is_active(self, elevated: bool) -> bool {
+        matches!(
+            (self, elevated),
+            (Self::Administrator, true) | (Self::StandardUser, false)
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionDecision {
+    AlreadyActive,
+    StartHandoff,
+    PrivilegeUnknown,
+    HandoffChild,
+}
+
+pub fn transition_decision(
+    requested: RunAs,
+    elevated: Option<bool>,
+    is_handoff_child: bool,
+) -> TransitionDecision {
+    if is_handoff_child {
+        return TransitionDecision::HandoffChild;
+    }
+    match elevated {
+        Some(active) if requested.is_active(active) => TransitionDecision::AlreadyActive,
+        Some(_) => TransitionDecision::StartHandoff,
+        None => TransitionDecision::PrivilegeUnknown,
     }
 }
 

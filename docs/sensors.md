@@ -176,15 +176,18 @@ implemented. None of that is faked or estimated.
 ## Administrator elevation
 
 The window can run as Administrator: **Settings > Run as** (Administrator by
-default, applied at the next start) makes it ask Windows, through the UAC prompt,
-to start an elevated copy of itself, and the "This app" card shows which rights it
-has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation)
-page. The terminal tool never elevates itself.
+default) asks Windows, through the UAC prompt, to restart the window elevated.
+Switching to Standard user also restarts immediately when needed. The current
+window remains available until its replacement is verified and ready; if restart
+fails or UAC is cancelled, the current window stays open. The "This app" card
+shows which rights it has. How that works and what it may do is on the
+[Privacy](privacy.md#administrator-elevation) page. The terminal tool never
+elevates itself.
 
 An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub)
 when ACPI provides no fan speed. To try it in the window, select **Settings >
-Run as > Administrator**, restart and approve UAC. For the CLI, start it from
-an elevated terminal. Elevation does not guarantee a reading.
+Run as > Administrator** and approve UAC. For the CLI, start it from an
+elevated terminal. Elevation does not guarantee a reading.
 
 ## Deliberately not used
 
@@ -211,7 +214,7 @@ simplicity:
    `src/lib/temperature.rs` and `src/lib/fan.rs`).
 2. Keep the Windows API calls in a small `platform` module with `SAFETY` comments.
 3. Return the shared `model` types from `Sampler`.
-4. Confirm it needs no network, no process launching, no dynamic loading and no
+4. Confirm it adds no network access, process launching, dynamic loading or
    driver. If it needs administrator rights, say so and show the value as
    unavailable without them. If it imports a new DLL, `tests/privacy.rs` will fail
    until the owner approves widening the allowlist and the change is documented in

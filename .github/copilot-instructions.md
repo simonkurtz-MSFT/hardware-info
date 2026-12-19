@@ -25,9 +25,14 @@ optionally or "just for diagnostics":
 - network access or dependencies that enable it. The only permitted app request
   is the opt-in GitHub release check described below. No telemetry, crash
   reporting, license checks or other network traffic;
-- launching processes, loading libraries dynamically or opening URLs. Keep the
-  single `ShellExecuteW` call in `src/ui/elevation.rs` pinned to the `runas` verb,
-  this executable's own path and no arguments. Never reuse it to open a link.
+- launching processes, loading libraries dynamically or opening URLs. The
+  owner-approved privilege handoff is confined to `src/ui/elevation.rs`: one
+  `ShellExecuteExW` UAC launch of this executable with generated settings, and
+  one `CreateProcessWithTokenW` launch of this executable using the interactive
+  shell's standard-user token. Pin process/token inspection and intended-user
+  settings access in `tests/privacy.rs`; never accept credentials or an
+  executable path from input. Keep the separate `ShellExecuteW` browser handoff
+  in `src/ui/github_links.rs` pinned to the explicitly approved destinations.
   `src/ui/tray.rs` may only add, set the version of and delete one icon
   (`Shell_NotifyIconW` and its flags), never show balloon notifications. The
   only other permitted Shell action is the explicit browser handoff below;
@@ -83,15 +88,18 @@ not an updater. Keep the existing guards until the corresponding feature ships.
 ### Enforcement
 
 Keep crate, feature, API and per-executable DLL checks in `tests/privacy.rs`.
-For the release-check feature only, confine WinHTTP (`Win32_Networking_WinHttp`,
-`winhttp.dll`) to `src/ui/release_check.rs` and the browser handoff to a separate
-`ShellExecuteW` call in `src/ui/github_links.rs` with the `open` verb, a validated
-HTTPS destination (including the fixed author website exception) and no arguments.
-These two files may contain thin FFI layers
-under the safety rules below. Pin the exact imports, request destination, link
-construction and settings key. Keep the CLI import allowlist unchanged. Test
-that disabled, reset and invalid settings make zero requests, that a relaunch
-cannot check twice, and that untrusted tags cannot change the link destination.
+For the privilege handoff, confine process creation, process/token inspection
+and COM initialization to `src/ui/elevation.rs`; confine impersonation and
+`RegOpenCurrentUser` to `src/ui/settings_store.rs`. Pin the exact launch targets,
+token verification, settings key and profile-selection path. For the release
+check, confine WinHTTP (`Win32_Networking_WinHttp`, `winhttp.dll`) to
+`src/ui/release_check.rs` and the browser handoff to a separate `ShellExecuteW`
+call in `src/ui/github_links.rs` with the `open` verb, a validated HTTPS
+destination (including the fixed author website exception) and no arguments.
+These files may contain thin FFI layers under the safety rules below. Keep the
+CLI import allowlist unchanged. Test that disabled, reset and invalid settings
+make zero requests, that a relaunch cannot check twice, and that untrusted tags
+cannot change the link destination.
 
 Never loosen an allowlist to make a change pass. Any widening requires explicit
 owner approval and a note in [docs/privacy.md](../docs/privacy.md) and the
@@ -116,7 +124,8 @@ and disclose GitHub's visibility of the public IP and request metadata.
   window and the terminal tool depend on the library and never on each other.
 - No kernel drivers, and no reading that needs administrator rights may be
   guessed. The window asks for administrator rights by default through the
-  "Run as" setting (UAC prompt, applied at the next start). The Surface Serial
+  "Run as" setting (a coordinated restart through the UAC prompt); switching
+  between Administrator and Standard user takes effect immediately. The Surface Serial
   Hub fallback may only query fan count and tachometer RPM through a read-only
   handle when already elevated (see `docs/sensors.md`). If a sensor needs
   rights it does not have, show the value as unavailable and explain why; do not

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Immediate **Run as** switching between Administrator and Standard user using
+  a coordinated self-restart. The original window remains open until the
+  replacement executable and privilege token are verified and the replacement
+  is ready; cancellation or failure leaves the original running. The handoff
+  launches only this executable, uses the interactive shell token for a
+  standard-user launch, and reads or writes preferences in the interactive
+  user's profile without transferring credentials. `tests/privacy.rs` pins the
+  process, token, shell and registry boundaries. This approved exception adds
+  `ole32.dll` for COM initialization; no crates or network capabilities are
+  added. Live UAC and alternate-credential behavior remain unverified.
 - A pinned Markdown lint check for contributors and CI, including whitespace
   inside fenced examples.
 - Read-only CI coverage for the mocked sync-main script tests.

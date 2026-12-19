@@ -48,11 +48,12 @@ The current build provides the following guarantees:
 - **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
   reporting, accounts or licensing. The program does not even link a networking
   library.
-- **No code loading; two narrow launch exceptions.** It never loads libraries
-  at run time. It may start **itself**, elevated, when the Run as setting asks for
-  administrator rights (see [Administrator elevation](#administrator-elevation)),
-  or explicitly hand the fixed author website to the default browser as described
-  above. No other program, document or URL may be launched.
+- **No code loading; narrow launch exceptions.** It never loads libraries at
+  run time. The window may start **itself** through the UAC prompt or with the
+  interactive shell's standard-user token when switching Run as modes (see
+  [Administrator elevation](#administrator-elevation)). It may also explicitly
+  hand the fixed author website to the default browser as described above. These
+  are the only program launches; no other document or URL may be opened.
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
   your five settings (see [What it writes](#what-it-writes)). No files are
@@ -68,26 +69,30 @@ The current build provides the following guarantees:
 
 ## What it reads
 
-| Source                                                                                                                                                      | Used for                                                                                         |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only)                                                                     | Temperatures                                                                                     |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read)                                                                                       | CPU name                                                                                         |
-| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read)                                                                                                     | Device make and model                                                                            |
-| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names)                                                      | GPU and NPU names                                                                                |
-| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                                                                             | Light or dark window                                                                             |
-| Registry `HKCU\Software\Hardware Info` (read, see [What it writes](#what-it-writes))                                                                        | Your saved display settings                                                                      |
-| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call                                                                  | Fan speed                                                                                        |
-| Installed Microsoft Surface Serial Hub, read-only when elevated and ACPI provides no RPM                                                                    | Fan count and firmware-reported tachometer RPM                                                   |
-| `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                                                                            | Architecture and processor count                                                                 |
-| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)                                                        | The "This app" card: this program's CPU and memory use. No other process is opened or inspected. |
-| `OpenProcessToken` and `GetTokenInformation` on the program's own process (`advapi32.dll`)                                                                  | Privileges, UAC at startup and whether the Surface fan reader may open the hub.                  |
-| Registry `...\CentralProcessor\0` values `VendorIdentifier`, `Identifier` and `~MHz` (read)                                                                 | Processor card: vendor, family/model/stepping and base clock                                     |
-| Registry `...\System\BIOS` values `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion` and `BIOSReleaseDate` (read) | Mainboard and BIOS card                                                                          |
-| `GetLogicalProcessorInformationEx` (`kernel32.dll`)                                                                                                         | Processor card: core and thread counts, core classes and cache sizes                             |
-| `GetSystemFirmwareTable` with the `RSMB` provider (`kernel32.dll`), filtered as described below                                                             | Processor card: maximum and external clock. Memory card: module size, type, speed and part.      |
-| Performance counters `\Processor Information(_Total)\Processor Frequency` and `% Processor Performance` (`pdh.dll`)                                         | Processor card: current clock                                                                    |
-| `GlobalMemoryStatusEx` (`kernel32.dll`)                                                                                                                     | Memory card: memory in use                                                                       |
-| CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                                 |
+| Source                                                                                                                                                      | Used for                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Performance counters `\Thermal Zone Information(*)` (via `pdh.dll`, local machine only)                                                                     | Temperatures                                                                                |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0` (read)                                                                                       | CPU name                                                                                    |
+| Registry `HKLM\HARDWARE\DESCRIPTION\System\BIOS` (read)                                                                                                     | Device make and model                                                                       |
+| Device enumeration of the `Display` and `ComputeAccelerator` classes (`setupapi.dll`, read-only names)                                                      | GPU and NPU names                                                                           |
+| Registry `HKCU\...\Themes\Personalize\AppsUseLightTheme` (read)                                                                                             | Light or dark window                                                                        |
+| Registry `HKCU\Software\Hardware Info` (read, see [What it writes](#what-it-writes))                                                                        | Your saved display settings                                                                 |
+| Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call                                                                  | Fan speed                                                                                   |
+| Installed Microsoft Surface Serial Hub, read-only when elevated and ACPI provides no RPM                                                                    | Fan count and firmware-reported tachometer RPM                                              |
+| `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                                                                            | Architecture and processor count                                                            |
+| `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)                                                        | The "This app" card: this program's CPU and memory use.                                     |
+| `OpenProcessToken` and `GetTokenInformation` on this process (`advapi32.dll`)                                                                               | Its privilege state and whether the Surface fan reader may open the hub.                    |
+| `GetShellWindow`, `GetWindowThreadProcessId`, and query-only `OpenProcess` (`user32.dll`, `kernel32.dll`)                                                   | Locate the interactive shell process to obtain its token when starting as Standard user.    |
+| `OpenProcessToken`, `DuplicateTokenEx` and `GetTokenInformation` on the shell or launched child (`advapi32.dll`)                                            | Duplicate the interactive user's tokens and verify the replacement's privilege level.       |
+| `QueryFullProcessImageNameW` and `GetProcessId` on the launched child (`kernel32.dll`)                                                                      | Verify the replacement is this executable before committing the restart.                    |
+| `RegOpenCurrentUser` while impersonating the interactive user's token (`advapi32.dll`)                                                                      | Read or write the intended user's saved window preferences.                                 |
+| Registry `...\CentralProcessor\0` values `VendorIdentifier`, `Identifier` and `~MHz` (read)                                                                 | Processor card: vendor, family/model/stepping and base clock                                |
+| Registry `...\System\BIOS` values `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion` and `BIOSReleaseDate` (read) | Mainboard and BIOS card                                                                     |
+| `GetLogicalProcessorInformationEx` (`kernel32.dll`)                                                                                                         | Processor card: core and thread counts, core classes and cache sizes                        |
+| `GetSystemFirmwareTable` with the `RSMB` provider (`kernel32.dll`), filtered as described below                                                             | Processor card: maximum and external clock. Memory card: module size, type, speed and part. |
+| Performance counters `\Processor Information(_Total)\Processor Frequency` and `% Processor Performance` (`pdh.dll`)                                         | Processor card: current clock                                                               |
+| `GlobalMemoryStatusEx` (`kernel32.dll`)                                                                                                                     | Memory card: memory in use                                                                  |
+| CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                            |
 
 ## Identifying data is never read
 
@@ -112,25 +117,47 @@ a unique ID, none of which this program wants. The rules:
 
 ## Administrator elevation
 
-The **Settings > Run as** choice (Administrator by default, applied at the next
-start) is the self-relaunch exception, approved by the owner for the sake of
-future sensor access that needs administrator rights. When
-it is Administrator and the window is not already elevated, startup does exactly
-this, in `src/ui/elevation.rs`:
+The **Settings > Run as** choice is Administrator by default and switches modes
+immediately. This owner-approved exception allows a coordinated restart so
+sensor access follows the selected privilege mode. `src/ui/elevation.rs` is the
+only process/token handoff module:
 
-1. Reads the path of its own executable (`GetModuleFileNameW`).
-2. Calls `ShellExecuteW` once, with the `runas` verb, that path and **no
-   arguments**. Windows shows its UAC prompt. If you approve, an elevated copy
-   of this same program starts and the first copy exits. If you decline, the
-   first copy keeps running with the rights it has.
+1. The original window stays open while a worker starts the same executable.
+   For Administrator, it calls `ShellExecuteExW` once with the `runas` verb and
+   a generated numeric settings payload; Windows owns the consent or credential
+   prompt. For Standard user, it duplicates the token of the interactive shell
+   process and calls `CreateProcessWithTokenW` for this executable. It never
+   accepts a target executable path or credentials from the user or command
+   line.
+2. The parent queries the child it started, verifies its image path is this
+   executable and checks the actual token's elevation state. The replacement
+   creates its window hidden and cannot show it until the parent confirms those
+   checks. The parent saves the requested preferences for the interactive
+   desktop user's profile, commits the child, waits for its window to appear,
+   then closes its own window.
+3. If UAC is cancelled, startup times out, the child exits, verification fails
+   or the settings cannot be saved, the original stays open and reports the
+   failure. A hidden uncommitted child has a watchdog; the parent closes it and
+   attempts to restore the original saved preferences on handoff failure. If
+   that rollback also fails, the error is reported.
 
-This elevation path launches nothing else, opens no URL or document, loads no
-library or driver, and sends nothing anywhere. The relaunch is skipped when the window is
-already elevated (which also prevents a loop) and when Windows will not say
-whether it is. This is also why `shell32.dll` appears in the import list below.
-Choosing **Standard user** removes the prompt entirely. As a standard user,
-approving the prompt means entering an administrator's credentials, and the
-window then runs as that account, with that account's saved settings.
+The handoff does not read or transfer credentials, sensor readings, device
+details or identifying data. It queries only two other processes: the Windows
+shell process that owns the interactive desktop, opened with query-only access
+to obtain its token, and the replacement, queried only to verify its image and
+privilege token. Both the UAC shell launch and token-based standard-user launch
+start only this executable. Neither path opens a URL or document, loads
+a library or driver, or sends data anywhere. The exact process and token APIs,
+launch targets and settings-profile access are pinned by `tests/privacy.rs`.
+`shell32.dll` is needed for UAC; `ole32.dll` is used only to initialize COM
+before the UAC Shell call.
+
+Settings are read and written in the interactive desktop user's profile, even
+when UAC was approved with another administrator account. The implementation
+impersonates the shell token and calls `RegOpenCurrentUser`; it does not inspect
+account names or IDs or open another hive by path. Choosing Standard user
+returns the window to the interactive desktop user's standard token. The
+terminal tool never elevates itself.
 
 When ACPI provides no RPM, either executable can query a single existing
 Microsoft Surface Serial Hub (`ACPI\MSHW0084`) if its process token is elevated.
@@ -140,7 +167,7 @@ alone is not the safety boundary: the only requests in this app are fixed,
 payload-free fan count and tachometer queries. There are no fan controls,
 firmware writes, vendor DLLs or new drivers. Device paths are used locally to
 open the interface, never displayed or saved. The privacy tests pin the device
-access and allowed requests; the crate and DLL allowlists are unchanged.
+access and allowed requests; this sensor fallback adds no crate or DLL.
 
 ## System tray icon
 
@@ -164,8 +191,9 @@ windows with Hardware Info's exact class and title on the current desktop.
 Only a hidden, minimized match receives a local restore request, with the new
 instance's elevation flag and no sensor or device data. The receiver restores
 only a tray window with matching privileges. `tests/privacy.rs` pins the
-window lookup and message payload. No process is opened, no new message
-filter is installed and no Explorer preferences are read or changed.
+window lookup and message payload. The tray-recovery path itself opens no
+process, installs no new message filter and reads or changes no Explorer
+preferences.
 
 It never shows balloon or toast notifications, which would hand text from the
 program to the shell; never registers a persistent identity for the icon; and
@@ -179,7 +207,9 @@ request for a minimize-to-tray feature.
 
 Only the window's settings, and only when you change one in the
 **Settings** menu: five DWORD values under
-`HKEY_CURRENT_USER\Software\Hardware Info`.
+`HKEY_CURRENT_USER\Software\Hardware Info` in the interactive desktop user's
+profile. The process uses the shell token to select that profile when it is
+elevated; when running unelevated without a shell token it uses its own profile.
 
 | Value                | Meaning                                                         |
 | -------------------- | --------------------------------------------------------------- |
@@ -190,7 +220,7 @@ Only the window's settings, and only when you change one in the
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 
 They hold preferences only, never readings or anything about the machine, and
-only the current user's own registry hive is touched. **Settings > Reset to
+only that user's own registry hive is touched. **Settings > Reset to
 defaults** deletes the key, and deleting `Software\Hardware Info` yourself does
 the same. An unreadable or unknown value falls back to its default. If the
 registry cannot be written, the settings simply last for that session. The
@@ -204,10 +234,14 @@ terminal tool ignores them and reads and writes nothing.
    `windows-link`.
 2. `Cargo.toml` enables a `windows-sys` feature for networking or cryptography.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading
-   API. One exception is the `ShellExecuteW` call in
-   `src/ui/elevation.rs`, which a separate test pins: exactly one call, the
-   `runas` verb, the program's own path from `GetModuleFileNameW` and no
-   arguments. Another pinned call in `src/ui/github_links.rs` may open only the
+   API. The handoff exceptions are confined to `src/ui/elevation.rs`: one
+   `ShellExecuteExW` call with the `runas` verb, this program's own path and
+   generated numeric settings arguments; and one `CreateProcessWithTokenW` call
+   using the interactive shell token and this program's own path. Separate
+   checks pin the child image/token verification, query-only shell process
+   access, bounded cleanup, and settings-store impersonation plus
+   `RegOpenCurrentUser`. Another pinned `ShellExecuteW` call in
+   `src/ui/github_links.rs` may open only the
    fixed author website with `open`, no arguments and explicit command activation.
    The only other use of the Shell API allowed is the fixed list of
    names `src/ui/tray.rs` imports (add, set the version of and delete one
@@ -217,8 +251,9 @@ terminal tool ignores them and reads and writes nothing.
    call for the taskbar-created message. Any other use of the Shell API,
    anywhere, fails.
 4. Either built executable imports any DLL outside a short allowlist of core
-   Windows libraries (which includes `shell32.dll`, for the elevation
-   relaunch, tray icon and explicit author-website handoff). A
+   Windows libraries (which includes `shell32.dll` for the elevation handoff,
+   tray icon and explicit author-website handoff, and `ole32.dll` for COM
+   initialization before UAC). A
    network library such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` is
    therefore rejected even if the source scan missed it.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
@@ -238,16 +273,18 @@ terminal tool ignores them and reads and writes nothing.
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)
 was exercised the same way with a registry-write call in another file, and failed
-as intended. The elevation guards were exercised by adding a parameter to the
-`ShellExecuteW` call and by adding a `ShellExecuteExW` use in another file; both
-failed as intended. The identity-data guard (item 6) and the SMBIOS offset pin
+as intended. The current handoff pins assert the launch APIs, generated
+arguments, this executable's path, token verification, and API confinement;
+they have not been separately mutation-tested. The identity-data guard (item 6) and the SMBIOS offset pin
 (item 8) were exercised by adding a serial-number token to a source file and an
 extra field read to the parser; both failed as intended. The tray guards were
 exercised by importing a balloon-notification flag in `tray.rs`, importing a
 Shell name in `window.rs` and adding a second message-filter call; all three
 failed as intended.
 The author-website guard was exercised by adding an unapproved query to the
-fixed destination; it failed as intended, without launching a browser.
+fixed destination; it failed as intended, without launching a browser. The
+privilege-handoff source pins also assert the exact launch APIs, process/token
+checks, generated arguments, settings impersonation and profile-opening calls.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's
 explicit approval, a note on this page and a changelog entry.
@@ -270,7 +307,8 @@ dumpbin /imports target\release\hardware-info.exe
 ```
 
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
-`ntdll`, `shell32` (elevation, tray and the author-website handoff) and `api-ms-win-core-*`.
+`ntdll`, `shell32` (elevation, tray and the author-website handoff), `ole32`
+(COM initialization before UAC) and `api-ms-win-core-*`.
 
 See exactly what the program has saved (nothing until you change a setting, and
 nothing at all after **Settings > Reset to defaults**):
