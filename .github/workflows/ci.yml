@@ -14,6 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  node-checks:
+    name: Markdown lint and sync-main tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26'
+      - run: npx --yes markdownlint-cli2@0.24.2 --no-modules
+      - run: node --test tests/automation/sync-main.test.cjs
+
   windows-x64:
     name: Windows x64 (format, lint, test, build)
     runs-on: windows-2025
@@ -25,7 +39,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: node --test tests/automation/sync-main.test.cjs
       - run: cargo build --release --locked
       - name: Check the app name Windows reads from the release executable
         shell: pwsh

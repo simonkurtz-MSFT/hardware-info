@@ -38,22 +38,25 @@ tests, not named as test entrypoints or left for runner discovery.
 
 ## Local and CI commands
 
-The Windows x64 CI job runs the formatting, lint, Rust test, Node test, and
-release-build commands below. The ARM64 CI job cross-lints and cross-builds; it
-does not execute tests because a hosted ARM64 Windows runner is unavailable.
+The Windows x64 CI job runs formatting, Rust lint, Rust tests, and a release
+build. A separate Node.js job runs Markdown lint and the automation test. The
+ARM64 CI job cross-lints and cross-builds; it does not execute tests because a
+hosted ARM64 Windows runner is unavailable.
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+npx --yes markdownlint-cli2@0.24.2 --no-modules
 node --test tests/automation/sync-main.test.cjs
 cargo build --release --locked
 cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
 cargo build --release --locked --target aarch64-pc-windows-msvc
 ```
 
-The automation test requires Node.js 24 or later. It uses mock API responses and
-does not update branches. `cargo test --locked` discovers the Rust unit tests
+The automation test requires Node.js 24 or later; CI uses Node.js 26 for both
+Node checks. The test uses mock API responses and does not update branches.
+`cargo test --locked` discovers the Rust unit tests
 through their `#[cfg(test)]` module declarations and the Rust integration tests
 under `tests/`; it does not discover or execute the Node suite. CI invokes the
 Node suite separately, so neither suite is silently omitted or run twice.
