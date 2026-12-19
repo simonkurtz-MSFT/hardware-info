@@ -131,6 +131,14 @@ pub enum RunAs {
 impl RunAs {
     pub const ALL: [Self; 2] = [Self::Administrator, Self::StandardUser];
 
+    pub fn from_elevation(elevated: bool) -> Self {
+        if elevated {
+            Self::Administrator
+        } else {
+            Self::StandardUser
+        }
+    }
+
     pub fn menu_label(self) -> &'static str {
         match self {
             Self::Administrator => "Administrator",
@@ -150,11 +158,72 @@ impl RunAs {
         Self::ALL.into_iter().find(|v| v.stored() == value)
     }
 
-    /// Whether starting with this choice means asking Windows to relaunch the
-    /// program elevated. Never when it already is elevated, which is also what
-    /// stops the relaunched copy from relaunching again.
-    pub fn needs_relaunch(self, elevated: bool) -> bool {
-        self == Self::Administrator && !elevated
+    pub fn is_active(self, elevated: bool) -> bool {
+        matches!(
+            (self, elevated),
+            (Self::Administrator, true) | (Self::StandardUser, false)
+        )
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionDecision {
+    AlreadyActive,
+    StartHandoff,
+    PrivilegeUnknown,
+    HandoffChild,
+}
+
+pub fn transition_decision(
+    requested: RunAs,
+    elevated: Option<bool>,
+    is_handoff_child: bool,
+) -> TransitionDecision {
+    if is_handoff_child {
+        return TransitionDecision::HandoffChild;
+    }
+    match elevated {
+        Some(active) if requested.is_active(active) => TransitionDecision::AlreadyActive,
+        Some(_) => TransitionDecision::StartHandoff,
+        None => TransitionDecision::PrivilegeUnknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupAction {
+    Show,
+    ShowWithPrivilegeError,
+    StartHiddenHandoff,
+    WaitForHiddenCommit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandoffWindowAction {
+    Close,
+    Reveal,
+    Keep,
+}
+
+impl StartupAction {
+    pub fn from_transition(transition: TransitionDecision) -> Self {
+        match transition {
+            TransitionDecision::AlreadyActive => Self::Show,
+            TransitionDecision::PrivilegeUnknown => Self::ShowWithPrivilegeError,
+            TransitionDecision::StartHandoff => Self::StartHiddenHandoff,
+            TransitionDecision::HandoffChild => Self::WaitForHiddenCommit,
+        }
+    }
+
+    pub fn handoff_finished(&mut self, succeeded: bool) -> HandoffWindowAction {
+        let action = if succeeded {
+            HandoffWindowAction::Close
+        } else if *self == Self::StartHiddenHandoff {
+            HandoffWindowAction::Reveal
+        } else {
+            HandoffWindowAction::Keep
+        };
+        *self = Self::Show;
+        action
     }
 }
 
@@ -217,6 +286,11 @@ impl Default for Settings {
 pub type Stored = (u32, u32, u32, u32, u32);
 
 impl Settings {
+    pub fn with_active_mode(mut self, elevated: bool) -> Self {
+        self.run_as = RunAs::from_elevation(elevated);
+        self
+    }
+
     pub fn to_stored(self) -> Stored {
         (
             self.refresh.seconds(),

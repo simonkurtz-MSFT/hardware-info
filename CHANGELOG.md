@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Immediate **Run as** switching between Administrator and Standard user using
+  a coordinated self-restart. The original window remains open until the
+  replacement executable and privilege token are verified and the replacement
+  is ready; cancellation or failure leaves the original running. The handoff
+  launches only this executable, uses the interactive shell token for a
+  standard-user launch, and reads or writes preferences in the interactive
+  user's profile without transferring credentials. `tests/privacy.rs` pins the
+  process, token, shell and registry boundaries. This approved exception adds
+  `ole32.dll` for COM initialization; no crates or network capabilities are
+  added. A failed restart now saves the mode that remained active as the
+  next-start preference, and reports a persistence failure. Its commit signal
+  uses a UIPI-permitted system message without widening the message-filter
+  allowance. Alternate-credential behavior remains unverified.
+- Expanded privilege-handoff tests cover both modes, failure ordering, settings
+  restoration, replacement cleanup and actionable diagnostics. Errors now retain
+  the original cause alongside any rollback or cleanup failure.
 - A pinned Markdown lint check for contributors and CI, including whitespace
   inside fenced examples.
 - Read-only CI coverage for the mocked sync-main script tests.
@@ -180,6 +196,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On startup, keep the initial window hidden while switching to the saved
+  privilege mode, avoiding a flash of the wrong mode. If the handoff fails or
+  UAC is cancelled, show the original window and its actionable error.
+- Standard-user restarts now inherit the caller's desktop so Windows can grant
+  the interactive user access. Token verification failures are distinguished
+  from Windows launch errors. The standard-user token now includes default- and
+  session-adjustment access, both needed by Windows to start the replacement in
+  a live elevated test. The app does not itself adjust the token's defaults or
+  session. The process, token, API, crate and DLL allowlists remain unchanged.
+  The full window handoff still needs interactive verification.
 - The dashboard no longer shows a nearly immovable scrollbar when only the
   blank margin below the last card or warning extends past the window.
 - If Windows hides the tray icon, launching Hardware Info again with the same

@@ -65,6 +65,31 @@ fn run_as_is_saved_as_a_yes_or_no_value() {
 }
 
 #[test]
+fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
+    let settings = Settings {
+        refresh: RefreshInterval::FiveSeconds,
+        unit: TemperatureUnit::Fahrenheit,
+        theme: Theme::Dark,
+        run_as: RunAs::Administrator,
+        minimize_to: MinimizeTo::SystemTray,
+    };
+    assert_eq!(
+        settings.with_active_mode(false),
+        Settings {
+            run_as: RunAs::StandardUser,
+            ..settings
+        }
+    );
+    assert_eq!(
+        settings.with_active_mode(true),
+        Settings {
+            run_as: RunAs::Administrator,
+            ..settings
+        }
+    );
+}
+
+#[test]
 fn minimize_to_is_saved_as_a_yes_or_no_value() {
     let saved = |minimize_to| {
         Settings {
@@ -93,12 +118,82 @@ fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
 }
 
 #[test]
-fn relaunches_only_to_gain_administrator_rights_it_does_not_have() {
-    assert!(RunAs::Administrator.needs_relaunch(false));
-    // Already elevated, including the relaunched copy: never again.
-    assert!(!RunAs::Administrator.needs_relaunch(true));
-    assert!(!RunAs::StandardUser.needs_relaunch(false));
-    assert!(!RunAs::StandardUser.needs_relaunch(true));
+fn privilege_transition_is_a_no_op_when_the_requested_mode_is_active() {
+    for (requested, elevated) in [(RunAs::Administrator, true), (RunAs::StandardUser, false)] {
+        assert_eq!(
+            transition_decision(requested, Some(elevated), false),
+            TransitionDecision::AlreadyActive
+        );
+    }
+}
+
+#[test]
+fn privilege_transition_relaunches_only_when_the_effective_mode_differs() {
+    assert_eq!(
+        transition_decision(RunAs::Administrator, Some(false), false),
+        TransitionDecision::StartHandoff
+    );
+    assert_eq!(
+        transition_decision(RunAs::StandardUser, Some(true), false),
+        TransitionDecision::StartHandoff
+    );
+    assert_eq!(
+        transition_decision(RunAs::StandardUser, None, false),
+        TransitionDecision::PrivilegeUnknown
+    );
+}
+
+#[test]
+fn handoff_children_never_start_another_transition() {
+    assert_eq!(
+        transition_decision(RunAs::Administrator, Some(false), true),
+        TransitionDecision::HandoffChild
+    );
+}
+
+#[test]
+fn startup_keeps_relaunch_and_uncommitted_children_hidden() {
+    for (requested, active, child, expected) in [
+        (
+            RunAs::Administrator,
+            Some(false),
+            false,
+            StartupAction::StartHiddenHandoff,
+        ),
+        (
+            RunAs::StandardUser,
+            Some(true),
+            false,
+            StartupAction::StartHiddenHandoff,
+        ),
+        (RunAs::Administrator, Some(true), false, StartupAction::Show),
+        (RunAs::StandardUser, Some(false), false, StartupAction::Show),
+        (
+            RunAs::Administrator,
+            None,
+            false,
+            StartupAction::ShowWithPrivilegeError,
+        ),
+        (
+            RunAs::Administrator,
+            Some(true),
+            true,
+            StartupAction::WaitForHiddenCommit,
+        ),
+    ] {
+        let action = StartupAction::from_transition(transition_decision(requested, active, child));
+        assert_eq!(action, expected);
+    }
+}
+
+#[test]
+fn startup_handoff_reveals_original_only_on_failure_and_only_once() {
+    let mut startup = StartupAction::StartHiddenHandoff;
+    assert_eq!(startup.handoff_finished(false), HandoffWindowAction::Reveal);
+    assert_eq!(startup.handoff_finished(false), HandoffWindowAction::Keep);
+    assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
+    let mut startup = StartupAction::StartHiddenHandoff;
+    assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
 }
 
 #[test]

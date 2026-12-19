@@ -71,6 +71,13 @@ informs the responsibility-based layout documented here. Its
 [`templates/instructions/javascript.instructions.md`](https://github.com/simonkurtz-MSFT/best-practices/blob/dd47d8962eeb21d6b3e151dcebfafcad4b5712cc/templates/instructions/javascript.instructions.md)
 informs the automation test naming and discovery guidance.
 
+The collection's `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` also inform the handoff's pure
+diagnostics and boundary tests in `src/ui/handoff.rs`,
+`src/ui/tests/handoff.rs` and `src/ui/tests/settings_store.rs`. The tests use
+Rust's existing runner, deterministic platform fakes and an isolated registry
+key; live UAC and cross-integrity behavior require separate Windows validation.
+
 This repository adapts those practices to Cargo's privacy model: unit tests
 remain private child modules under `#[cfg(test)]` rather than becoming
 integration-test APIs. The source-to-destination changes are the Rust unit-test
