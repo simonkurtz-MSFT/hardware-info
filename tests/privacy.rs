@@ -237,6 +237,7 @@ fn privilege_handoff_starts_and_verifies_only_this_executable() {
     assert!(compact.contains("OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,process_id)"));
     assert!(compact.contains("GetWindowThreadProcessId(shell,&mutprocess_id)"));
     assert!(compact.contains("OpenProcessToken(process,TOKEN_QUERY|TOKEN_DUPLICATE,&muttoken)"));
+    assert!(compact.contains("letprimary=duplicate_token(token,TOKEN_QUERY|TOKEN_ASSIGN_PRIMARY|TOKEN_DUPLICATE|TOKEN_ADJUST_DEFAULT|TOKEN_ADJUST_SESSIONID,TokenPrimary)?;"));
     assert!(compact.contains("QueryFullProcessImageNameW("));
     assert!(compact.contains("TokenElevation"));
     assert!(compact.contains("DuplicateTokenEx("));

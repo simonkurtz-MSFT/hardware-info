@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   added. A failed restart now saves the mode that remained active as the
   next-start preference, and reports a persistence failure. Its commit signal
   uses a UIPI-permitted system message without widening the message-filter
-  allowance. Live UAC and alternate-credential behavior remain unverified.
+  allowance. Alternate-credential behavior remains unverified.
 - Expanded privilege-handoff tests cover both modes, failure ordering, settings
   restoration, replacement cleanup and actionable diagnostics. Errors now retain
   the original cause alongside any rollback or cleanup failure.
@@ -198,7 +198,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Standard-user restarts now inherit the caller's desktop so Windows can grant
   the interactive user access. Token verification failures are distinguished
-  from Windows launch errors. The reported error 5 still needs live retesting.
+  from Windows launch errors. The standard-user token now includes default- and
+  session-adjustment access, both needed by Windows to start the replacement in
+  a live elevated test. The app does not itself adjust the token's defaults or
+  session. The process, token, API, crate and DLL allowlists remain unchanged.
+  The full window handoff still needs interactive verification.
 - The dashboard no longer shows a nearly immovable scrollbar when only the
   blank margin below the last card or warning extends past the window.
 - If Windows hides the tray icon, launching Hardware Info again with the same
