@@ -152,6 +152,51 @@ fn handoff_children_never_start_another_transition() {
 }
 
 #[test]
+fn startup_keeps_relaunch_and_uncommitted_children_hidden() {
+    for (requested, active, child, expected) in [
+        (
+            RunAs::Administrator,
+            Some(false),
+            false,
+            StartupAction::StartHiddenHandoff,
+        ),
+        (
+            RunAs::StandardUser,
+            Some(true),
+            false,
+            StartupAction::StartHiddenHandoff,
+        ),
+        (RunAs::Administrator, Some(true), false, StartupAction::Show),
+        (RunAs::StandardUser, Some(false), false, StartupAction::Show),
+        (
+            RunAs::Administrator,
+            None,
+            false,
+            StartupAction::ShowWithPrivilegeError,
+        ),
+        (
+            RunAs::Administrator,
+            Some(true),
+            true,
+            StartupAction::WaitForHiddenCommit,
+        ),
+    ] {
+        let action = StartupAction::from_transition(transition_decision(requested, active, child));
+        assert_eq!(action, expected);
+    }
+}
+
+#[test]
+fn startup_handoff_reveals_original_only_on_failure_and_only_once() {
+    let mut startup = StartupAction::StartHiddenHandoff;
+    assert_eq!(startup.handoff_finished(false), HandoffWindowAction::Reveal);
+    assert_eq!(startup.handoff_finished(false), HandoffWindowAction::Keep);
+    assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
+    let mut startup = StartupAction::StartHiddenHandoff;
+    assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
+}
+
+#[test]
 fn fahrenheit_conversion_is_exact_at_known_points() {
     let f = TemperatureUnit::Fahrenheit;
     assert_eq!(f.convert_celsius(0.0), 32.0);

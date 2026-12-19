@@ -68,7 +68,10 @@ use crate::handoff::{
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::process::ProcessMeter;
-use crate::settings::{MinimizeTo, RunAs, Settings, TransitionDecision, transition_decision};
+use crate::settings::{
+    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
+    transition_decision,
+};
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
@@ -242,6 +245,7 @@ struct App {
     elevated: Option<bool>,
     profile: Option<elevation::UserProfile>,
     handoff_child: bool,
+    startup_action: StartupAction,
     handoff_pending: bool,
     handoff_target: Option<RunAs>,
     handoff_cancelled: Arc<AtomicBool>,
@@ -329,6 +333,11 @@ pub fn run() -> i32 {
     if handoff_child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
         return 1;
     }
+    let startup_action = StartupAction::from_transition(transition_decision(
+        settings.run_as,
+        elevated,
+        handoff_child,
+    ));
     if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
     }
@@ -354,6 +363,7 @@ pub fn run() -> i32 {
         elevated,
         profile,
         handoff_child,
+        startup_action,
         handoff_pending: false,
         handoff_target: handoff_request.map(|request| request.settings.run_as),
         handoff_cancelled: Arc::new(AtomicBool::new(false)),
@@ -453,31 +463,29 @@ pub fn run() -> i32 {
         unsafe { (*app_ptr).worker = Some(handle.thread().clone()) };
     }
 
-    if handoff_child {
-        // The coordinator validates the child process token and sends this
-        // window a commit message before it becomes visible.
-        // SAFETY: the live child window is owned by this thread.
-        if unsafe { SetTimer(hwnd, HANDOFF_TIMER_ID, HANDOFF_CHILD_TIMEOUT_MS, None) } == 0 {
-            // SAFETY: destroying the uncommitted hidden window releases App.
-            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
-            return 1;
-        }
-    } else {
-        // SAFETY: `hwnd` is a live window owned by this thread.
-        unsafe { ShowWindow(hwnd, SW_SHOW) };
-        match transition_decision(settings.run_as, elevated, false) {
-            TransitionDecision::StartHandoff => {
-                if let Some(app) = app_from_window(hwnd) {
-                    begin_handoff(hwnd, app, settings, false);
-                }
+    match startup_action {
+        StartupAction::WaitForHiddenCommit => {
+            // SAFETY: the coordinator verifies this hidden child before commit.
+            if unsafe { SetTimer(hwnd, HANDOFF_TIMER_ID, HANDOFF_CHILD_TIMEOUT_MS, None) } == 0 {
+                // SAFETY: destroying the uncommitted hidden window releases App.
+                unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
+                return 1;
             }
-            TransitionDecision::PrivilegeUnknown => {
+        }
+        StartupAction::StartHiddenHandoff => {
+            if let Some(app) = app_from_window(hwnd) {
+                begin_handoff(hwnd, app, settings, false);
+            }
+        }
+        StartupAction::Show | StartupAction::ShowWithPrivilegeError => {
+            // SAFETY: `hwnd` is a live window owned by this thread.
+            unsafe { ShowWindow(hwnd, SW_SHOW) };
+            if startup_action == StartupAction::ShowWithPrivilegeError {
                 show_startup_error(
                     "Windows could not determine Hardware Info's active privilege level. \
                      The window remains open and no restart was attempted.",
                 );
             }
-            TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
         }
     }
 
@@ -1328,6 +1336,7 @@ unsafe extern "system" fn window_proc(
         let result = app_from_window(hwnd).map(|app| {
             let target = app.handoff_target.unwrap_or(app.settings.run_as);
             let active = app.elevated;
+            let window_action = app.startup_action.handoff_finished(wparam == 0);
             app.handoff_pending = false;
             app.handoff_target = None;
             let persistence = if wparam == 0 {
@@ -1339,14 +1348,18 @@ unsafe extern "system" fn window_proc(
                 }
                 result
             };
-            (target, active, persistence)
+            (target, active, persistence, window_action)
         });
-        if let Some((target, active, persistence)) = result {
-            if wparam == 0 {
+        if let Some((target, active, persistence, window_action)) = result {
+            if window_action == HandoffWindowAction::Close {
                 // SAFETY: the replacement is visible and ready; closing this
                 // window stops its sampler and removes its tray icon.
                 unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
             } else {
+                if window_action == HandoffWindowAction::Reveal {
+                    // SAFETY: the hidden startup window remains live after a failed handoff.
+                    unsafe { ShowWindow(hwnd, SW_SHOW) };
+                }
                 show_handoff_error(
                     hwnd,
                     target,

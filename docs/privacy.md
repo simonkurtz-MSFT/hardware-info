@@ -123,6 +123,9 @@ sensor access follows the selected privilege mode. `src/ui/elevation.rs` is the
 only process/token handoff module:
 
 1. The original window stays open while a worker starts the same executable.
+   At startup the original window stays hidden during this handoff; it is shown
+   if the handoff fails or is cancelled. Switching modes in an already open
+   window leaves that window visible until its replacement is ready.
    For Administrator, it calls `ShellExecuteExW` once with the `runas` verb and
    a generated numeric settings payload; Windows owns the consent or credential
    prompt. For Standard user, it duplicates the token of the interactive shell

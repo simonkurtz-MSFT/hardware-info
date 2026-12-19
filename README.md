@@ -60,6 +60,8 @@ user immediately: the current window stays available until Windows has started
 and verified its replacement. If elevation is cancelled or the replacement
 fails, the current window remains open and its active mode is saved as the
 next-start preference; the app attempts to preserve its other preferences too.
+On a new launch, the initial window stays hidden while it switches to the
+saved mode; if the switch fails or UAC is declined, it appears with an error.
 If saving fails, the app reports the error. If preferences were written for the
 replacement, the app attempts to restore them and reports an error if Windows
 cannot restore them.
@@ -160,8 +162,10 @@ You can switch between Settings and About with a single click.
   user's standard token. The current window remains usable until the replacement
   is verified and ready, then closes. If the restart fails or UAC is cancelled,
   the original remains open and the app attempts to save its active mode for the
-  next start. Errors explain the failure, possible recovery steps and whether
-  settings or replacement-process cleanup also failed. The "This app" card
+  next start. On startup, the initial window stays hidden until the requested
+  mode is ready or the handoff fails. Errors explain the failure, possible
+  recovery steps and whether settings or replacement-process cleanup also failed.
+  The "This app" card
   shows the active rights. The app starts only itself and inspects only the
   shell process token needed for a standard-user launch; see
   [Privacy](docs/privacy.md#administrator-elevation).

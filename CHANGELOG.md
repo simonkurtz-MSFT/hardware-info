@@ -196,6 +196,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On startup, keep the initial window hidden while switching to the saved
+  privilege mode, avoiding a flash of the wrong mode. If the handoff fails or
+  UAC is cancelled, show the original window and its actionable error.
 - Standard-user restarts now inherit the caller's desktop so Windows can grant
   the interactive user access. Token verification failures are distinguished
   from Windows launch errors. The standard-user token now includes default- and

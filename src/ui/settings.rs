@@ -189,6 +189,44 @@ pub fn transition_decision(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupAction {
+    Show,
+    ShowWithPrivilegeError,
+    StartHiddenHandoff,
+    WaitForHiddenCommit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandoffWindowAction {
+    Close,
+    Reveal,
+    Keep,
+}
+
+impl StartupAction {
+    pub fn from_transition(transition: TransitionDecision) -> Self {
+        match transition {
+            TransitionDecision::AlreadyActive => Self::Show,
+            TransitionDecision::PrivilegeUnknown => Self::ShowWithPrivilegeError,
+            TransitionDecision::StartHandoff => Self::StartHiddenHandoff,
+            TransitionDecision::HandoffChild => Self::WaitForHiddenCommit,
+        }
+    }
+
+    pub fn handoff_finished(&mut self, succeeded: bool) -> HandoffWindowAction {
+        let action = if succeeded {
+            HandoffWindowAction::Close
+        } else if *self == Self::StartHiddenHandoff {
+            HandoffWindowAction::Reveal
+        } else {
+            HandoffWindowAction::Keep
+        };
+        *self = Self::Show;
+        action
+    }
+}
+
 /// Where the window goes when it is minimized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MinimizeTo {
