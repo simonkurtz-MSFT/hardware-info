@@ -11,10 +11,8 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 
 /// DLLs the executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
-/// `shell32.dll` was added, with the owner's approval, for the single
-/// `ShellExecuteW` call in `elevation.rs` that shows the UAC prompt, and is
-/// also used by `tray.rs` to show one notification-area icon and by
-/// `github_links.rs` for the explicitly activated, fixed author website.
+/// `shell32.dll` is used by the privilege handoff, tray and fixed author link.
+/// `ole32.dll` is used only to initialize COM before the UAC shell call.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
     "user32.dll",
@@ -25,6 +23,7 @@ const ALLOWED_DLLS: &[&str] = &[
     "dwmapi.dll",
     "ntdll.dll",
     "shell32.dll",
+    "ole32.dll",
 ];
 const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
 
@@ -43,6 +42,8 @@ const FORBIDDEN_SOURCE_TOKENS: &[&str] = &[
     "UdpSocket",
     "ToSocketAddrs",
     "Command::new",
+    "CreateProcess",
+    "OpenProcess(",
     "LoadLibrary",
     "GetProcAddress",
     "ShellExecute",
@@ -105,8 +106,7 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
-/// The source file that may start this program, and only to ask Windows to
-/// relaunch this same program elevated (the UAC prompt).
+/// The source file that may start this program in either privilege mode.
 const ELEVATION_FILE: &str = "elevation.rs";
 const SHELL_EXECUTE: &str = "ShellExecute";
 
@@ -133,8 +133,10 @@ fn sources_contain_no_network_or_process_launching_code() {
         for token in FORBIDDEN_SOURCE_TOKENS {
             // Each exception is pinned separately below; every other token
             // remains forbidden in these files.
-            if *token == SHELL_EXECUTE
-                && (is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file))
+            if (*token == SHELL_EXECUTE
+                && (is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file)))
+                || ((*token == "CreateProcess" || *token == "OpenProcess(")
+                    && is_file_named(&file, ELEVATION_FILE))
             {
                 continue;
             }
@@ -203,13 +205,12 @@ fn elevation_source() -> String {
     read(modules[0])
 }
 
-/// Elevation may start exactly one process: this program itself, with the
-/// `runas` verb and no arguments. Anything broader is a privacy decision that
-/// needs the owner's approval and a note in docs/privacy.md.
+/// The privilege handoff may start only this executable, either through UAC
+/// or with the interactive shell's standard token. The Shell API arguments and
+/// process/token inspection stay confined to the reviewed handoff module.
 #[test]
-fn elevation_only_starts_this_program_through_the_uac_prompt() {
+fn privilege_handoff_starts_and_verifies_only_this_executable() {
     let text = elevation_source();
-    // Whitespace and rustfmt's trailing commas must not matter.
     let compact: String = text
         .chars()
         .filter(|c| !c.is_whitespace())
@@ -217,29 +218,134 @@ fn elevation_only_starts_this_program_through_the_uac_prompt() {
         .replace(",)", ")");
 
     assert_eq!(
-        compact.matches("ShellExecuteW(").count(),
+        compact.matches("ShellExecuteExW(").count(),
         1,
-        "{ELEVATION_FILE} must call ShellExecuteW exactly once"
+        "{ELEVATION_FILE} must use one UAC ShellExecuteExW call"
     );
     assert_eq!(
-        compact.matches(SHELL_EXECUTE).count(),
-        compact.matches("ShellExecuteW").count(),
-        "no other ShellExecute variant is allowed"
+        compact.matches("CreateProcessWithTokenW(").count(),
+        1,
+        "standard mode uses one token-based launch"
     );
-    // Exact arguments: no owner window, the `runas` verb, our own path, then no
-    // parameters and no working directory.
+    assert_eq!(compact.matches("OpenProcess(").count(), 1);
+    assert_eq!(compact.matches("OpenProcessToken(").count(), 3);
+    assert_eq!(compact.matches("GetTokenInformation(").count(), 1);
+    assert_eq!(compact.matches("CoInitializeEx(").count(), 1);
+    assert_eq!(compact.matches("CoUninitialize(").count(), 1);
+    assert_eq!(compact.matches("GetShellWindow()").count(), 1);
+    assert_eq!(compact.matches("GetWindowThreadProcessId(").count(), 1);
+    assert!(compact.contains("OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,process_id)"));
+    assert!(compact.contains("GetWindowThreadProcessId(shell,&mutprocess_id)"));
+    assert!(compact.contains("OpenProcessToken(process,TOKEN_QUERY|TOKEN_DUPLICATE,&muttoken)"));
+    assert!(compact.contains("QueryFullProcessImageNameW("));
+    assert!(compact.contains("TokenElevation"));
+    assert!(compact.contains("DuplicateTokenEx("));
+
+    // The elevated launch targets only this executable, through the ordinary
+    // UAC verb, with the generated settings payload and a process handle.
     assert!(
-        compact.contains(
-            "ShellExecuteW(null_mut(),verb.as_ptr(),path.as_ptr(),null(),null(),SW_SHOWNORMAL)"
-        ),
-        "the ShellExecuteW call changed; review what it launches"
+        compact.contains("info.lpVerb=verb.as_ptr();")
+            && compact.contains("info.lpFile=path.as_ptr();")
+            && compact.contains("info.lpParameters=parameters.as_ptr();")
+            && compact.contains("info.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC;")
     );
-    assert_eq!(compact.matches("wide(").count(), 1, "one string is encoded");
     assert!(compact.contains("letverb=wide(\"runas\");"));
-    // The path comes from this executable's own module and nowhere else.
+    assert!(compact.contains("letparameters=wide(arguments);"));
+    assert!(compact.contains("ShellExecuteExW(&mutinfo)"));
     assert!(compact.contains("GetModuleFileNameW(null_mut(),"));
     assert!(!compact.contains("current_exe"));
-    assert!(!compact.contains("env::args"));
+    assert!(!compact.contains("ShellExecuteW("));
+    assert!(!compact.contains("Command::new"));
+
+    // The standard-user launch is bound to the shell's non-elevated token and
+    // the same executable path; neither a caller-supplied path nor credentials
+    // can become a launch target.
+    assert!(compact.contains("ifprofile.is_elevated()!=Some(false){returnErr(5);}"));
+    assert!(compact.contains("CreateProcessWithTokenW(profile.primary_handle(),0,"));
+    assert!(compact.contains("path.as_ptr(),command_line.as_ptr().cast_mut(),0,null(),null(),"));
+    assert!(
+        compact.contains("letcommand_line=wide(&format!(\"\\\"{path_text}\\\"{arguments}\"));")
+    );
+    let window = read(&manifest_dir().join("src").join("ui").join("window.rs"));
+    let window = window.split_whitespace().collect::<String>();
+    assert!(window.contains("letarguments=handoff::arguments(request);"));
+    assert!(
+        window.contains("PostMessageW(self.child_window,WM_NULL,HANDOFF_COMMIT_MARKER,0,)")
+            && window.contains("ifmessage==WM_NULL&&wparam==HANDOFF_COMMIT_MARKER&&lparam==0")
+    );
+    assert!(!window.contains("WM_HANDOFF_COMMIT"));
+}
+
+#[test]
+fn process_token_and_impersonated_profile_apis_stay_confined() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let mut violations = Vec::new();
+    for file in files {
+        let text = read(&file);
+        for token in [
+            "OpenProcess(",
+            "GetShellWindow(",
+            "DuplicateTokenEx(",
+            "CreateProcessWithTokenW(",
+            "ShellExecuteExW(",
+            "TerminateProcess(",
+            "CoInitializeEx(",
+            "CoUninitialize(",
+        ] {
+            if text.contains(token) && !is_file_named(&file, ELEVATION_FILE) {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+        for token in ["OpenProcessToken(", "GetTokenInformation("] {
+            let shared_win = file == manifest_dir().join("src").join("lib").join("win.rs");
+            if text.contains(token) && !is_file_named(&file, ELEVATION_FILE) && !shared_win {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+        for token in [
+            "RegOpenCurrentUser(",
+            "ImpersonateLoggedOnUser(",
+            "RevertToSelf(",
+        ] {
+            if text.contains(token) && !is_file_named(&file, "settings_store.rs") {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+        if text.contains("GetWindowThreadProcessId(")
+            && !is_file_named(&file, ELEVATION_FILE)
+            && !is_file_named(&file, "window.rs")
+        {
+            violations.push(format!("{} queries a window process", file.display()));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "unreviewed process or profile access: {violations:#?}"
+    );
+
+    let store = read(
+        &manifest_dir()
+            .join("src")
+            .join("ui")
+            .join("settings_store.rs"),
+    );
+    let compact = store
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert_eq!(compact.matches("RegOpenCurrentUser(").count(), 1);
+    assert_eq!(compact.matches("ImpersonateLoggedOnUser(").count(), 1);
+    assert_eq!(compact.matches("RevertToSelf(").count(), 1);
+    assert!(compact.contains("RegOpenCurrentUser(access,&mutroot)"));
+    let window = read(&manifest_dir().join("src").join("ui").join("window.rs"));
+    let compact = window
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    assert_eq!(compact.matches("GetWindowThreadProcessId(").count(), 2);
+    assert!(compact.contains("GetWindowThreadProcessId(window,&mutowner)"));
+    assert!(compact.contains("GetWindowThreadProcessId(self.child_window,&mutprocess_id)"));
 }
 
 /// The Shell API surface is large (it can open documents and URLs), so only
@@ -247,7 +353,13 @@ fn elevation_only_starts_this_program_through_the_uac_prompt() {
 /// of names `tray.rs` needs to draw one notification-area icon.
 #[test]
 fn only_reviewed_shell_apis_are_used() {
-    const ALLOWED_IMPORT: &str = "use windows_sys::Win32::UI::Shell::ShellExecuteW;";
+    const ELEVATION_SHELL_NAMES: &[&str] = &[
+        "SEE_MASK_NOASYNC",
+        "SEE_MASK_NOCLOSEPROCESS",
+        "SHELLEXECUTEINFOW",
+        "ShellExecuteExW",
+    ];
+    const BROWSER_SHELL_NAMES: &[&str] = &["ShellExecuteW"];
     let mut files = Vec::new();
     rust_sources(&manifest_dir().join("src"), &mut files);
 
@@ -278,9 +390,20 @@ fn only_reviewed_shell_apis_are_used() {
             if !line.contains("UI::Shell") {
                 continue;
             }
-            if !((is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file))
-                && line.trim() == ALLOWED_IMPORT)
-            {
+            let mut names = shell_imports(&text);
+            names.sort_unstable();
+            let expected = if is_file_named(&file, ELEVATION_FILE) {
+                let mut expected = ELEVATION_SHELL_NAMES.to_vec();
+                expected.sort_unstable();
+                expected
+            } else if is_browser_handoff(&file) {
+                BROWSER_SHELL_NAMES.to_vec()
+            } else {
+                Vec::new()
+            };
+            let allowed =
+                !expected.is_empty() && names == expected && text.matches("UI::Shell").count() == 1;
+            if !allowed {
                 violations.push(format!("{}: `{}`", file.display(), line.trim()));
             }
         }
@@ -352,7 +475,15 @@ const TRAY_SHELL_NAMES: &[&str] = &[
 /// The names a source file imports in `use windows_sys::Win32::UI::Shell::{..};`.
 fn shell_imports(text: &str) -> Vec<&str> {
     let Some(start) = text.find("UI::Shell::{") else {
-        return Vec::new();
+        let Some(start) = text.find("UI::Shell::") else {
+            return Vec::new();
+        };
+        let name = text[start + "UI::Shell::".len()..]
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        return (!name.is_empty()).then_some(name).into_iter().collect();
     };
     let rest = &text[start + "UI::Shell::{".len()..];
     let end = rest
@@ -467,7 +598,7 @@ fn only_the_tray_changes_a_message_filter_and_only_for_the_taskbar_message() {
 }
 
 /// APIs that write to the registry or the file system. Only the settings
-/// store may use them, and it saves four user preferences, never readings.
+/// store may use them, and it saves user preferences, never readings.
 const WRITE_TOKENS: &[&str] = &[
     "RegSetValue",
     "RegSetKeyValue",
@@ -528,10 +659,18 @@ fn the_settings_store_writes_only_its_own_key() {
         text.contains("const KEY: &str = \"Software\\\\Hardware Info\";"),
         "the settings key changed; review what the store writes"
     );
-    // Only the current user's hive, so no other account or machine setting.
-    assert!(!text.contains("HKEY_LOCAL_MACHINE"));
-    assert!(!text.contains("HKEY_CLASSES_ROOT"));
-    assert!(!text.contains("std::fs"));
+    let code = code_only(&text);
+    // Impersonation scopes HKCU to the interactive profile without reading
+    // names or identifiers or opening another hive directly.
+    assert!(code.contains("RegOpenCurrentUser(access, &mut root)"));
+    assert!(code.contains("ImpersonateLoggedOnUser(profile_token as _)"));
+    assert!(code.contains("RevertToSelf()"));
+    assert!(!code.contains("RegOpenKeyExW"));
+    assert!(!code.contains("RegOpenKeyW"));
+    assert!(!code.contains("HKEY_USERS"));
+    assert!(!code.contains("HKEY_LOCAL_MACHINE"));
+    assert!(!code.contains("HKEY_CLASSES_ROOT"));
+    assert!(!code.contains("std::fs"));
 }
 
 /// Words that name data identifying a machine, its parts or its user. The

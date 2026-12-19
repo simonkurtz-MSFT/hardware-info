@@ -19,6 +19,8 @@ mod gdi;
 #[cfg(windows)]
 mod github_links;
 #[cfg(windows)]
+mod handoff;
+#[cfg(windows)]
 mod menu_window;
 #[cfg(windows)]
 mod process;

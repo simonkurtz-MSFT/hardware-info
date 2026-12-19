@@ -40,3 +40,36 @@ fn clear_removes_what_was_saved() {
     assert!(clear_at(&key));
     assert_eq!(load_from(&key), Settings::default());
 }
+
+#[test]
+fn fallback_active_mode_persists_without_losing_other_preferences() {
+    let key = test_key("active-mode-fallback");
+    let original = Settings {
+        refresh: RefreshInterval::FiveSeconds,
+        unit: TemperatureUnit::Fahrenheit,
+        theme: Theme::Dark,
+        run_as: RunAs::Administrator,
+        minimize_to: MinimizeTo::SystemTray,
+    };
+    assert!(save_to(&key, &original));
+    for (elevated, mode) in [(false, RunAs::StandardUser), (true, RunAs::Administrator)] {
+        let mut current = original;
+        let result =
+            crate::handoff::remember_active_mode(&mut current, Some(elevated), |settings| {
+                if save_to(&key, settings) {
+                    crate::handoff::ActiveModePersistence::Saved
+                } else {
+                    crate::handoff::ActiveModePersistence::Failed(1)
+                }
+            });
+        assert_eq!(result, crate::handoff::ActiveModePersistence::Saved);
+        assert_eq!(
+            load_from(&key),
+            Settings {
+                run_as: mode,
+                ..original
+            }
+        );
+    }
+    assert!(clear_at(&key));
+}

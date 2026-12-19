@@ -9,7 +9,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
@@ -33,18 +33,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IsIconic, IsWindowVisible, LoadCursorW,
-    MB_ICONERROR, MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
-    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
-    SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG,
-    SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageTimeoutW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-    WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_NCDESTROY, WM_PAINT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_VSCROLL,
-    WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowThreadProcessId, HICON, IDC_ARROW, IsIconic,
+    IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN,
+    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
+    SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
+    SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE,
+    SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -60,10 +61,14 @@ use crate::elevation;
 use crate::gdi::{
     DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
 };
+use crate::handoff::{
+    self, AbortFailures, ActiveModePersistence, HandoffError, HandoffFailure, HandoffPlatform,
+    HandoffRequest,
+};
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::process::ProcessMeter;
-use crate::settings::{MinimizeTo, Settings};
+use crate::settings::{MinimizeTo, RunAs, Settings, TransitionDecision, transition_decision};
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
@@ -77,6 +82,11 @@ const WM_APP_SAMPLE: u32 = WM_APP + 1;
 /// tray happens outside the size message that announced the minimizing.
 const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
 const WM_RECOVER_TRAY: u32 = WM_APP + 6;
+const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
+const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
+const HANDOFF_COMMIT_MARKER: usize = 0x4849;
+const HANDOFF_TIMER_ID: usize = 1;
+const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
 const WINDOW_TITLE: &str = "Hardware Info";
 const WHEEL_DELTA: i32 = 120;
@@ -230,6 +240,12 @@ struct App {
     settings: Settings,
     /// Whether this process runs as Administrator; `None` if Windows would not say.
     elevated: Option<bool>,
+    profile: Option<elevation::UserProfile>,
+    handoff_child: bool,
+    handoff_pending: bool,
+    handoff_target: Option<RunAs>,
+    handoff_cancelled: Arc<AtomicBool>,
+    handoff_committed: Arc<AtomicBool>,
     dark: bool,
     dpi: u32,
     resources: Option<Resources>,
@@ -278,16 +294,42 @@ pub fn run() -> i32 {
     // SAFETY: called before any window exists, as the API requires.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 
-    let settings = settings_store::load();
     let elevated = hardware_info::win::is_elevated();
-    // When the rights cannot be determined, never relaunch: a copy that kept
-    // failing the check would otherwise ask again at every start.
-    if settings.run_as.needs_relaunch(elevated.unwrap_or(true)) && elevation::relaunch_elevated() {
-        // The elevated copy takes over; if the prompt is declined this copy
-        // simply keeps running with the rights it has.
-        return 0;
+    let profile = elevation::UserProfile::interactive().or_else(|| {
+        (elevated != Some(true))
+            .then(elevation::UserProfile::current)
+            .flatten()
+    });
+    if elevated == Some(true) && profile.is_none() {
+        show_startup_error(
+            "Hardware Info could not access the interactive user's profile. \
+             Close the app and start it from the Windows desktop session.",
+        );
+        return 1;
     }
-    if elevated.is_some_and(recover_tray_window) {
+    let profile_token = profile
+        .as_ref()
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    let stored_settings = match settings_store::load(profile_token) {
+        Ok(settings) => settings,
+        Err(error) => {
+            show_startup_error(&format!(
+                "Hardware Info could not read its settings (Windows error {error}). \
+                 Check access to your Windows user profile, then restart the app."
+            ));
+            return 1;
+        }
+    };
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let handoff_request = (arguments.len() == 1)
+        .then(|| arguments[0].to_str().and_then(handoff::parse_argument))
+        .flatten();
+    let handoff_child = handoff_request.is_some();
+    let settings = handoff_request.map_or(stored_settings, |request| request.settings);
+    if handoff_child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
+        return 1;
+    }
+    if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
     }
     let dark = settings.theme.is_dark(system_uses_dark_theme());
@@ -310,6 +352,12 @@ pub fn run() -> i32 {
         worker: None,
         settings,
         elevated,
+        profile,
+        handoff_child,
+        handoff_pending: false,
+        handoff_target: handoff_request.map(|request| request.settings.run_as),
+        handoff_cancelled: Arc::new(AtomicBool::new(false)),
+        handoff_committed: Arc::new(AtomicBool::new(false)),
         dark,
         dpi: 96,
         resources: None,
@@ -405,8 +453,33 @@ pub fn run() -> i32 {
         unsafe { (*app_ptr).worker = Some(handle.thread().clone()) };
     }
 
-    // SAFETY: `hwnd` is a live window owned by this thread.
-    unsafe { ShowWindow(hwnd, SW_SHOW) };
+    if handoff_child {
+        // The coordinator validates the child process token and sends this
+        // window a commit message before it becomes visible.
+        // SAFETY: the live child window is owned by this thread.
+        if unsafe { SetTimer(hwnd, HANDOFF_TIMER_ID, HANDOFF_CHILD_TIMEOUT_MS, None) } == 0 {
+            // SAFETY: destroying the uncommitted hidden window releases App.
+            unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
+            return 1;
+        }
+    } else {
+        // SAFETY: `hwnd` is a live window owned by this thread.
+        unsafe { ShowWindow(hwnd, SW_SHOW) };
+        match transition_decision(settings.run_as, elevated, false) {
+            TransitionDecision::StartHandoff => {
+                if let Some(app) = app_from_window(hwnd) {
+                    begin_handoff(hwnd, app, settings, false);
+                }
+            }
+            TransitionDecision::PrivilegeUnknown => {
+                show_startup_error(
+                    "Windows could not determine Hardware Info's active privilege level. \
+                     The window remains open and no restart was attempted.",
+                );
+            }
+            TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
+        }
+    }
 
     // SAFETY: MSG is plain data; GetMessageW fills it.
     let mut message: MSG = unsafe { zeroed() };
@@ -545,14 +618,54 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
 /// instead of writing the defaults.
 fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
     let old = app.settings;
-    if new == old && !reset {
+    if app.handoff_pending {
         return;
     }
+    if new == old && !reset {
+        match transition_decision(new.run_as, app.elevated, false) {
+            TransitionDecision::StartHandoff => {
+                begin_handoff(hwnd, app, new, false);
+            }
+            TransitionDecision::PrivilegeUnknown => {
+                app.handoff_pending = true;
+                app.handoff_target = Some(new.run_as);
+                post_handoff_result(hwnd, Err(HandoffError::ActivePrivilegeUnknown));
+            }
+            TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
+        }
+        return;
+    }
+
+    if new.run_as != old.run_as || reset {
+        match transition_decision(new.run_as, app.elevated, false) {
+            TransitionDecision::StartHandoff => {
+                begin_handoff(hwnd, app, new, reset);
+                return;
+            }
+            TransitionDecision::PrivilegeUnknown => {
+                app.handoff_pending = true;
+                app.handoff_target = Some(new.run_as);
+                post_handoff_result(hwnd, Err(HandoffError::ActivePrivilegeUnknown));
+                return;
+            }
+            TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
+        }
+    }
+
     app.settings = new;
-    if reset {
-        settings_store::clear();
+    let profile_token = app
+        .profile
+        .as_ref()
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    let saved = if reset {
+        settings_store::clear(profile_token)
     } else {
-        settings_store::save(&new);
+        settings_store::save(profile_token, &new)
+    };
+    if let Err(error) = saved {
+        // SAFETY: the error is an integer and the message is processed after
+        // this settings borrow has ended.
+        unsafe { PostMessageW(hwnd, WM_SETTINGS_ERROR, error as usize, 0) };
     }
 
     if new.refresh != old.refresh {
@@ -575,6 +688,299 @@ fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
         show_taskbar_if_hidden(hwnd);
     }
     invalidate(hwnd);
+}
+
+fn find_window_for_process(process_id: u32) -> Option<HWND> {
+    let class = wide(WINDOW_CLASS);
+    let title = wide(WINDOW_TITLE);
+    let mut previous = null_mut();
+    loop {
+        // SAFETY: both filters are NUL-terminated and remain live through the call.
+        let window = unsafe { FindWindowExW(null_mut(), previous, class.as_ptr(), title.as_ptr()) };
+        if window.is_null() {
+            return None;
+        }
+        let mut owner = 0;
+        // SAFETY: `window` is a live HWND returned by FindWindowExW.
+        unsafe { GetWindowThreadProcessId(window, &mut owner) };
+        if owner == process_id {
+            return Some(window);
+        }
+        previous = window;
+    }
+}
+
+fn is_window(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    // SAFETY: this is a read-only query on the supplied HWND.
+    unsafe { IsWindow(hwnd) != 0 }
+}
+
+fn show_startup_error(message: &str) {
+    let title = wide("Hardware Info");
+    let message = wide(message);
+    // SAFETY: both strings are NUL-terminated and live through the dialog.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
+}
+
+fn show_settings_error(hwnd: HWND, error: u32) {
+    let title = wide("Hardware Info");
+    let message = wide(&format!(
+        "Hardware Info could not save its settings (Windows error {error}). \
+         The choices remain active until this window closes."
+    ));
+    // SAFETY: both strings are NUL-terminated and live through the dialog.
+    unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+fn persist_active_mode(app: &mut App) -> ActiveModePersistence {
+    handoff::remember_active_mode(&mut app.settings, app.elevated, |settings| {
+        let Some(profile) = app.profile.as_ref() else {
+            return ActiveModePersistence::ProfileUnavailable;
+        };
+        match settings_store::save(profile.impersonation_handle(), settings) {
+            Ok(()) => ActiveModePersistence::Saved,
+            Err(error) => ActiveModePersistence::Failed(error),
+        }
+    })
+}
+
+fn show_handoff_error(
+    hwnd: HWND,
+    target: RunAs,
+    active: Option<bool>,
+    failure: HandoffFailure,
+    persistence: ActiveModePersistence,
+) {
+    let title = wide("Hardware Info");
+    let message = wide(&handoff::failure_message(
+        target,
+        active,
+        failure,
+        persistence,
+    ));
+    // SAFETY: both strings are NUL-terminated and live through the dialog.
+    unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+fn begin_handoff(hwnd: HWND, app: &mut App, settings: Settings, reset: bool) {
+    if app.handoff_pending {
+        return;
+    }
+    app.handoff_pending = true;
+    app.handoff_target = Some(settings.run_as);
+    let Some(profile) = app
+        .profile
+        .as_ref()
+        .and_then(elevation::UserProfile::duplicate)
+    else {
+        post_handoff_result(hwnd, Err(HandoffError::ProfileUnavailable));
+        return;
+    };
+    let old_settings = app.elevated.map_or(app.settings, |elevated| {
+        app.settings.with_active_mode(elevated)
+    });
+    let request = HandoffRequest { settings, reset };
+    let cancelled = Arc::clone(&app.handoff_cancelled);
+    let owner = hwnd as usize;
+
+    let spawn = thread::Builder::new()
+        .name("privilege-handoff".into())
+        .spawn(move || {
+            let mut platform = WindowsHandoff {
+                owner,
+                profile,
+                target: settings.run_as,
+                old_settings,
+                child_window: null_mut(),
+                saved_candidate: false,
+                cancelled,
+            };
+            let result = handoff::coordinate(&mut platform, settings.run_as, request);
+            let (status, error) = handoff::encode_result(result);
+            // SAFETY: posting an integer result to the original window is safe;
+            // a closed window simply rejects the message.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    owner as HWND,
+                    WM_HANDOFF_FINISHED,
+                    status,
+                    error,
+                )
+            };
+        });
+    if let Err(error) = spawn {
+        let code = error.raw_os_error().map_or(0, |value| value as u32);
+        post_handoff_result(hwnd, Err(HandoffError::WorkerStartFailed(code)));
+    }
+}
+
+fn post_handoff_result(hwnd: HWND, result: Result<(), HandoffError>) {
+    let (status, error) = handoff::encode_result(result.map_err(HandoffFailure::from));
+    // SAFETY: the result contains only small integers and is handled by the
+    // window after the active App borrow has ended.
+    unsafe { PostMessageW(hwnd, WM_HANDOFF_FINISHED, status, error) };
+}
+
+struct WindowsHandoff {
+    owner: usize,
+    profile: elevation::UserProfile,
+    target: RunAs,
+    old_settings: Settings,
+    child_window: HWND,
+    saved_candidate: bool,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl HandoffPlatform for WindowsHandoff {
+    type Child = elevation::ChildProcess;
+
+    fn launch(
+        &mut self,
+        target: RunAs,
+        request: HandoffRequest,
+    ) -> Result<Self::Child, HandoffError> {
+        let arguments = handoff::arguments(request);
+        let result = match target {
+            RunAs::Administrator => elevation::start_elevated(self.owner, &arguments),
+            RunAs::StandardUser => elevation::start_standard_user(&self.profile, &arguments),
+        };
+        result.map_err(|error| {
+            if error == 1223 {
+                HandoffError::Cancelled
+            } else {
+                HandoffError::LaunchFailed(error)
+            }
+        })
+    }
+
+    fn wait_until_ready(
+        &mut self,
+        child: &mut Self::Child,
+        timeout: Duration,
+    ) -> Result<(), HandoffError> {
+        let started = Instant::now();
+        if !child.is_own_executable() {
+            return Err(HandoffError::PrivilegeMismatch);
+        }
+        loop {
+            if self.cancelled.load(Ordering::Relaxed) || !is_window(self.owner as HWND) {
+                return Err(HandoffError::Cancelled);
+            }
+            if !child
+                .is_running()
+                .map_err(HandoffError::ProcessCheckFailed)?
+            {
+                return Err(HandoffError::ChildExited);
+            }
+            let active = child.is_elevated().ok_or(HandoffError::PrivilegeMismatch)?;
+            let expected = self.target == RunAs::Administrator;
+            if active != expected {
+                return Err(HandoffError::PrivilegeMismatch);
+            }
+            if let Some(window) = find_window_for_process(child.process_id()) {
+                self.child_window = window;
+                return Ok(());
+            }
+            if started.elapsed() >= timeout {
+                return Err(HandoffError::TimedOut);
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    fn commit(
+        &mut self,
+        child: &mut Self::Child,
+        request: HandoffRequest,
+    ) -> Result<(), HandoffError> {
+        let token = self.profile.impersonation_handle();
+        self.saved_candidate = true;
+        let persisted = if request.reset {
+            settings_store::clear(token)
+        } else {
+            settings_store::save(token, &request.settings)
+        };
+        persisted.map_err(HandoffError::SettingsWriteFailed)?;
+
+        // SAFETY: `child_window` belongs to the verified process. WM_NULL is
+        // permitted across UIPI integrity levels; the marker distinguishes this
+        // commit from ordinary null messages without widening the message filter.
+        if unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                self.child_window,
+                WM_NULL,
+                HANDOFF_COMMIT_MARKER,
+                0,
+            )
+        } == 0
+        {
+            // SAFETY: read the error from the failed PostMessageW call above.
+            let error = unsafe { windows_sys::Win32::Foundation::GetLastError() };
+            return Err(HandoffError::CommitFailed(error));
+        }
+
+        let started = Instant::now();
+        loop {
+            if !child
+                .is_running()
+                .map_err(HandoffError::ProcessCheckFailed)?
+            {
+                return Err(HandoffError::ChildExitedDuringCommit);
+            }
+            if !is_window(self.child_window) {
+                return Err(HandoffError::ChildWindowLost);
+            }
+            // SAFETY: the child window was verified above and is still valid.
+            if unsafe { IsWindowVisible(self.child_window) } != 0 {
+                let mut process_id = 0;
+                // SAFETY: `self.child_window` is still valid.
+                unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
+                return (process_id == child.process_id())
+                    .then_some(())
+                    .ok_or(HandoffError::ChildWindowMismatch);
+            }
+            if started.elapsed() >= handoff::STARTUP_TIMEOUT {
+                return Err(HandoffError::CommitTimedOut);
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    fn abort(&mut self, child: Self::Child) -> AbortFailures {
+        if is_window(self.child_window) {
+            // SAFETY: closes only the verified, not-yet-committed app window.
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
+                    self.child_window,
+                    WM_CLOSE,
+                    0,
+                    0,
+                )
+            };
+        }
+        let cleanup_error = handoff::cleanup_child(&child).err();
+        let rollback_error = if self.saved_candidate {
+            settings_store::save(self.profile.impersonation_handle(), &self.old_settings).err()
+        } else {
+            None
+        };
+        AbortFailures {
+            cleanup_error,
+            rollback_error,
+        }
+    }
+
+    fn finish(&mut self, _child: Self::Child) {}
 }
 
 /// Takes the notification-area icon out, if it is shown, and frees it.
@@ -892,6 +1298,77 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_SETTINGS_ERROR {
+        show_settings_error(hwnd, wparam as u32);
+        return 0;
+    }
+
+    if message == WM_NULL && wparam == HANDOFF_COMMIT_MARKER && lparam == 0 {
+        let is_child = app_from_window(hwnd).is_some_and(|app| {
+            if app.handoff_child {
+                app.handoff_committed.store(true, Ordering::Relaxed);
+                true
+            } else {
+                false
+            }
+        });
+        if is_child {
+            // SAFETY: stop the hidden-child watchdog and reveal the window
+            // only after the parent has verified its process token.
+            unsafe {
+                KillTimer(hwnd, HANDOFF_TIMER_ID);
+                ShowWindow(hwnd, SW_SHOW);
+            }
+        }
+        return 0;
+    }
+
+    if message == WM_HANDOFF_FINISHED {
+        let result = app_from_window(hwnd).map(|app| {
+            let target = app.handoff_target.unwrap_or(app.settings.run_as);
+            let active = app.elevated;
+            app.handoff_pending = false;
+            app.handoff_target = None;
+            let persistence = if wparam == 0 {
+                ActiveModePersistence::NotApplicable
+            } else {
+                let result = persist_active_mode(app);
+                if result != ActiveModePersistence::NotApplicable {
+                    invalidate(hwnd);
+                }
+                result
+            };
+            (target, active, persistence)
+        });
+        if let Some((target, active, persistence)) = result {
+            if wparam == 0 {
+                // SAFETY: the replacement is visible and ready; closing this
+                // window stops its sampler and removes its tray icon.
+                unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+            } else {
+                show_handoff_error(
+                    hwnd,
+                    target,
+                    active,
+                    handoff::decode_failure(wparam, lparam),
+                    persistence,
+                );
+            }
+        }
+        return 0;
+    }
+
+    if message == WM_TIMER && wparam == HANDOFF_TIMER_ID {
+        let should_close = app_from_window(hwnd)
+            .is_some_and(|app| app.handoff_child && !app.handoff_committed.load(Ordering::Relaxed));
+        if should_close {
+            // SAFETY: an uncommitted hidden child must never remain behind if
+            // its parent disappears before the bounded handoff ends.
+            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+        }
+        return 0;
+    }
+
     let Some(app) = app_from_window(hwnd) else {
         // SAFETY: default handling for messages before/after the App exists.
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
@@ -1196,6 +1673,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_DESTROY => {
             drop_tray_icon(hwnd, app);
+            app.handoff_cancelled.store(true, Ordering::Relaxed);
             app.shared.stop.store(true, Ordering::Relaxed);
             if let Some(worker) = &app.worker {
                 worker.unpark();
