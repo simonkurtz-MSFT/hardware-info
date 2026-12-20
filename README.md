@@ -10,10 +10,11 @@ clock speeds and instruction sets, the installed memory and the mainboard and
 BIOS. It appears in a small window or as text/JSON in a terminal. It is built for
 x64 and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
 
-**It never touches the network.** There is no telemetry, no update check, no
-account and no cloud. Everything is read locally and shown on screen. Selecting
-the author's website in About explicitly opens your browser; the browser makes
-its own request, without any hardware readings or device details from the app.
+**The application itself makes no network requests.** There is no telemetry, no
+update check, no account and no cloud. Everything is read locally and shown on
+screen. Selecting the author's website in About explicitly opens your browser;
+the browser makes its own request, without any hardware readings or device
+details from the app.
 
 ## Why use it
 
@@ -37,22 +38,67 @@ Use it when you want a quick, trustworthy look at how hot the machine is running
 
 ## How to get started
 
-You need Windows 11 (x64 or ARM64), [Rust via rustup](https://rustup.rs), and the
-Visual Studio Build Tools with the **Desktop development with C++** workload and
-Windows SDK (add the **ARM64 build tools** component to build for ARM64 from an
-x64 PC). If the SDK is installed in a custom location, use a Visual Studio
-Developer shell so `rc.exe` is on `PATH`.
+### Prerequisites
+
+- **To run a published binary:** Windows 11 on x64 or ARM64, and the matching
+  executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases).
+  It is self-contained; Rust, Git, Visual Studio and the Windows SDK are not
+  needed to run it.
+- **To build from source:** Windows 11 on x64 or ARM64, Git, and [Rust installed
+  with rustup](https://rustup.rs/). The checked-in
+  [`rust-toolchain.toml`](rust-toolchain.toml) pins Rust 1.91.0 and the
+  `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` targets. Rustup selects
+  the pinned toolchain when you run Cargo in the repository.
+  - Install Visual Studio Build Tools (or Visual Studio) with the **Desktop
+    development with C++** workload and a **Windows 11 SDK** (any supported
+    version). The project does not pin a Visual Studio, MSVC toolset or SDK
+    release. Build x64 on Windows 11 x64 with the x64/x86 MSVC tools. If
+    selecting individual components in Visual Studio 2022, choose **MSVC v143
+    - VS 2022 C++ x64/x86 build tools (Latest)** for x64 and **MSVC v143 - VS
+    2022 C++ ARM64/ARM64EC build tools (Latest)** for an ARM64 build. For
+    another Visual Studio version, select its corresponding MSVC tools. See
+    Microsoft's [Rust setup
+    guide](https://learn.microsoft.com/windows/dev-environment/rust/setup) and
+    the [Rustup MSVC
+    prerequisites](https://github.com/rust-lang/rustup/blob/main/doc/user-guide/src/installation/windows-msvc.md).
+  - ARM64 MSVC tools are required to build an ARM64 executable, including when
+    cross-building from x64. Cross-building does not run the ARM64 tests;
+    running those requires Windows 11 on native ARM64 hardware.
+  - If `rc.exe` is not on `PATH` (for example, with a custom SDK installation),
+    run the build from a Visual Studio Developer PowerShell or Command Prompt
+    to expose the SDK tools.
+
+On the first source build, rustup may download the pinned toolchain and Cargo
+may fetch the locked dependencies. If they are not already cached, those
+downloads require network access. The built application remains offline at
+runtime.
+
+### Build and run
 
 ```powershell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
 cd hardware-info
 
-cargo run --release --bin hardware-info        # the window
-cargo run --release --bin hardware-info-cli    # a one-shot report in the terminal
+cargo run --release --locked --bin hardware-info
 ```
 
-The first build downloads the pinned Rust toolchain (`rust-toolchain.toml`) and the
-single dependency, then compiles in under a minute.
+This builds and opens the window. Close it to return to the prompt, then run the
+terminal tool for a one-shot report:
+
+```powershell
+cargo run --release --locked --bin hardware-info-cli
+```
+
+To cross-build the ARM64 release executable from x64, run:
+
+```powershell
+cargo build --release --locked --target aarch64-pc-windows-msvc
+```
+
+The ARM64 executable is in `target\aarch64-pc-windows-msvc\release\`.
+
+For optional contributor setup and verification commands, see
+[Development layout and tests](docs/development.md).
 
 By default the window asks Windows to run it as Administrator, so **the first
 launch shows a UAC prompt**. Approve it, or decline and it keeps running as a
@@ -144,15 +190,6 @@ Memory
 Add `--json` for a single-line JSON document, or `--help` for usage. The release
 executables are in `target\release\`; copy either one anywhere, as they are
 self-contained.
-
-### Build for ARM64
-
-```powershell
-cargo build --release --target aarch64-pc-windows-msvc
-```
-
-The ARM64 executables are in `target\aarch64-pc-windows-msvc\release\`. See the
-[verification status](#verification-status) for what has and has not been run.
 
 ## Using the window
 
