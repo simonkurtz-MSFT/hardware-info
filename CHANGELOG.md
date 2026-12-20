@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Aligned value columns across the System, Mainboard and BIOS, Fans, and This
+  app cards, with a shared width-aware label column for narrower windows.
+
 ## [1.0.0-beta.2] - 2026-12-20
 
 ### Added
