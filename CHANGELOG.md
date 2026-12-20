@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- GitHub builds distributable executables only in the tag-triggered release
+  workflow, not on pull requests or merges to `main`.
+
 ## [1.0.0-beta.2] - 2026-12-20
 
 ### Added

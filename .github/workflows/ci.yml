@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
 
@@ -31,7 +29,7 @@ jobs:
       - run: node --test tests/automation
 
   windows-x64:
-    name: Windows x64 (format, lint, test, build)
+    name: Windows x64 (format, lint, test)
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -42,20 +40,12 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo build --release --locked
-      - name: Check the app name Windows reads from the release executable
-        shell: pwsh
-        run: |
-          $info = (Get-Item target\release\hardware-info.exe).VersionInfo
-          if ($info.FileDescription -cne 'Hardware Info' -or $info.ProductName -cne 'Hardware Info') {
-            throw 'Missing or incorrect Windows app name'
-          }
 
   # Hosted ARM64 Windows runners are not available to private repositories, so
-  # this job cross-compiles and lints for ARM64 but cannot execute the result.
+  # this job cross-lints for ARM64 but cannot execute the result.
   # Run `cargo test` on real ARM64 hardware before a release.
   windows-arm64-build:
-    name: Windows ARM64 (cross-build, lint)
+    name: Windows ARM64 (cross-lint)
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -64,4 +54,3 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
       - run: cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
-      - run: cargo build --release --locked --target aarch64-pc-windows-msvc

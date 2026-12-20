@@ -31,6 +31,22 @@ const CHECKSUM_ERROR_PATTERN = /checksums/;
 // Example: Expected exactly these release assets
 const ASSET_SET_ERROR_PATTERN = /exactly/;
 
+test('only tag-triggered release packaging builds distributable executables', () => {
+  const ci = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/ci.yml'), 'utf8');
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
+  const packageScript = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-release.ps1'), 'utf8');
+  const ciTriggers = ci.match(/^on:\n([\s\S]*?)(?=^\S)/m)?.[1];
+  assert.ok(ciTriggers);
+  assert.match(ciTriggers, /^  pull_request:/m);
+  assert.match(ciTriggers, /^  workflow_call:/m);
+  assert.doesNotMatch(ciTriggers, /^  push:/m);
+  assert.doesNotMatch(ci, /cargo build\b/);
+  assert.match(workflow, /^  push:\n    tags: \['\*'\]/m);
+  assert.match(workflow, /uses: \.\/\.github\/workflows\/ci\.yml/);
+  assert.match(workflow, /run: \.github\\scripts\\package-release\.ps1/);
+  assert.match(packageScript, /cargo build --release --locked --target \$arch\.Target/);
+});
+
 test('accepts stable and prerelease SemVer tags with Windows-compatible core versions', () => {
   for (const tag of ['0.1.0', '1.2.3', '0.0.0', '1.2.3-alpha', '1.2.3-beta.1', '65535.0.0-rc.0', '1.2.3-01a', '1.2.3-alpha-beta']) {
     assert.doesNotThrow(() => release.assertVersion(tag));
