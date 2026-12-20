@@ -1,7 +1,5 @@
-//! Privacy guardrails. This application must never communicate off the
-//! machine, so these tests fail loudly if a dependency, a Windows API feature,
-//! or an imported system library could change that. Adding a new entry to an
-//! allowlist below is a deliberate, reviewed privacy decision.
+//! Privacy guardrails. Only the window's explicitly opted-in release check
+//! may communicate off the machine. Allowlist changes require privacy review.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -26,7 +24,7 @@ const ALLOWED_DLLS: &[&str] = &[
     "ole32.dll",
 ];
 /// Additional owner-approved Windows graphics DLLs for the window only.
-const ALLOWED_WINDOW_DLLS: &[&str] = &["dxgi.dll", "dxcore.dll"];
+const ALLOWED_WINDOW_DLLS: &[&str] = &["dxgi.dll", "dxcore.dll", "winhttp.dll"];
 const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
 
 /// `windows-sys` feature prefixes that would expose network APIs.
@@ -52,7 +50,13 @@ const FORBIDDEN_SOURCE_TOKENS: &[&str] = &[
     "WSAStartup",
     "ws2_32",
     "winhttp",
+    "WinHttp",
+    "WINHTTP_",
     "wininet",
+    "WinInet",
+    "InternetOpen",
+    "InternetConnect",
+    "getaddrinfo",
 ];
 
 fn manifest_dir() -> PathBuf {
@@ -98,16 +102,26 @@ fn dependency_graph_contains_only_allowed_crates() {
 }
 
 #[test]
-fn windows_sys_features_exclude_network_apis() {
+fn windows_sys_features_allow_only_reviewed_network_api() {
     let manifest = read(&manifest_dir().join("Cargo.toml"));
-    for prefix in FORBIDDEN_FEATURE_PREFIXES {
-        assert!(
-            !manifest.contains(&format!("\"{prefix}")),
-            "Cargo.toml enables a forbidden windows-sys feature: {prefix}*"
-        );
-    }
+    let features: Vec<_> = manifest
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            FORBIDDEN_FEATURE_PREFIXES
+                .iter()
+                .any(|prefix| line.starts_with(&format!("\"{prefix}")))
+        })
+        .collect();
+    assert_eq!(features, ["\"Win32_Networking_WinHttp\","]);
 }
 
+fn is_release_check(file: &Path) -> bool {
+    file == manifest_dir()
+        .join("src")
+        .join("ui")
+        .join("release_check.rs")
+}
 /// The source file that may start this program in either privilege mode.
 const ELEVATION_FILE: &str = "elevation.rs";
 const SHELL_EXECUTE: &str = "ShellExecute";
@@ -139,6 +153,7 @@ fn sources_contain_no_network_or_process_launching_code() {
                 && (is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file)))
                 || ((*token == "CreateProcess" || *token == "OpenProcess(")
                     && is_file_named(&file, ELEVATION_FILE))
+                || (["winhttp", "WinHttp", "WINHTTP_"].contains(token) && is_release_check(&file))
             {
                 continue;
             }
@@ -148,6 +163,129 @@ fn sources_contain_no_network_or_process_launching_code() {
         }
     }
     assert!(violations.is_empty(), "forbidden code: {violations:#?}");
+}
+
+#[test]
+fn release_request_is_confined_to_the_approved_endpoint_and_options() {
+    let root = manifest_dir();
+    let path = root.join("src").join("ui").join("release_check.rs");
+    let text = read(&path);
+    let compact = code_only(&text)
+        .split_whitespace()
+        .collect::<String>()
+        .replace(",)", ")");
+    for pinned in [
+        "constHOST:&str=\"api.github.com\";",
+        "constPATH:&str=\"/repos/simonkurtz-MSFT/hardware-info/releases\";",
+        "constUSER_AGENT:&str=\"Hardware-Info\";",
+        "constMAX_RESPONSE:usize=1024*1024;",
+        "constTIMEOUT_MS:i32=5000;",
+        "constDEADLINE:Duration=Duration::from_secs(20);",
+        "letverb=wide(\"GET\");",
+        "WinHttpConnect(session.0,host.as_ptr(),443,0)",
+        "WinHttpOpenRequest(connection.0,verb.as_ptr(),path.as_ptr(),null(),null(),null(),WINHTTP_FLAG_SECURE)",
+        "WinHttpSetTimeouts(session.0,TIMEOUT_MS,TIMEOUT_MS,TIMEOUT_MS,TIMEOUT_MS)",
+        "WINHTTP_ACCESS_TYPE_NO_PROXY",
+        "WINHTTP_FLAG_SECURE",
+        "WINHTTP_DISABLE_COOKIES|WINHTTP_DISABLE_REDIRECTS|WINHTTP_DISABLE_AUTHENTICATION",
+        "WINHTTP_OPTION_CONNECT_RETRIES",
+        "WINHTTP_OPTION_FAILED_CONNECTION_RETRIES",
+        "dwMaxRetries:0",
+        "dwAllowedRetryConditions:0",
+        "letattempts=1u32;",
+        "WinHttpSendRequest(request.0,null(),0,null(),0,0,0)",
+        "WinHttpSetOption(request.0,WINHTTP_OPTION_DISABLE_FEATURE,(&rawconstdisabled).cast(),size_of::<u32>()asu32)",
+        "WinHttpSetOption(session.0,WINHTTP_OPTION_FAILED_CONNECTION_RETRIES,(&rawconstretries).cast(),size_of::<WINHTTP_FAILED_CONNECTION_RETRIES>()asu32)",
+        "response.len()+readasusize>MAX_RESPONSE",
+        "Instant::now()>=deadline",
+    ] {
+        assert!(
+            compact.contains(pinned),
+            "missing request constraint: {pinned}"
+        );
+    }
+    let allowed = [
+        "WinHttpCloseHandle",
+        "WinHttpConnect",
+        "WinHttpOpen",
+        "WinHttpOpenRequest",
+        "WinHttpQueryHeaders",
+        "WinHttpReadData",
+        "WinHttpReceiveResponse",
+        "WinHttpSendRequest",
+        "WinHttpSetOption",
+        "WinHttpSetTimeouts",
+    ];
+    let mut names: Vec<_> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|s| s.starts_with("WinHttp") && *s != "WinHttp")
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut expected = allowed.to_vec();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
+    let allowed_constants = [
+        "WINHTTP_ACCESS_TYPE_NO_PROXY",
+        "WINHTTP_DISABLE_AUTHENTICATION",
+        "WINHTTP_DISABLE_COOKIES",
+        "WINHTTP_DISABLE_REDIRECTS",
+        "WINHTTP_FAILED_CONNECTION_RETRIES",
+        "WINHTTP_FLAG_SECURE",
+        "WINHTTP_OPTION_CONNECT_RETRIES",
+        "WINHTTP_OPTION_DISABLE_FEATURE",
+        "WINHTTP_OPTION_FAILED_CONNECTION_RETRIES",
+        "WINHTTP_QUERY_FLAG_NUMBER",
+        "WINHTTP_QUERY_STATUS_CODE",
+    ];
+    let mut constants: Vec<_> = text
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|s| s.starts_with("WINHTTP_"))
+        .collect();
+    constants.sort_unstable();
+    constants.dedup();
+    assert_eq!(constants, allowed_constants);
+    assert_eq!(compact.matches("WinHttpSendRequest(").count(), 1);
+    assert_eq!(compact.matches("WinHttpOpenRequest(").count(), 1);
+    assert_eq!(compact.matches("WinHttpConnect(").count(), 1);
+    assert_eq!(compact.matches("WinHttpSetOption(").count(), 3);
+    assert_eq!(compact.matches("WinHttpOpen(").count(), 1);
+
+    let store = read(&root.join("src").join("ui").join("settings_store.rs"));
+    assert!(store.contains("const CHECK_FOR_UPDATES_VALUE: &str = \"CheckForUpdates\";"));
+    assert!(store.contains("read_dword(root, key, CHECK_FOR_UPDATES_VALUE) == Some(1)"));
+    let names: Vec<_> = store
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("const ") && line.contains("_VALUE: &str ="))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "const REFRESH_VALUE: &str = \"RefreshSeconds\";",
+            "const UNIT_VALUE: &str = \"TemperatureUnit\";",
+            "const THEME_VALUE: &str = \"Theme\";",
+            "const RUN_AS_VALUE: &str = \"RunAsAdministrator\";",
+            "const MINIMIZE_VALUE: &str = \"MinimizeToTray\";",
+            "const CHECK_FOR_UPDATES_VALUE: &str = \"CheckForUpdates\";",
+            "const WINDOW_LEFT_VALUE: &str = \"WindowLeft\";",
+            "const WINDOW_TOP_VALUE: &str = \"WindowTop\";",
+            "const WINDOW_WIDTH_VALUE: &str = \"WindowWidth\";",
+            "const WINDOW_HEIGHT_VALUE: &str = \"WindowHeight\";",
+            "const WINDOW_DPI_VALUE: &str = \"WindowDpi\";",
+        ]
+    );
+    let window = read(&root.join("src").join("ui").join("window.rs"));
+    assert_eq!(window.matches("crate::release_check::check()").count(), 1);
+    assert!(window.contains("if !app.release_gate.take()"));
+    assert!(window.contains("HANDOFF_RELEASE_MARKER"));
+    assert!(window.contains("handoff_request.map(|request| request.startup_check)"));
+    let version = read(&root.join("src").join("ui").join("release_version.rs"));
+    assert!(version.contains(
+        "pub const REPOSITORY_URL: &str = \"https://github.com/simonkurtz-MSFT/hardware-info\";"
+    ));
+    assert!(version.contains("Version::parse(tag)?;"));
+    assert!(version.contains("format!(\"{REPOSITORY_URL}/releases/tag/{tag}\")"));
 }
 
 /// The Surface hub transports control commands as well as sensor queries.
@@ -428,7 +566,7 @@ fn only_reviewed_shell_apis_are_used() {
 }
 
 #[test]
-fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
+fn browser_handoff_only_opens_approved_destinations_on_activation() {
     let root = manifest_dir();
     let text = read(&root.join("src").join("ui").join("github_links.rs"));
     let compact = text
@@ -438,9 +576,12 @@ fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
     assert_eq!(compact.matches("ShellExecuteW(").count(), 1);
     assert_eq!(compact.matches(SHELL_EXECUTE).count(), 2);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
-    assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("pubfnopen(owner:HWND,link:Destination<'_>)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
-    assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
+    assert!(compact.contains("letdestination=wide(&url);"));
+    assert!(compact.contains("Destination::Author=>AUTHOR_WEBSITE_URL.to_owned()"));
+    assert!(compact.contains("Destination::Repository=>REPOSITORY_URL.to_owned()"));
+    assert!(compact.contains("Destination::Newer(tag)=>release_url(tag).ok_or(0isize)?"));
     assert_eq!(compact.matches("wide(").count(), 2);
     assert!(compact.contains(
         "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
@@ -455,15 +596,13 @@ fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
     rust_sources(&root.join("src"), &mut files);
     for file in files {
         let text = read(&file);
-        let calls = text.matches("open_author_website(").count();
+        let calls = text.matches("github_links::open(").count();
         let window = file == root.join("src").join("ui").join("window.rs");
-        assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
+        assert_eq!(calls, usize::from(window));
         if window {
             let compact = text.split_whitespace().collect::<String>();
-            assert!(compact.contains(concat!(
-                "ifmessage==WM_COMMAND&&wparam==menu::ID_AUTHOR_WEBSITEasusize&&lparam==0{",
-                "ifletErr(code)=crate::github_links::open_author_website(hwnd)"
-            )));
+            assert!(compact.contains("ifmessage==WM_COMMAND&&lparam==0&&["));
+            assert!(compact.contains("menu::ID_AUTHOR_WEBSITE,menu::ID_REPOSITORY,menu::ID_INSTALLED_RELEASE,menu::ID_NEW_RELEASE"));
         }
     }
 }
@@ -953,7 +1092,7 @@ fn assert_imports_allowed(binary: &str, window: bool) {
 }
 
 #[test]
-fn window_executable_imports_no_network_libraries() {
+fn window_executable_imports_only_reviewed_libraries() {
     assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info"), true);
 }
 
@@ -970,7 +1109,9 @@ fn graphics_dlls_are_allowed_only_for_the_window() {
         assert!(is_allowed_dll(&names[0], true));
         assert!(!is_allowed_dll(&names[0], false));
     }
-    for dll in ["ws2_32.dll", "winhttp.dll", "wininet.dll"] {
+    assert!(is_allowed_dll("winhttp.dll", true));
+    assert!(!is_allowed_dll("winhttp.dll", false));
+    for dll in ["ws2_32.dll", "wininet.dll"] {
         assert!(!is_allowed_dll(dll, true));
         assert!(!is_allowed_dll(dll, false));
     }

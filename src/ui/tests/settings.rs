@@ -23,6 +23,7 @@ fn every_choice_survives_a_round_trip() {
                             theme,
                             run_as,
                             minimize_to,
+                            check_for_updates: false,
                         };
                         let (r, u, t, a, m) = settings.to_stored();
                         assert_eq!(
@@ -72,6 +73,7 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
         theme: Theme::Dark,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: true,
     };
     assert_eq!(
         settings.with_active_mode(false),
@@ -194,6 +196,33 @@ fn startup_handoff_reveals_original_only_on_failure_and_only_once() {
     assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
     let mut startup = StartupAction::StartHiddenHandoff;
     assert_eq!(startup.handoff_finished(true), HandoffWindowAction::Close);
+}
+
+#[test]
+fn release_check_is_once_only_on_the_instance_selected_by_startup_handoff() {
+    for (enabled, success, expected) in [
+        (false, true, 0),
+        (false, false, 0),
+        (true, true, 1),
+        (true, false, 1),
+    ] {
+        let mut parent = StartupReleaseGate::new(startup_check_permission(enabled, enabled, None));
+        let mut child =
+            StartupReleaseGate::new(startup_check_permission(enabled, enabled, Some(enabled)));
+        let mut requests = 0;
+        if success {
+            for _ in 0..2 {
+                requests += usize::from(child.take());
+            }
+        } else {
+            for _ in 0..2 {
+                requests += usize::from(parent.take());
+            }
+        }
+        assert_eq!(requests, expected);
+    }
+    assert!(!StartupReleaseGate::new(startup_check_permission(true, true, Some(false))).take());
+    assert!(!StartupReleaseGate::new(startup_check_permission(false, true, Some(true))).take());
 }
 
 #[test]

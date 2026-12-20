@@ -9,13 +9,16 @@ const ARG_PREFIX: &str = "--hardware-info-handoff=";
 pub struct HandoffRequest {
     pub settings: Settings,
     pub reset: bool,
+    pub startup_check: bool,
 }
 
 pub fn arguments(request: HandoffRequest) -> String {
     let (refresh, unit, theme, run_as, minimize_to) = request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{}",
-        u8::from(request.reset)
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{},{},{}",
+        u8::from(request.settings.check_for_updates),
+        u8::from(request.reset),
+        u8::from(request.startup_check)
     )
 }
 
@@ -26,23 +29,35 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
-    let [refresh, unit, theme, run_as, minimize_to, reset] = values.as_slice() else {
+    let [
+        refresh,
+        unit,
+        theme,
+        run_as,
+        minimize_to,
+        updates,
+        reset,
+        startup_check,
+    ] = values.as_slice()
+    else {
         return None;
     };
-    if *reset > 1 {
+    if *reset > 1 || *updates > 1 || *startup_check > 1 {
         return None;
     }
-    let settings = Settings::from_stored(
+    let mut settings = Settings::from_stored(
         Some(*refresh),
         Some(*unit),
         Some(*theme),
         Some(*run_as),
         Some(*minimize_to),
     );
+    settings.check_for_updates = *updates == 1;
     (settings.to_stored() == (*refresh, *unit, *theme, *run_as, *minimize_to)).then_some(
         HandoffRequest {
             settings,
             reset: *reset == 1,
+            startup_check: *startup_check == 1,
         },
     )
 }

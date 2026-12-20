@@ -9,6 +9,8 @@ mod glyph;
 mod icon;
 mod menu;
 mod placement;
+mod release_data;
+mod release_version;
 mod settings;
 mod usage;
 mod view;
@@ -25,6 +27,8 @@ mod handoff;
 mod menu_window;
 #[cfg(windows)]
 mod process;
+#[cfg(windows)]
+mod release_check;
 #[cfg(windows)]
 mod settings_store;
 #[cfg(windows)]

@@ -11,8 +11,12 @@ const ID_UNIT: u32 = 1200;
 const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
+const ID_UPDATES: u32 = 1600;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
+pub const ID_REPOSITORY: u32 = 2001;
+pub const ID_INSTALLED_RELEASE: u32 = 2002;
+pub const ID_NEW_RELEASE: u32 = 2003;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
@@ -69,7 +73,7 @@ impl BarMenu {
 }
 
 /// One row of the drop-down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// The name of the program, larger than other text.
     Title(&'static str),
@@ -88,13 +92,45 @@ pub enum Entry {
         id: u32,
         label: &'static str,
     },
+    DynamicCommand {
+        id: u32,
+        label: String,
+    },
+    DynamicText(String),
+}
+
+pub enum ReleaseState {
+    NotChecked,
+    Checking,
+    NoNewer,
+    Newer(String),
+    Failed(&'static str),
+}
+
+pub fn append_release_status(entries: &mut Vec<Entry>, state: &ReleaseState) {
+    match state {
+        ReleaseState::NotChecked => {}
+        ReleaseState::Checking => entries.push(Entry::Text("Checking GitHub releases...")),
+        ReleaseState::NoNewer => entries.push(Entry::Text("No newer release found.")),
+        ReleaseState::Failed(error) => entries.push(Entry::DynamicText((*error).to_owned())),
+        ReleaseState::Newer(tag) => entries.push(Entry::DynamicCommand {
+            id: ID_NEW_RELEASE,
+            label: format!("New release: {tag} (opens browser)"),
+        }),
+    }
 }
 
 impl Entry {
     pub fn id(&self) -> Option<u32> {
         match self {
-            Self::Choice { id, .. } | Self::Command { id, .. } => Some(*id),
-            Self::Title(_) | Self::Text(_) | Self::Heading(_) | Self::Separator => None,
+            Self::Choice { id, .. }
+            | Self::Command { id, .. }
+            | Self::DynamicCommand { id, .. } => Some(*id),
+            Self::Title(_)
+            | Self::Text(_)
+            | Self::DynamicText(_)
+            | Self::Heading(_)
+            | Self::Separator => None,
         }
     }
 
@@ -106,21 +142,24 @@ impl Entry {
     fn height(&self) -> i32 {
         match self {
             Self::Title(_) => 40,
-            Self::Text(_) => 26,
+            Self::Text(_) | Self::DynamicText(_) => 26,
             Self::Heading(_) => 30,
             Self::Separator => 11,
-            Self::Choice { .. } | Self::Command { .. } => 34,
+            Self::Choice { .. } | Self::Command { .. } | Self::DynamicCommand { .. } => 34,
         }
     }
 }
 
 /// The About drop-down: what the program is, who wrote it and where its source
-/// is. Build facts come from the package manifest. Only the author's fixed
-/// website is selectable; the repository stays plain text.
+/// is. Build facts come from the package manifest; approved links are
+/// selectable.
 pub fn about_entries() -> Vec<Entry> {
     vec![
         Entry::Title("Hardware Info"),
-        Entry::Text(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+        Entry::Command {
+            id: ID_INSTALLED_RELEASE,
+            label: concat!("Version ", env!("CARGO_PKG_VERSION")),
+        },
         Entry::Separator,
         Entry::Heading("Developer"),
         Entry::Text(env!("CARGO_PKG_AUTHORS")),
@@ -130,13 +169,18 @@ pub fn about_entries() -> Vec<Entry> {
             label: AUTHOR_WEBSITE_URL,
         },
         Entry::Heading("Source code"),
-        Entry::Text(env!("CARGO_PKG_REPOSITORY")),
+        Entry::Command {
+            id: ID_REPOSITORY,
+            label: env!("CARGO_PKG_REPOSITORY"),
+        },
         Entry::Heading("License"),
         Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
         Entry::Separator,
         Entry::Heading("Privacy"),
         Entry::Text("Hardware readings stay on this computer."),
-        Entry::Text("Only selecting the website opens a browser."),
+        Entry::Text("Links open your browser only when selected."),
+        Entry::Text("Opt-in checks share your public IP with GitHub."),
+        Entry::Text("Browser requests share normal request metadata."),
     ]
 }
 
@@ -188,6 +232,19 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
                 checked: *v == settings.minimize_to,
             }),
     );
+    entries.push(Entry::Heading("Release check (next startup)"));
+    entries.push(Entry::Heading("GitHub sees your public IP"));
+    entries.push(Entry::Heading("and request metadata."));
+    entries.push(Entry::Choice {
+        id: ID_UPDATES,
+        label: "Off",
+        checked: !settings.check_for_updates,
+    });
+    entries.push(Entry::Choice {
+        id: ID_UPDATES + 1,
+        label: "Check GitHub at startup",
+        checked: settings.check_for_updates,
+    });
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -234,6 +291,12 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if let Some(i) = index(ID_MINIMIZE, MinimizeTo::ALL.len()) {
         return Some(Settings {
             minimize_to: MinimizeTo::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_UPDATES, 2) {
+        return Some(Settings {
+            check_for_updates: i == 1,
             ..current
         });
     }

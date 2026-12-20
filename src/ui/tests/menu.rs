@@ -52,7 +52,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Celsius (\u{b0}C)",
             "Match Windows",
             "Administrator",
-            "Taskbar"
+            "Taskbar",
+            "Off"
         ]
     );
     let changed = Settings {
@@ -61,6 +62,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         theme: Theme::Dark,
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: true,
     };
     assert_eq!(
         checked_labels(&changed),
@@ -69,7 +71,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Fahrenheit (\u{b0}F)",
             "Dark",
             "Standard user",
-            "System tray"
+            "System tray",
+            "Check GitHub at startup"
         ]
     );
 }
@@ -102,6 +105,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         theme: Theme::Light,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::Taskbar,
+        check_for_updates: false,
     };
     let dark = settings_for_command(current, ID_THEME + 2).unwrap();
     assert_eq!(dark.theme, Theme::Dark);
@@ -273,7 +277,10 @@ fn texts(entries: &[Entry]) -> Vec<&'static str> {
     entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Title(text) | Entry::Text(text) | Entry::Heading(text) => Some(*text),
+            Entry::Title(text)
+            | Entry::Text(text)
+            | Entry::Heading(text)
+            | Entry::Command { label: text, .. } => Some(*text),
             _ => None,
         })
         .collect()
@@ -297,15 +304,19 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
 }
 
 #[test]
-fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
+fn about_offers_only_approved_links_for_mouse_and_keyboard_activation() {
     let entries = about_entries();
     let selectable: Vec<_> = entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| entry.is_selectable())
         .collect();
-    assert_eq!(selectable.len(), 1);
-    let (index, entry) = selectable[0];
+    assert_eq!(selectable.len(), 3);
+    let (index, entry) = selectable
+        .iter()
+        .copied()
+        .find(|(_, entry)| entry.id() == Some(ID_AUTHOR_WEBSITE))
+        .unwrap();
     assert_eq!(
         *entry,
         Entry::Command {
@@ -314,8 +325,14 @@ fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
         }
     );
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
-    assert_eq!(step(&entries, None, true), Some(index));
-    assert_eq!(step(&entries, None, false), Some(index));
+    assert_eq!(
+        step(&entries, Some(index), true).and_then(|i| entries[i].id()),
+        Some(ID_REPOSITORY)
+    );
+    assert_eq!(
+        step(&entries, Some(index), false).and_then(|i| entries[i].id()),
+        Some(ID_INSTALLED_RELEASE)
+    );
     let tops = row_tops(&entries, identity);
     assert_eq!(row_at(&tops, tops[index]), Some(index));
     assert_eq!(entries[index].id(), Some(ID_AUTHOR_WEBSITE));
@@ -323,6 +340,23 @@ fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
         settings_for_command(Settings::default(), ID_AUTHOR_WEBSITE),
         None
     );
+}
+
+#[test]
+fn release_status_links_only_a_newer_version_and_reports_failures() {
+    let mut entries = Vec::new();
+    append_release_status(&mut entries, &ReleaseState::Newer("v2.0.0".into()));
+    assert_eq!(
+        entries,
+        [Entry::DynamicCommand {
+            id: ID_NEW_RELEASE,
+            label: "New release: v2.0.0 (opens browser)".into(),
+        }]
+    );
+    entries.clear();
+    append_release_status(&mut entries, &ReleaseState::Failed("Check failed."));
+    assert_eq!(entries, [Entry::DynamicText("Check failed.".into())]);
+    assert!(!entries[0].is_selectable());
 }
 
 #[test]

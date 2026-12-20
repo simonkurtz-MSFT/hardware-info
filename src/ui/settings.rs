@@ -197,6 +197,40 @@ pub enum StartupAction {
     WaitForHiddenCommit,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct StartupReleaseGate {
+    allowed: bool,
+    started: bool,
+}
+
+impl StartupReleaseGate {
+    pub fn new(allowed: bool) -> Self {
+        Self {
+            allowed,
+            started: false,
+        }
+    }
+
+    pub fn take(&mut self) -> bool {
+        if !self.allowed || self.started {
+            return false;
+        }
+        self.started = true;
+        true
+    }
+}
+
+pub fn startup_check_permission(
+    stored_opt_in: bool,
+    effective_opt_in: bool,
+    child_startup_check: Option<bool>,
+) -> bool {
+    match child_startup_check {
+        None => effective_opt_in,
+        Some(startup_check) => startup_check && stored_opt_in && effective_opt_in,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HandoffWindowAction {
     Close,
@@ -267,6 +301,7 @@ pub struct Settings {
     pub theme: Theme,
     pub run_as: RunAs,
     pub minimize_to: MinimizeTo,
+    pub check_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -277,12 +312,12 @@ impl Default for Settings {
             theme: Theme::System,
             run_as: RunAs::Administrator,
             minimize_to: MinimizeTo::Taskbar,
+            check_for_updates: false,
         }
     }
 }
 
-/// The numbers a [`Settings`] is stored as: refresh seconds, unit, theme,
-/// run-as choice and minimize-to choice.
+/// The display and privilege values stored alongside the separate release opt-in.
 pub type Stored = (u32, u32, u32, u32, u32);
 
 impl Settings {
@@ -326,6 +361,7 @@ impl Settings {
             minimize_to: minimize_to
                 .and_then(MinimizeTo::from_stored)
                 .unwrap_or(default.minimize_to),
+            check_for_updates: false,
         }
     }
 }

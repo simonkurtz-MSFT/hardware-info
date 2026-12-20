@@ -13,7 +13,7 @@ x64 and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
 **The CLI and shared library never touch the network.** The window is offline
 by default and can make an opt-in, one-request GitHub release check at startup;
 this is not an updater and sends no hardware readings or device details. There
-is no telemetry, account or cloud. Selecting the author's website or a GitHub
+is no telemetry, app account or cloud storage. Selecting the author's website or a GitHub
 link in About explicitly opens your browser; the browser makes its own request.
 See [Privacy](docs/privacy.md) for the exact opt-in and browser rules.
 
@@ -172,7 +172,8 @@ You can switch between Settings and About with a single click.
   Fahrenheit), the theme (match Windows, light or dark), whether to run as
   Administrator or a standard user (see the next bullet), and whether minimizing
   goes to the taskbar or the system tray (see the bullet after). **Reset to
-  defaults** puts all five settings back and clears the saved window placement.
+  defaults** restores all settings, turns off release checks and clears the saved
+  window placement.
   The choices are remembered between runs; see
   [what is saved](docs/privacy.md#what-it-writes). The menu bar and its drop-down
   are drawn by the app, not by Windows, so they follow the theme and stay dark
@@ -222,7 +223,13 @@ You can switch between Settings and About with a single click.
   with the keyboard and press Enter or Space. Merely opening About does not open
   the browser. The website can see your public IP address and normal browser
   request metadata, and the browser may use its own cookies. No readings, device
-  details or settings are passed to it. The GitHub address remains plain text.
+  details or settings are passed to it. The repository and installed-version
+  links also open the browser only when selected.
+- **Release check** is off by default. In Settings, choose **Check GitHub at
+  startup** to opt in; it takes effect next launch. About then reports a newer
+  release, if found, as a link. A failed check is reported rather than treated as
+  up to date. GitHub sees your public IP and normal request metadata. Nothing
+  is downloaded or installed; see [Privacy](docs/privacy.md#approved-github-release-exception).
 - The window opens centered on the primary display, clear of the taskbar. The
   dashboard defaults to 1,080 logical pixels wide (less on smaller screens) and
   the window uses up to 90% of the available height. A vertical scrollbar
@@ -330,7 +337,7 @@ when a suitable CI runner is unavailable.
 | `src/ui/`                 | The window executable `hardware-info`: the Win32 window (`window.rs`), the Settings menu's contents and layout (`menu.rs`) and its drop-down window (`menu_window.rs`), shared drawing helpers (`gdi.rs`), display decisions (`view.rs`), settings and their registry store (`settings.rs`, `settings_store.rs`), the one-time elevation relaunch (`elevation.rs`), the notification-area icon (`tray.rs`) and the program's icon drawn from shapes (`icon.rs`), and the "This app" meter (`process.rs`, `usage.rs`). |
 | `src/cli/`                | The terminal executable `hardware-info-cli`: `main.rs` and the text and JSON renderers (`render.rs`).                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `src/{lib,ui,cli}/tests/` | Unit-test modules included only by their parent source files under `#[cfg(test)]`, preserving private access without adding production API.                                                                                                                                                                                                                                                                                                                                                                           |
-| `tests/privacy.rs`        | Fails if a dependency, API feature, source token or imported DLL could enable network access.                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `tests/privacy.rs`        | Guards dependencies, APIs and imports, including the narrowly approved window-only release check.                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `tests/cli.rs`            | End-to-end checks of the terminal executable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tests/automation/`       | Node.js test entrypoints for repository automation, separate from the scripts invoked by workflows.                                                                                                                                                                                                                                                                                                                                                                                                                   |
 

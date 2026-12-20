@@ -592,6 +592,10 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
                 let mut rect = label_rect(s(16));
                 draw_text(dc, objects.body, colors.text, text, &mut rect, line);
             }
+            Entry::DynamicText(text) => {
+                let mut rect = label_rect(s(16));
+                draw_text(dc, objects.body, colors.text, text, &mut rect, line);
+            }
             Entry::Heading(label) => {
                 let mut rect = RECT {
                     top: top + s(6),
@@ -633,6 +637,17 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
                 );
             }
             Entry::Command { label, .. } => {
+                highlight_row();
+                draw_text(
+                    dc,
+                    objects.body,
+                    colors.text,
+                    label,
+                    &mut label_rect(s(16)),
+                    line,
+                );
+            }
+            Entry::DynamicCommand { label, .. } => {
                 highlight_row();
                 draw_text(
                     dc,

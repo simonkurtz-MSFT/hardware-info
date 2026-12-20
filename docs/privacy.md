@@ -16,15 +16,13 @@ readings, device details or settings are passed to the browser.
 The browser makes its own request. The website can see the public IP address,
 request time and normal browser request metadata; the browser may also use its
 own cookies. The app cannot control the browser's subsequent behavior. This
-permission does not enable networking in the app, telemetry, release checks or
-any other URL. The CLI and shared library remain offline.
+permission is independent of the opt-in release check below. It does not enable
+telemetry or other URLs. The CLI and shared library remain offline.
 
 The separate `ShellExecuteW` call in `src/ui/github_links.rs` uses only `open`,
-the fixed HTTPS destination and no arguments or working directory. Failure is
+approved HTTPS destinations and no arguments or working directory. Failure is
 shown in a dialog rather than silently ignored. The source guard permits this
-one file and pins its destination, arguments and command activation path.
-No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already
-used by elevation and the tray. The source repository address stays plain text.
+one file and pins the destination construction and command activation path.
 
 ## Approved GitHub release exception
 
@@ -43,7 +41,9 @@ version-free `User-Agent`. It has no body, query parameters, cookies,
 credentials, redirects, pagination, retries or polling. It must not send the
 installed version, settings, identifiers or sensor data, and it must not block
 startup or sampling. GitHub can see the public IP address, request time and HTTP
-headers.
+headers. WinHTTP uses a direct connection rather than a proxy and fails closed
+before connecting if Windows cannot enforce the no-retry policy. The response
+is capped at 1 MiB; only the first releases page is considered.
 
 The window compares published, non-draft tags locally with `CARGO_PKG_VERSION`
 using SemVer precedence, allows only a leading `v`, ignores malformed tags and
@@ -67,18 +67,19 @@ The current build provides the following guarantees:
 - **No network access except explicit opt-in.** The CLI and shared library have
   no sockets, HTTP, DNS or network libraries. The window is offline by default;
   it may make only the single opt-in GitHub release request described above,
-  with no telemetry, crash reporting, accounts or licensing. The program does
-  not link a general networking library.
+  with no telemetry, crash reporting, accounts or licensing. Only the window
+  imports `winhttp.dll` for this request.
 - **No code loading; narrow launch exceptions.** It never loads libraries at
   run time. The window may start **itself** through the UAC prompt or with the
   interactive shell's standard-user token when switching Run as modes (see
   [Administrator elevation](#administrator-elevation)). It may also explicitly
-  hand the fixed author website to the default browser as described above. These
-  are the only program launches; no other document or URL may be opened.
+  hand the fixed author website and approved GitHub links to the default browser
+  as described above. These are the only program launches; no other document or
+  URL may be opened.
 - **No sensor data at rest.** Readings, device details and history are never
   written anywhere, and closing the window discards them. The one thing saved is
-  your five settings (see [What it writes](#what-it-writes)). No files are
-  written.
+  your settings and window placement (see [What it writes](#what-it-writes)).
+  No files are written.
 - **No identifying data.** The Processor, Memory and Mainboard details are
   descriptive only. The program never reads serial numbers, asset tags, unique
   IDs, MAC addresses or the computer or user name (see
@@ -248,6 +249,7 @@ elevated; when running unelevated without a shell token it uses its own profile.
 | `Theme`              | 0 to match Windows, 1 for light, 2 for dark                     |
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
+| `CheckForUpdates`    | 1 to opt in to a check next startup; all other values mean off  |
 | `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
 | `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |
 | `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
@@ -280,7 +282,8 @@ The terminal tool ignores these preferences and reads and writes nothing.
 
 1. `Cargo.lock` contains any crate other than `hardware-info`, `windows-sys` and
    `windows-link`.
-2. `Cargo.toml` enables a `windows-sys` feature for networking or cryptography.
+2. `Cargo.toml` enables a networking feature other than the approved
+   `Win32_Networking_WinHttp`, or any cryptography feature.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading
    API. The handoff exceptions are confined to `src/ui/elevation.rs`: one
    `ShellExecuteExW` call with the `runas` verb, this program's own path and
@@ -292,7 +295,8 @@ The terminal tool ignores these preferences and reads and writes nothing.
    `src/ui/release_check.rs` for WinHTTP, an exact release-list endpoint,
    bounded requests and local SemVer/tag handling. The browser handoff is pinned
    separately: `src/ui/github_links.rs` may open only the
-   fixed author website with `open`, no arguments and explicit command activation.
+   fixed author website and locally validated GitHub destinations with `open`,
+   no arguments and explicit command activation.
    The only other use of the Shell API allowed is the fixed list of
    names `src/ui/tray.rs` imports (add, set the version of and delete one
    notification-area icon); a third test pins that list, the four
@@ -304,9 +308,9 @@ The terminal tool ignores these preferences and reads and writes nothing.
    Windows libraries (which includes `shell32.dll` for the elevation handoff,
    tray icon and explicit author-website handoff, and `ole32.dll` for COM
    initialization before UAC). The owner has also approved `dxgi.dll` and
-   `dxcore.dll` for the window only; the CLI's allowlist is unchanged. Neither
-   graphics DLL is used by the current build. Network libraries such as
-   `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the
+   `dxcore.dll` and `winhttp.dll` for the window only; the CLI's allowlist is
+   unchanged. Neither graphics DLL is used by the current build. Other network
+   libraries such as `ws2_32.dll` or `wininet.dll` remain rejected even if the
    source scan missed them.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
    file-write API, or `settings_store.rs` changes its key, touches another
@@ -321,10 +325,10 @@ The terminal tool ignores these preferences and reads and writes nothing.
    A new read, for example of the serial number, fails until the owner approves it.
 9. The read-only fan device open, the allowed Surface command frames or their
    `DeviceIoControl` call site change.
-10. The opt-in release guard permits `winhttp.dll` or WinHTTP APIs outside
-    `src/ui/release_check.rs`, permits a response or tag to persist, enables a
-    second startup request, or allows a browser destination from unvalidated
-    response data.
+10. The release guard detects unapproved WinHTTP APIs or DLL imports, changes to
+    the pinned request or destination construction, and writes outside the
+    settings store. Unit tests exercise consent, relaunch decisions and tag
+    validation; they do not prove all runtime paths or network behavior.
 
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)
@@ -365,8 +369,9 @@ dumpbin /imports target\release\hardware-info.exe
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
 `ntdll`, `shell32` (elevation, tray and the author-website handoff), `ole32`
 (COM initialization before UAC) and `api-ms-win-core-*`.
-The window's allowlist also permits `dxgi.dll` and `dxcore.dll` for future use;
-the current build does not use them. This permission does not change the
+The window also imports `winhttp.dll` for the opt-in check and permits
+`dxgi.dll` and `dxcore.dll` for future use; the current build does not use
+those graphics DLLs. This permission does not change the
 prohibitions on dynamically loading libraries or reading identifying data.
 
 See exactly what the program has saved (nothing until you change a setting, and

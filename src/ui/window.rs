@@ -68,13 +68,13 @@ use crate::handoff::{
     self, AbortFailures, ActiveModePersistence, HandoffError, HandoffFailure, HandoffPlatform,
     HandoffRequest,
 };
-use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
+use crate::menu::{self, BarMenu, ID_RESET, ReleaseState, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::settings::{
-    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
-    transition_decision,
+    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, StartupReleaseGate,
+    TransitionDecision, startup_check_permission, transition_decision,
 };
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
@@ -92,7 +92,9 @@ const WM_RECOVER_TRAY: u32 = WM_APP + 6;
 const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
 const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
 const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
+const WM_RELEASE_RESULT: u32 = WM_APP + 11;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
+const HANDOFF_RELEASE_MARKER: usize = 0x484a;
 const HANDOFF_TIMER_ID: usize = 1;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
@@ -257,6 +259,8 @@ struct Shared {
     interval_secs: AtomicU32,
 }
 
+type ReleaseResult = Arc<Mutex<Option<Result<Option<String>, &'static str>>>>;
+
 struct App {
     info: SystemInfo,
     snapshot: Snapshot,
@@ -264,6 +268,10 @@ struct App {
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
+    startup_check_allowed: bool,
+    release_gate: StartupReleaseGate,
+    release_result: ReleaseResult,
+    release_state: ReleaseState,
     saved_placement: Option<SavedPlacement>,
     placement_load_error: Option<u32>,
     /// Whether this process runs as Administrator; `None` if Windows would not say.
@@ -360,6 +368,11 @@ pub fn run() -> i32 {
         .flatten();
     let handoff_child = handoff_request.is_some();
     let settings = handoff_request.map_or(stored_settings, |request| request.settings);
+    let startup_check_allowed = startup_check_permission(
+        stored_settings.check_for_updates,
+        settings.check_for_updates,
+        handoff_request.map(|request| request.startup_check),
+    );
     if handoff_child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
         return 1;
     }
@@ -390,6 +403,10 @@ pub fn run() -> i32 {
         shared: Arc::clone(&shared),
         worker: None,
         settings,
+        startup_check_allowed,
+        release_gate: StartupReleaseGate::new(startup_check_allowed),
+        release_result: Arc::new(Mutex::new(None)),
+        release_state: ReleaseState::NotChecked,
         saved_placement,
         placement_load_error,
         elevated,
@@ -551,6 +568,7 @@ pub fn run() -> i32 {
         StartupAction::Show | StartupAction::ShowWithPrivilegeError => {
             // SAFETY: `hwnd` is a live window owned by this thread.
             unsafe { ShowWindow(hwnd, SW_SHOW) };
+            start_release_check(hwnd);
             if startup_action == StartupAction::ShowWithPrivilegeError {
                 show_startup_error(
                     "Windows could not determine Hardware Info's active privilege level. \
@@ -571,6 +589,31 @@ pub fn run() -> i32 {
         }
     }
     message.wParam as i32
+}
+
+fn start_release_check(hwnd: HWND) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    if !app.release_gate.take() {
+        return;
+    }
+    app.release_state = ReleaseState::Checking;
+    let result = Arc::clone(&app.release_result);
+    let owner = hwnd as usize;
+    if thread::Builder::new()
+        .name("release-check".into())
+        .spawn(move || {
+            let checked = crate::release_check::check();
+            *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(checked);
+            // SAFETY: posting an integer-only message to a possibly closed window
+            // does not access the window's state.
+            unsafe { PostMessageW(owner as HWND, WM_RELEASE_RESULT, 0, 0) };
+        })
+        .is_err()
+    {
+        app.release_state = ReleaseState::Failed("Could not start the release check.");
+    }
 }
 
 fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
@@ -670,11 +713,11 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
         x: item.left,
         y: scale(menu::BAR_HEIGHT, app.dpi),
     };
-    let (entries, colors, dpi) = (
-        menu.entries(&app.settings),
-        menu_colors(app.palette()),
-        app.dpi,
-    );
+    let mut entries = menu.entries(&app.settings);
+    if menu == BarMenu::About {
+        menu::append_release_status(&mut entries, &app.release_state);
+    }
+    let (entries, colors, dpi) = (entries, menu_colors(app.palette()), app.dpi);
     // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
     unsafe { ClientToScreen(hwnd, &mut anchor) };
     let popup = menu_window::open(
@@ -868,7 +911,12 @@ fn begin_handoff(hwnd: HWND, app: &mut App, settings: Settings, reset: bool) {
     let old_settings = app.elevated.map_or(app.settings, |elevated| {
         app.settings.with_active_mode(elevated)
     });
-    let request = HandoffRequest { settings, reset };
+    let request = HandoffRequest {
+        settings,
+        reset,
+        startup_check: app.startup_check_allowed
+            && app.startup_action == StartupAction::StartHiddenHandoff,
+    };
     let cancelled = Arc::clone(&app.handoff_cancelled);
     let owner = hwnd as usize;
 
@@ -1025,9 +1073,22 @@ impl HandoffPlatform for WindowsHandoff {
                 let mut process_id = 0;
                 // SAFETY: `self.child_window` is still valid.
                 unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
-                return (process_id == child.process_id())
-                    .then_some(())
-                    .ok_or(HandoffError::ChildWindowMismatch);
+                if process_id != child.process_id() {
+                    return Err(HandoffError::ChildWindowMismatch);
+                }
+                if request.startup_check {
+                    // SAFETY: this window belongs to the verified visible child.
+                    if unsafe {
+                        PostMessageW(self.child_window, WM_NULL, HANDOFF_RELEASE_MARKER, 0)
+                    } == 0
+                    {
+                        // SAFETY: reads the error from the failed post.
+                        return Err(HandoffError::CommitFailed(unsafe {
+                            windows_sys::Win32::Foundation::GetLastError()
+                        }));
+                    }
+                }
+                return Ok(());
             }
             if started.elapsed() >= handoff::STARTUP_TIMEOUT {
                 return Err(HandoffError::CommitTimedOut);
@@ -1519,12 +1580,38 @@ unsafe extern "system" fn window_proc(
 
     // Browser launch and error dialogs can re-enter this procedure. Do not
     // borrow App across either call.
-    if message == WM_COMMAND && wparam == menu::ID_AUTHOR_WEBSITE as usize && lparam == 0 {
-        if let Err(code) = crate::github_links::open_author_website(hwnd) {
+    if message == WM_COMMAND
+        && lparam == 0
+        && [
+            menu::ID_AUTHOR_WEBSITE,
+            menu::ID_REPOSITORY,
+            menu::ID_INSTALLED_RELEASE,
+            menu::ID_NEW_RELEASE,
+        ]
+        .contains(&(wparam as u32))
+    {
+        let tag = if wparam == menu::ID_NEW_RELEASE as usize {
+            app_from_window(hwnd).and_then(|app| match &app.release_state {
+                ReleaseState::Newer(tag) => Some(tag.clone()),
+                _ => None,
+            })
+        } else {
+            None
+        };
+        let link = match wparam as u32 {
+            menu::ID_AUTHOR_WEBSITE => crate::github_links::Destination::Author,
+            menu::ID_REPOSITORY => crate::github_links::Destination::Repository,
+            menu::ID_INSTALLED_RELEASE => crate::github_links::Destination::Installed,
+            menu::ID_NEW_RELEASE => match tag.as_deref() {
+                Some(tag) => crate::github_links::Destination::Newer(tag),
+                None => return 0,
+            },
+            _ => return 0,
+        };
+        if let Err(code) = crate::github_links::open(hwnd, link) {
             let title = wide("Hardware Info");
             let text = wide(&format!(
-                "Could not open the author's website (Windows Shell error {code}).\n\
-                 Open https://www.simondoescloud.com in your browser manually."
+                "Could not open the selected link (Windows Shell error {code})."
             ));
             // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
             unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
@@ -1562,6 +1649,15 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_NULL && wparam == HANDOFF_RELEASE_MARKER && lparam == 0 {
+        let committed_child = app_from_window(hwnd)
+            .is_some_and(|app| app.handoff_child && app.handoff_committed.load(Ordering::Relaxed));
+        if committed_child {
+            start_release_check(hwnd);
+        }
+        return 0;
+    }
+
     if message == WM_HANDOFF_FINISHED {
         let result = app_from_window(hwnd).map(|app| {
             let target = app.handoff_target.unwrap_or(app.settings.run_as);
@@ -1589,6 +1685,7 @@ unsafe extern "system" fn window_proc(
                 if window_action == HandoffWindowAction::Reveal {
                     // SAFETY: the hidden startup window remains live after a failed handoff.
                     unsafe { ShowWindow(hwnd, SW_SHOW) };
+                    start_release_check(hwnd);
                 }
                 show_handoff_error(
                     hwnd,
@@ -1609,6 +1706,30 @@ unsafe extern "system" fn window_proc(
             // SAFETY: an uncommitted hidden child must never remain behind if
             // its parent disappears before the bounded handoff ends.
             unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+        }
+
+        if message == WM_RELEASE_RESULT {
+            let mut refresh_about = false;
+            if let Some(app) = app_from_window(hwnd) {
+                let result = app
+                    .release_result
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                if let Some(result) = result {
+                    app.release_state = match result {
+                        Ok(Some(tag)) => ReleaseState::Newer(tag),
+                        Ok(None) => ReleaseState::NoNewer,
+                        Err(error) => ReleaseState::Failed(error),
+                    };
+                    refresh_about = app.open_menu == Some(BarMenu::About);
+                }
+            }
+            if refresh_about {
+                toggle_menu(hwnd, BarMenu::About, false);
+                toggle_menu(hwnd, BarMenu::About, false);
+            }
+            return 0;
         }
         return 0;
     }

@@ -3,7 +3,7 @@ name = "hardware-info"
 version = "1.0.0-beta.2"
 edition = "2024"
 rust-version = "1.89"
-description = "Private, offline CPU/system temperature and fan monitor for Windows 11 (x64 and ARM64)."
+description = "Private CPU/system temperature and fan monitor for Windows 11 (x64 and ARM64), offline by default."
 authors = ["Simon Kurtz"]
 license = "MIT"
 repository = "https://github.com/simonkurtz-MSFT/hardware-info"
@@ -25,14 +25,15 @@ path = "src/ui/main.rs"
 name = "hardware-info-cli"
 path = "src/cli/main.rs"
 
-# windows-sys is the only runtime dependency, by design: no networking, async
-# runtime, serialization, or logging crates. tests/privacy.rs enforces this.
+# windows-sys is the only runtime dependency. The window's approved WinHTTP
+# release check adds no networking, async, serialization, or logging crate.
 [dependencies]
 windows-sys = { version = "=0.101.0", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",

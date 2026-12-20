@@ -9,12 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An off-by-default GitHub release check after the window's startup privilege
+  decision. Explicit opt-in takes effect on the next launch; About shows a
+  locally validated newer version or a check failure. GitHub sees the public IP
+  and normal request metadata. Nothing is downloaded or installed.
+- Deliberate About links to the repository and installed release, plus a
+  validated newer-release link when available.
 - Restores the window's last normal position and size after a move or resize,
   fitting it to available monitor work areas and current DPI. Reset to defaults
   clears the saved placement along with the other preferences.
 
 ### Changed
 
+- The owner-approved release check adds only the window's
+  `Win32_Networking_WinHttp` feature and `winhttp.dll` import. The CLI remains
+  offline and its DLL allowlist is unchanged; see [Privacy](docs/privacy.md).
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This
   app cards, with a shared width-aware label column for narrower windows.
 - GitHub builds distributable executables only in the tag-triggered release

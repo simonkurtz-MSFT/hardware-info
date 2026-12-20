@@ -57,6 +57,7 @@ fn request(target: RunAs, reset: bool) -> HandoffRequest {
             ..Settings::default()
         },
         reset,
+        startup_check: false,
     }
 }
 
@@ -75,8 +76,10 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
                                     theme,
                                     run_as,
                                     minimize_to,
+                                    check_for_updates: true,
                                 },
                                 reset,
+                                startup_check: true,
                             };
                             assert_eq!(parse_argument(&arguments(request)), Some(request));
                         }
@@ -85,6 +88,16 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
             }
         }
     }
+}
+
+#[test]
+fn runtime_relaunch_does_not_request_a_second_startup_check() {
+    let mut request = request(RunAs::StandardUser, false);
+    request.settings.check_for_updates = true;
+    request.startup_check = false;
+    let child = parse_argument(&arguments(request)).unwrap();
+    assert!(child.settings.check_for_updates);
+    assert!(!child.startup_check);
 }
 
 #[test]
@@ -570,6 +583,7 @@ fn failed_transition_remembers_actual_mode_without_changing_other_preferences() 
                     RunAs::Administrator
                 },
                 minimize_to: MinimizeTo::SystemTray,
+                check_for_updates: false,
             };
             let mut settings = original;
             let mut saved = None;

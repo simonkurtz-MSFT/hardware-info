@@ -28,6 +28,7 @@ const UNIT_VALUE: &str = "TemperatureUnit";
 const THEME_VALUE: &str = "Theme";
 const RUN_AS_VALUE: &str = "RunAsAdministrator";
 const MINIMIZE_VALUE: &str = "MinimizeToTray";
+const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
 const WINDOW_LEFT_VALUE: &str = "WindowLeft";
 const WINDOW_TOP_VALUE: &str = "WindowTop";
 const WINDOW_WIDTH_VALUE: &str = "WindowWidth";
@@ -140,13 +141,15 @@ fn load_from(key: &str) -> Settings {
 }
 
 fn load_at(root: HKEY, key: &str) -> Settings {
-    Settings::from_stored(
+    let mut settings = Settings::from_stored(
         read_dword(root, key, REFRESH_VALUE),
         read_dword(root, key, UNIT_VALUE),
         read_dword(root, key, THEME_VALUE),
         read_dword(root, key, RUN_AS_VALUE),
         read_dword(root, key, MINIMIZE_VALUE),
-    )
+    );
+    settings.check_for_updates = read_dword(root, key, CHECK_FOR_UPDATES_VALUE) == Some(1);
+    settings
 }
 
 fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
@@ -229,6 +232,10 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         (THEME_VALUE, theme),
         (RUN_AS_VALUE, run_as),
         (MINIMIZE_VALUE, minimize_to),
+        (
+            CHECK_FOR_UPDATES_VALUE,
+            u32::from(settings.check_for_updates),
+        ),
     ] {
         if let Err(error) = set_dword(handle, name, value) {
             first_error.get_or_insert(error);

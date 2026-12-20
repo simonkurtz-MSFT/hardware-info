@@ -1,4 +1,4 @@
-//! The owner's approved, fixed author-website browser handoff.
+//! The owner's approved browser handoff.
 #![allow(unsafe_code)]
 
 use std::ptr::null;
@@ -10,13 +10,29 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use hardware_info::win::wide;
 
 use crate::menu::AUTHOR_WEBSITE_URL;
+use crate::release_version::{REPOSITORY_URL, release_url};
 
-/// Called only after the About website command is explicitly activated.
-pub fn open_author_website(owner: HWND) -> Result<(), isize> {
+pub enum Destination<'a> {
+    Author,
+    Repository,
+    Installed,
+    Newer(&'a str),
+}
+
+/// Called only after a link command is explicitly activated.
+pub fn open(owner: HWND, link: Destination<'_>) -> Result<(), isize> {
+    let url = match link {
+        Destination::Author => AUTHOR_WEBSITE_URL.to_owned(),
+        Destination::Repository => REPOSITORY_URL.to_owned(),
+        Destination::Installed => {
+            release_url(concat!("v", env!("CARGO_PKG_VERSION"))).ok_or(0isize)?
+        }
+        Destination::Newer(tag) => release_url(tag).ok_or(0isize)?,
+    };
     let verb = wide("open");
-    let destination = wide(AUTHOR_WEBSITE_URL);
+    let destination = wide(&url);
     // SAFETY: both strings are terminated and live through the call. The
-    // destination is fixed HTTPS, with no parameters or working directory.
+    // destination is locally constructed HTTPS, with no parameters or working directory.
     let result = unsafe {
         ShellExecuteW(
             owner,
