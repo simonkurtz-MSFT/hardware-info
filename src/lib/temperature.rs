@@ -97,6 +97,7 @@ pub use platform::ThermalZones;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod platform {
+    use std::mem::size_of;
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::System::Performance::{
@@ -107,10 +108,11 @@ mod platform {
 
     use crate::win::{string_from_wide_ptr, wide};
 
-    const PDH_SUCCESS: u32 = 0;
-    const HIGH_PRECISION_PATH: &str = "\\Thermal Zone Information(*)\\High Precision Temperature";
+    pub(super) const PDH_SUCCESS: u32 = 0;
+    pub(super) const HIGH_PRECISION_PATH: &str =
+        "\\Thermal Zone Information(*)\\High Precision Temperature";
     // Whole kelvin; available on every supported Windows version.
-    const KELVIN_PATH: &str = "\\Thermal Zone Information(*)\\Temperature";
+    pub(super) const KELVIN_PATH: &str = "\\Thermal Zone Information(*)\\Temperature";
 
     /// An open PDH query over all thermal zones. The query only reads local
     /// performance data; no remote data source is ever specified.
@@ -132,18 +134,15 @@ mod platform {
                 return Err(format!("PdhOpenQuery failed (0x{status:08X})"));
             }
 
-            let (counter, to_decikelvin) = match add_counter(query, HIGH_PRECISION_PATH) {
-                Ok(counter) => (counter, 1.0),
-                Err(_) => match add_counter(query, KELVIN_PATH) {
-                    Ok(counter) => (counter, 10.0),
-                    Err(status) => {
-                        // SAFETY: `query` was opened above and is not used again.
-                        unsafe { PdhCloseQuery(query) };
-                        return Err(format!(
-                            "thermal zone counters unavailable (0x{status:08X})"
-                        ));
-                    }
-                },
+            let (counter, to_decikelvin) = match select_counter(|path| add_counter(query, path)) {
+                Ok(selected) => selected,
+                Err(status) => {
+                    // SAFETY: `query` was opened above and is not used again.
+                    unsafe { PdhCloseQuery(query) };
+                    return Err(format!(
+                        "thermal zone counters unavailable (0x{status:08X})"
+                    ));
+                }
             };
 
             Ok(Self {
@@ -162,46 +161,15 @@ mod platform {
                 return Err(format!("PdhCollectQueryData failed (0x{status:08X})"));
             }
 
-            let mut size: u32 = 0;
-            let mut count: u32 = 0;
-            // SAFETY: a null buffer with size 0 asks PDH for the required size.
-            let status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut size,
-                    &mut count,
-                    null_mut(),
-                )
-            };
-            if status != PDH_MORE_DATA {
-                return if status == PDH_SUCCESS {
-                    Ok(Vec::new())
-                } else {
-                    Err(format!(
-                        "PdhGetFormattedCounterArray failed (0x{status:08X})"
-                    ))
-                };
-            }
-
-            // u64 elements keep the buffer 8-byte aligned for the item struct.
-            self.buffer.resize((size as usize).div_ceil(8), 0);
-            // SAFETY: the buffer is at least `size` bytes and suitably aligned.
-            let status = unsafe {
-                PdhGetFormattedCounterArrayW(
-                    self.counter,
-                    PDH_FMT_DOUBLE,
-                    &mut size,
-                    &mut count,
-                    self.buffer
-                        .as_mut_ptr()
-                        .cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                )
-            };
-            if status != PDH_SUCCESS {
-                return Err(format!(
-                    "PdhGetFormattedCounterArray failed (0x{status:08X})"
-                ));
+            let count = collect_array(&mut self.buffer, |size, count, items| {
+                // SAFETY: collect_array supplies either a null probe or an
+                // aligned buffer at least `size` bytes long.
+                unsafe {
+                    PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, size, count, items)
+                }
+            })?;
+            if count == 0 {
+                return Ok(Vec::new());
             }
 
             // SAFETY: on success PDH filled `count` items at the start of the
@@ -210,7 +178,7 @@ mod platform {
             let items = unsafe {
                 std::slice::from_raw_parts(
                     self.buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                    count as usize,
+                    count,
                 )
             };
 
@@ -234,6 +202,42 @@ mod platform {
         }
     }
 
+    pub(super) fn select_counter<T>(
+        mut add: impl FnMut(&str) -> Result<T, u32>,
+    ) -> Result<(T, f64), u32> {
+        add(HIGH_PRECISION_PATH)
+            .map(|counter| (counter, 1.0))
+            .or_else(|_| add(KELVIN_PATH).map(|counter| (counter, 10.0)))
+    }
+
+    pub(super) fn collect_array(
+        buffer: &mut Vec<u64>,
+        mut query: impl FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32,
+    ) -> Result<usize, String> {
+        let error = |status| format!("PdhGetFormattedCounterArray failed (0x{status:08X})");
+        let (mut size, mut count) = (0, 0);
+        match query(&mut size, &mut count, null_mut()) {
+            PDH_MORE_DATA => {}
+            PDH_SUCCESS => return Ok(0),
+            status => return Err(error(status)),
+        }
+        // u64 elements keep the buffer suitably aligned for the native items.
+        let capacity = size as usize;
+        if capacity < size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() {
+            return Err("Thermal zone counter array buffer is too small for an item".into());
+        }
+        buffer.resize(capacity.div_ceil(8), 0);
+        let status = query(&mut size, &mut count, buffer.as_mut_ptr().cast());
+        if status != PDH_SUCCESS {
+            return Err(error(status));
+        }
+        let count = count as usize;
+        if count > capacity / size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() {
+            return Err("Thermal zone counter array exceeds the reported buffer size".into());
+        }
+        Ok(count)
+    }
+
     impl Drop for ThermalZones {
         fn drop(&mut self) {
             // SAFETY: the query handle is owned by `self` and closed once.
@@ -253,6 +257,10 @@ mod platform {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "tests/thermal_pdh.rs"]
+mod thermal_pdh_tests;
 
 #[cfg(test)]
 #[path = "tests/temperature.rs"]

@@ -80,6 +80,27 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
 /// Explorer accepted it; when it did not, nothing is left behind and the
 /// caller should keep the window where it is.
 pub fn add(hwnd: HWND, icon: HICON) -> bool {
+    add_with(
+        hwnd,
+        icon,
+        // SAFETY: add_with provides initialized data for the caller's live window.
+        |data| unsafe { Shell_NotifyIconW(NIM_ADD, data) != 0 },
+        // SAFETY: as above; called only after successful registration.
+        |data| unsafe { Shell_NotifyIconW(NIM_SETVERSION, data) != 0 },
+        // SAFETY: as above; rolls back only the icon registered by this call.
+        |data| unsafe {
+            Shell_NotifyIconW(NIM_DELETE, data);
+        },
+    )
+}
+
+fn add_with(
+    hwnd: HWND,
+    icon: HICON,
+    register: impl FnOnce(&NOTIFYICONDATAW) -> bool,
+    version: impl FnOnce(&NOTIFYICONDATAW) -> bool,
+    rollback: impl FnOnce(&NOTIFYICONDATAW),
+) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = WM_TRAY;
@@ -87,15 +108,12 @@ pub fn add(hwnd: HWND, icon: HICON) -> bool {
     for (slot, unit) in data.szTip.iter_mut().zip(TIP.encode_utf16()) {
         *slot = unit;
     }
-    // SAFETY: `data` is a fully initialized NOTIFYICONDATAW naming a live window.
-    if unsafe { Shell_NotifyIconW(NIM_ADD, &data) } == 0 {
+    if !register(&data) {
         return false;
     }
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-    // SAFETY: as above.
-    if unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) } == 0 {
-        // SAFETY: as above.
-        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+    if !version(&data) {
+        rollback(&data);
         return false;
     }
     true
