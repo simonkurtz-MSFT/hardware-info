@@ -12,15 +12,34 @@ const manifest = '[package]\nname = "hardware-info"\nversion = "1.2.3"\n\n[depen
 const lock = 'version = 4\n\n[[package]]\nname = "hardware-info"\nversion = "1.2.3"\n';
 const notes = '# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n- Fixed a problem.\n';
 
-test('accepts only stable numeric Windows-compatible tags', () => {
-  for (const tag of ['0.1.0', '1.2.3', '0.0.0']) assert.doesNotThrow(() => release.assertVersion(tag));
-  for (const tag of ['v1.2.3', '1.2', '01.2.3', '1.2.3-rc.1', '1.2.3+build', '1.2.3extra', '65536.0.0', '1.2.3\n']) {
+test('accepts stable and prerelease SemVer tags with Windows-compatible core versions', () => {
+  for (const tag of ['0.1.0', '1.2.3', '0.0.0', '1.2.3-alpha', '1.2.3-beta.1', '65535.0.0-rc.0', '1.2.3-01a', '1.2.3-alpha-beta']) {
+    assert.doesNotThrow(() => release.assertVersion(tag));
+  }
+  for (const tag of ['v1.2.3', '1.2', '01.2.3', '1.2.3+build', '1.2.3-alpha+build', '1.2.3extra', '65536.0.0', '1.65536.0-rc', '1.2.3-', '1.2.3-rc..1', '1.2.3-rc.01', '1.2.3-01', '1.2.3-α', '1.2.3\n']) {
     assert.throws(() => release.assertVersion(tag), tag);
+  }
+});
+
+test('classifies only valid prerelease tags for publishing', () => {
+  assert.equal(release.isPrerelease('1.2.3'), false);
+  assert.equal(release.isPrerelease('1.2.3-alpha'), true);
+  assert.equal(release.isPrerelease('1.2.3-rc.1'), true);
+  assert.throws(() => release.isPrerelease('1.2.3-rc.01'));
+  const script = path.resolve(__dirname, '../../.github/scripts/release.cjs');
+  for (const [tag, expected] of [['1.2.3', 'false'], ['1.2.3-beta.1', 'true']]) {
+    const result = spawnSync(process.execPath, [script, 'prerelease', tag], { encoding: 'utf8' });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout.trim(), expected);
   }
 });
 
 test('requires matching manifest, lockfile and reviewed version notes', () => {
   assert.match(release.validateInputs('1.2.3', manifest, lock, notes), /Fixed a problem/);
+  const prerelease = '1.2.3-beta.1';
+  assert.match(release.validateInputs(prerelease, manifest.replace('1.2.3', prerelease),
+    lock.replace('1.2.3', prerelease), notes.replace('1.2.3', prerelease)), /Fixed a problem/);
+  assert.throws(() => release.validateInputs(prerelease, manifest, lock, notes));
   for (const [m, l, n] of [
     [manifest.replace('1.2.3', '1.2.4'), lock, notes],
     [manifest, lock.replace('1.2.3', '1.2.4'), notes],
@@ -30,6 +49,32 @@ test('requires matching manifest, lockfile and reviewed version notes', () => {
     [manifest, lock, notes.replace('- Fixed a problem.', '### Other\n\n- Not a release entry.')],
     [manifest, lock, notes + '\n## [1.2.3] - 2026-01-01\n'],
   ]) assert.throws(() => release.validateInputs('1.2.3', m, l, n));
+});
+
+test('publishing uses the validated designation and never selects Latest', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
+  assert.match(workflow, /prerelease: \$\{\{ steps\.validate\.outputs\.prerelease \}\}/);
+  assert.match(workflow, /prerelease=\$\(node \.github\/scripts\/release\.cjs prerelease "\$VERSION"\)/);
+  assert.match(workflow, /PRERELEASE: \$\{\{ needs\.validate\.outputs\.prerelease \}\}/);
+  const create = workflow.match(/          release_flags=\(\)\n[\s\S]*?(?=          gh release upload)/)?.[0];
+  assert.ok(create);
+  for (const [designation, expectedFlag] of [['true', true], ['false', false], ['invalid', null]]) {
+    const result = spawnSync('bash', ['-c', `set -euo pipefail\ngh() { printf '%s\\n' "$@"; }\n${create}`], {
+      encoding: 'utf8',
+      env: { ...process.env, PRERELEASE: designation, VERSION: '1.2.3', REPOSITORY: 'owner/repo' },
+    });
+    if (expectedFlag === null) {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /Invalid prerelease designation/);
+    } else {
+      assert.equal(result.status, 0, result.stderr);
+      const args = result.stdout.trim().split('\n');
+      assert.ok(args.includes('--draft'));
+      assert.ok(args.includes('--latest=false'));
+      assert.equal(args.includes('--prerelease'), expectedFlag);
+    }
+  }
+  assert.match(workflow, /gh release edit "\$VERSION" [^\n]*--draft=false --latest=false/);
 });
 
 test('requires exactly the named assets and checks their bytes', (t) => {

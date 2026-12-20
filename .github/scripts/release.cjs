@@ -5,12 +5,20 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 function assertVersion(version) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
-    throw new Error('Tag must be exactly three stable SemVer components without leading zeroes');
+  const match = typeof version === 'string' &&
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(version);
+  if (!match || match[0] !== version ||
+      match[4]?.split('.').some((part) => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'))) {
+    throw new Error('Tag must be a stable or prerelease SemVer without a prefix or build metadata');
   }
-  if (version.split('.').some((part) => BigInt(part) > 65535n)) {
+  if (match.slice(1, 4).some((part) => BigInt(part) > 65535n)) {
     throw new Error('Windows executable version components must not exceed 65535');
   }
+}
+
+function isPrerelease(version) {
+  assertVersion(version);
+  return version.includes('-');
 }
 
 function validateInputs(version, manifest, lock, changelog) {
@@ -73,13 +81,15 @@ if (require.main === module) {
       const read = (file) => fs.readFileSync(file, 'utf8');
       const notes = validateInputs(version, read('Cargo.toml'), read('Cargo.lock'), read('CHANGELOG.md'));
       fs.writeFileSync(directory, notes);
+    } else if (command === 'prerelease') {
+      console.log(isPrerelease(version));
     } else if (command === 'checksums') {
       fs.writeFileSync(path.join(directory, 'SHA256SUMS.txt'), checksums(directory, version));
       verify(directory, version);
     } else if (command === 'verify') {
       verify(directory, version);
     } else {
-      throw new Error('Expected prepare, checksums or verify');
+      throw new Error('Expected prepare, prerelease, checksums or verify');
     }
   } catch (error) {
     console.error(error.message);
@@ -87,4 +97,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assertVersion, validateInputs, assetNames, checksums, verify };
+module.exports = { assertVersion, isPrerelease, validateInputs, assetNames, checksums, verify };
