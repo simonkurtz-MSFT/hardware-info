@@ -321,7 +321,7 @@ a suitable CI runner is unavailable.
 | `src/{lib,ui,cli}/tests/` | Unit-test modules included only by their parent source files under `#[cfg(test)]`, preserving private access without adding production API.                                                                                                                                                                                                                                                                                                                                                                           |
 | `tests/privacy.rs`        | Fails if a dependency, API feature, source token or imported DLL could enable network access.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tests/cli.rs`            | End-to-end checks of the terminal executable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `tests/automation/`       | Node.js test entrypoints for repository automation, separate from the scripts invoked by workflows.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `tests/automation/`       | Repository automation tests and the Windows executable icon check.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 The window and the terminal tool each depend on the library and never on each
 other. Pure logic has `#[cfg(test)]` unit-test modules in the corresponding
@@ -338,6 +338,8 @@ with attributes in the order shown in the files. It embeds the layers in the
 window executable. `glyph.rs` smooths the edges at the display's scale, and
 `gdi.rs` caches the icons rather than redrawing the shapes on every refresh.
 No SVG library, external asset or network request is needed at runtime.
+The window's thermometer icon is also rendered at build time into multi-size
+Windows icon resources embedded in both executables.
 
 Project conventions, including the privacy rules every change must respect, are
 in [.github/copilot-instructions.md](.github/copilot-instructions.md). Changes are

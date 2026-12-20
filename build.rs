@@ -4,6 +4,47 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
 
+#[path = "src/ui/icon.rs"]
+mod icon;
+
+fn executable_icon(out: &Path) {
+    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
+    let mut ico = Vec::new();
+    ico.extend_from_slice(&0u16.to_le_bytes());
+    ico.extend_from_slice(&1u16.to_le_bytes());
+    ico.extend_from_slice(&(sizes.len() as u16).to_le_bytes());
+    let mut offset = 6 + sizes.len() as u32 * 16;
+    let mut images = Vec::new();
+    for size in sizes {
+        let mask_stride = size.div_ceil(32) * 4;
+        let bytes = 40 + size * size * 4 + mask_stride * size;
+        ico.extend_from_slice(&[size as u8, size as u8, 0, 0]);
+        ico.extend_from_slice(&1u16.to_le_bytes());
+        ico.extend_from_slice(&32u16.to_le_bytes());
+        ico.extend_from_slice(&bytes.to_le_bytes());
+        ico.extend_from_slice(&offset.to_le_bytes());
+        offset += bytes;
+
+        images.extend_from_slice(&40u32.to_le_bytes());
+        images.extend_from_slice(&size.to_le_bytes());
+        images.extend_from_slice(&(size * 2).to_le_bytes());
+        images.extend_from_slice(&1u16.to_le_bytes());
+        images.extend_from_slice(&32u16.to_le_bytes());
+        images.extend_from_slice(&0u32.to_le_bytes());
+        images.extend_from_slice(&(size * size * 4).to_le_bytes());
+        images.extend_from_slice(&[0; 16]);
+        let pixels = icon::render(size as usize);
+        for row in pixels.chunks_exact(size as usize).rev() {
+            for pixel in row {
+                images.extend_from_slice(&pixel.to_le_bytes());
+            }
+        }
+        images.resize(images.len() + (mask_stride * size) as usize, 0);
+    }
+    ico.extend_from_slice(&images);
+    fs::write(out.join("hardware-info.ico"), ico).expect("write executable icon");
+}
+
 fn resource_compiler() -> PathBuf {
     let path = env::var_os("PATH").unwrap_or_default();
     if let Some(rc) = env::split_paths(&path)
@@ -54,6 +95,7 @@ fn executable_metadata(out: &Path, bin: &str, description: &str) {
     let author = env!("CARGO_PKG_AUTHORS");
     let source = format!(
         r#"
+1 ICON "hardware-info.ico"
 1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},0
 PRODUCTVERSION {major},{minor},{patch},0
@@ -136,6 +178,8 @@ fn main() {
         .expect("Cargo target")
         .ends_with("-windows-msvc")
     {
+        println!("cargo:rerun-if-changed=src/ui/icon.rs");
+        executable_icon(&out);
         executable_metadata(&out, "hardware-info", "Hardware Info");
         executable_metadata(&out, "hardware-info-cli", "Hardware Info CLI");
     }

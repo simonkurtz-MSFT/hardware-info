@@ -43,6 +43,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Verify executable icons
+        shell: pwsh
+        run: .\tests\automation\verify-icons.ps1 -Executables target\release\hardware-info.exe,target\release\hardware-info-cli.exe
       - name: Check the app name Windows reads from the release executable
         shell: pwsh
         run: |
@@ -65,3 +68,6 @@ jobs:
           ref: ${{ github.sha }}
       - run: cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
       - run: cargo build --release --locked --target aarch64-pc-windows-msvc
+      - name: Verify executable icons
+        shell: pwsh
+        run: .\tests\automation\verify-icons.ps1 -Executables target\aarch64-pc-windows-msvc\release\hardware-info.exe,target\aarch64-pc-windows-msvc\release\hardware-info-cli.exe

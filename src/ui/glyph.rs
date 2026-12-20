@@ -27,8 +27,16 @@ pub fn render(data: &[u8], size: usize) -> Vec<u32> {
         .iter()
         .rev()
         .map(|&[x, y, w, h, radius, r, g, b]| {
+            let half_width = f64::from(w) / 2.0;
+            let half_height = f64::from(h) / 2.0;
             (
-                crate::icon::Rounded::from_rect(x, y, w, h, radius),
+                crate::icon::Rounded::new(
+                    f64::from(x) + half_width,
+                    f64::from(y) + half_height,
+                    half_width,
+                    half_height,
+                    f64::from(radius),
+                ),
                 [r, g, b],
             )
         })

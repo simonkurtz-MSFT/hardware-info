@@ -1,7 +1,6 @@
 //! The program's icon: a white thermometer on a rounded blue square, drawn
-//! from shapes at whatever size is asked for. Nothing is stored or loaded, so
-//! it stays crisp on every display scale and adds nothing to the executable
-//! but this code.
+//! from shapes at whatever size is asked for. The same renderer supplies the
+//! executable's icon resource at build time.
 //!
 //! Pure logic: `gdi::icon_from_pixels` turns the pixels into a Windows icon.
 
@@ -20,15 +19,13 @@ pub struct Rounded {
 }
 
 impl Rounded {
-    pub fn from_rect(x: u8, y: u8, width: u8, height: u8, radius: u8) -> Self {
-        let half_width = f64::from(width) / 2.0;
-        let half_height = f64::from(height) / 2.0;
+    pub const fn new(cx: f64, cy: f64, half_width: f64, half_height: f64, radius: f64) -> Self {
         Self {
-            cx: f64::from(x) + half_width,
-            cy: f64::from(y) + half_height,
+            cx,
+            cy,
             half_width,
             half_height,
-            radius: f64::from(radius),
+            radius,
         }
     }
 
@@ -43,13 +40,7 @@ impl Rounded {
     }
 }
 
-const BACKGROUND: Rounded = Rounded {
-    cx: 0.5,
-    cy: 0.5,
-    half_width: 0.49,
-    half_height: 0.49,
-    radius: 0.22,
-};
+const BACKGROUND: Rounded = Rounded::new(0.5, 0.5, 0.49, 0.49, 0.22);
 
 /// The tube of the thermometer, with fully rounded ends.
 const STEM: Rounded = Rounded {

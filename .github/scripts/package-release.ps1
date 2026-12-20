@@ -26,6 +26,10 @@ foreach ($arch in @(
             throw "Package is missing $file"
         }
     }
+    & .\tests\automation\verify-icons.ps1 -Executables @(
+        (Join-Path $unpacked 'hardware-info.exe'),
+        (Join-Path $unpacked 'hardware-info-cli.exe')
+    )
     foreach ($exe in @('hardware-info.exe', 'hardware-info-cli.exe')) {
         $stream = [System.IO.File]::OpenRead((Join-Path $unpacked $exe))
         try {
