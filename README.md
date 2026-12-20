@@ -346,8 +346,8 @@ recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the share
 reference (a private collection; linking to it is permitted).
 See [development layout and test conventions](docs/development.md) for directory
 ownership, naming rules, and the complete local/CI command set.
-See [release preparation and recovery](docs/releases.md) for stable tags and
-distributable assets.
+See [release preparation and recovery](docs/releases.md) for stable and
+prerelease tags and distributable assets.
 
 The Markdownlint configuration adapts
 `templates/lint/.markdownlint-cli2.jsonc` from collection commit

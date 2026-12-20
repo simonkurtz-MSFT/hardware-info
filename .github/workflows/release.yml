@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       commit: ${{ steps.validate.outputs.commit }}
+      prerelease: ${{ steps.validate.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +36,7 @@ jobs:
           test "$commit" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$commit" origin/main
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$(node .github/scripts/release.cjs prerelease "$VERSION")" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: validate
@@ -91,6 +93,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ needs.validate.outputs.commit }}
+          PRERELEASE: ${{ needs.validate.outputs.prerelease }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -114,7 +117,13 @@ jobs:
             echo "Release lookup returned HTTP $status; do not overwrite an existing or inaccessible release." >&2
             exit 1
           fi
-          gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft --latest=false \
+          release_flags=()
+          case "$PRERELEASE" in
+            true) release_flags+=(--prerelease) ;;
+            false) ;;
+            *) echo "Invalid prerelease designation; stop and investigate." >&2; exit 1 ;;
+          esac
+          gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft --latest=false "${release_flags[@]}" \
             --title "Hardware Info $VERSION" --notes-file release-input/notes.md
           gh release upload "$VERSION" release-input/release-assets/* --repo "$REPOSITORY"
           gh release view "$VERSION" --repo "$REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/uploaded-names"
