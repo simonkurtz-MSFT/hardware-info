@@ -684,6 +684,17 @@ fn the_settings_store_writes_only_its_own_key() {
     assert!(!code.contains("std::fs"));
 }
 
+#[test]
+fn accelerator_driver_registry_reads_are_limited_to_descriptive_values() {
+    let system = read(&manifest_dir().join("src").join("lib").join("system.rs"));
+    let code = code_only(&system);
+    assert_eq!(code.matches("SetupDiOpenDevRegKey(").count(), 1);
+    assert_eq!(code.matches("registry_sz(key,").count(), 2);
+    assert!(code.contains("registry_sz(key, \"ProviderName\")"));
+    assert!(code.contains("registry_sz(key, \"DriverVersion\")"));
+    assert!(code.contains("DIREG_DRV, KEY_READ"));
+}
+
 /// Words that name data identifying a machine, its parts or its user. The
 /// program shows hardware specifications, never identity, so no source may
 /// read, hold or print any of these. Matched case-insensitively against code;

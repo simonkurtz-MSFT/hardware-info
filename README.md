@@ -74,7 +74,8 @@ The terminal tool never asks; run it from an elevated terminal to try the same q
 **Expected result:** the window opens tall enough to show most of its content,
 with a System card (device, CPU, GPU, NPU, architecture), a Temperatures card
 that groups each thermal zone under System, CPU, GPU or NPU with a colored bar
-and a value in °C, a Fans section, Processor, Memory and Mainboard cards, and a
+and a value in °C, a Fans section, a Processors group with CPU, GPU and NPU
+cards, Memory and Mainboard cards, and a
 "This app" card with Hardware Info's own CPU and memory use. A group with no
 identified sensor is left out, a row whose value Windows or the firmware does not
 supply is left out, and a component Windows does not list shows as "not
@@ -103,7 +104,8 @@ Fans
   ACPI fan 1  n/a
   A fan device exists, but no speed could be read through ACPI.
 
-Processor
+Central Processing Unit (CPU)
+  Model:             Contoso Processor X1
   Vendor:            ContosoSilicon
   Identifier:        Contoso64 Family 6 Model 1 Stepping 2
   Cores:             8 cores, 16 threads
@@ -114,6 +116,22 @@ Processor
   L2 cache:          8 × 1 MB
   L3 cache:          16 MB
   Instruction sets:  SSE4.2, AVX, AVX2, FMA, AES, SHA
+
+Graphics Processing Unit (GPU)
+  Adapter:        Contoso Graphics
+                  Manufacturer: Contoso
+                  Driver version: 1.2.3
+  Clock:          unavailable from supported sources
+  Utilization:    unavailable from supported sources
+  Memory:         unavailable from supported sources
+  Power:          unavailable from supported sources
+  Fan speed:      not attributed to this device
+  Firmware zone:  none identified by name
+
+Neural Processing Unit (NPU)
+  Accelerator:    Contoso NPU
+  Type:           Compute accelerator; NPU not confirmed
+  ...
 
 Memory
   Installed:  16 GB in 2 modules
@@ -202,7 +220,15 @@ You can switch between Settings and About with a single click.
   the window uses up to 90% of the available height. A vertical scrollbar
   appears only when cards or sensor warnings extend below the window. Scroll
   with it, the mouse wheel, arrow keys, Page Up/Down, Home or End.
-- The **Processor**, **Memory** and **Mainboard and BIOS** cards show the kind of
+- The **Processors** group places the **Central Processing Unit (CPU)**,
+  **Graphics Processing Unit (GPU)** and **Neural Processing Unit (NPU)** cards
+  together. The GPU and NPU cards show the device description, manufacturer,
+  driver provider and version when Windows supplies them. A compute accelerator
+  is not necessarily an NPU. Clock, utilization, memory, power and per-device
+  fan readings are not collected by the currently supported sources. A
+  firmware-labeled GPU or NPU zone is shown separately, not as a guaranteed
+  device temperature. See [Sensors and limitations](docs/sensors.md#graphics-and-neural-processing-details).
+- The **CPU**, **Memory** and **Mainboard and BIOS** cards show the kind of
   detail a system-information tool shows. Cores, caches and instruction sets come
   from Windows' processor topology and CPU feature checks. Installed memory and
   the mainboard and BIOS come from the firmware's SMBIOS table, of which the app

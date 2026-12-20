@@ -106,11 +106,11 @@ impl Card {
             Self::System => "System",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
-            Self::Processor => "Processor",
+            Self::Processor => hardware_info::report::CPU_HEADING,
             Self::Memory => "Memory",
             Self::Mainboard => "Mainboard and BIOS",
-            Self::Graphics => "Graphics",
-            Self::NeuralProcessing => "Neural processing",
+            Self::Graphics => hardware_info::report::GPU_HEADING,
+            Self::NeuralProcessing => hardware_info::report::NPU_HEADING,
             Self::App => "This app",
         }
     }

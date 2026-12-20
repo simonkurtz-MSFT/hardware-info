@@ -231,9 +231,11 @@ fn json_accelerators(values: &[hardware_info::model::AcceleratorInfo]) -> String
         .iter()
         .map(|value| {
             format!(
-                "{{\"name\":{},\"manufacturer\":{},\"driverVersion\":{}}}",
+                "{{\"name\":{},\"description\":{},\"manufacturer\":{},\"driverProvider\":{},\"driverVersion\":{}}}",
                 json_string(&value.name),
+                json_option(&value.description),
                 json_option(&value.manufacturer),
+                json_option(&value.driver_provider),
                 json_option(&value.driver_version),
             )
         })

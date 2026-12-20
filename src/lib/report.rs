@@ -107,23 +107,39 @@ pub struct Section {
     pub live: bool,
 }
 
+pub const CPU_HEADING: &str = "Central Processing Unit (CPU)";
+pub const GPU_HEADING: &str = "Graphics Processing Unit (GPU)";
+pub const NPU_HEADING: &str = "Neural Processing Unit (NPU)";
+
 /// The processor, memory and mainboard sections, in display order. A section
 /// with nothing to say is left out, and so is any line whose value the
 /// machine did not report, rather than shown empty.
 pub fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
+    let celsius = |value: Option<f64>| match value {
+        Some(value) => format!("{value:.1} \u{b0}C"),
+        None => "n/a".to_string(),
+    };
+    let mut gpu = gpu_rows(info);
+    let mut npu = npu_rows(info);
+    if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
+        gpu.extend(accelerator_monitor_rows(snapshot, Group::Gpu, celsius));
+    }
+    if !info.npus.is_empty() || !info.npu_details.is_empty() {
+        npu.extend(accelerator_monitor_rows(snapshot, Group::Npu, celsius));
+    }
     [
-        ("Processor", processor_rows(info, snapshot), true),
+        (CPU_HEADING, cpu_rows(info, snapshot), true),
+        (GPU_HEADING, gpu, true),
+        (NPU_HEADING, npu, true),
         ("Memory", memory_rows(info, snapshot), true),
         ("Mainboard and BIOS", mainboard_rows(info), false),
-        ("Graphics", gpu_rows(info), false),
-        ("Neural processing", npu_rows(info), false),
     ]
     .into_iter()
     .filter(|(heading, rows, _)| {
         let graphics_missing =
-            *heading == "Graphics" && info.gpus.is_empty() && info.gpu_details.is_empty();
+            *heading == GPU_HEADING && info.gpus.is_empty() && info.gpu_details.is_empty();
         let npu_missing =
-            *heading == "Neural processing" && info.npus.is_empty() && info.npu_details.is_empty();
+            *heading == NPU_HEADING && info.npus.is_empty() && info.npu_details.is_empty();
         !rows.is_empty() && !graphics_missing && !npu_missing
     })
     .map(|(heading, rows, live)| Section {
@@ -276,6 +292,13 @@ pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
             processor.instruction_sets.join(", "),
         ));
     }
+    rows
+}
+
+/// CPU model followed by its available processor details.
+pub fn cpu_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+    let mut rows = vec![Row::found("Model", &info.cpu_name)];
+    rows.extend(processor_rows(info, snapshot));
     rows
 }
 
@@ -460,19 +483,28 @@ fn accelerator_rows(
         };
         rows.push(Row::found(if i == 0 { label } else { "" }, name));
         if let Some(detail) = details.get(i) {
+            if let Some(description) = &detail.description
+                && !description.eq_ignore_ascii_case(name)
+            {
+                rows.push(Row::found("", format!("Description: {description}")));
+            }
             if let Some(manufacturer) = &detail.manufacturer {
                 rows.push(Row::found("", format!("Manufacturer: {manufacturer}")));
             }
+            if let Some(provider) = &detail.driver_provider {
+                rows.push(Row::found("", format!("Driver provider: {provider}")));
+            }
             if let Some(driver) = &detail.driver_version {
                 rows.push(Row::found("", format!("Driver version: {driver}")));
+            } else {
+                rows.push(Row::missing("", "Driver version: unavailable"));
             }
         }
     }
     rows
 }
 
-/// Graphics-adapter details, with live utilization intentionally omitted
-/// because Windows does not expose a reliable unprivileged per-adapter metric.
+/// Graphics-adapter details.
 pub fn gpu_rows(info: &SystemInfo) -> Vec<Row> {
     accelerator_rows("Adapter", &info.gpus, &info.gpu_details)
 }
@@ -481,7 +513,48 @@ pub fn gpu_rows(info: &SystemInfo) -> Vec<Row> {
 /// confirmed NPU identification or a vendor-neutral reading, capabilities and
 /// live metrics are left out rather than inferred.
 pub fn npu_rows(info: &SystemInfo) -> Vec<Row> {
-    accelerator_rows("Accelerator", &info.npus, &info.npu_details)
+    let mut rows = accelerator_rows("Accelerator", &info.npus, &info.npu_details);
+    if !info.npus.is_empty() || !info.npu_details.is_empty() {
+        rows.push(Row::found("Type", "Compute accelerator; NPU not confirmed"));
+    }
+    rows
+}
+
+/// Readings are group-wide and never attributed to a particular device.
+pub fn accelerator_monitor_rows(
+    snapshot: &Snapshot,
+    group: Group,
+    format_temperature: impl Fn(Option<f64>) -> String,
+) -> Vec<Row> {
+    let mut rows = vec![
+        Row::missing("Clock", "unavailable from supported sources"),
+        Row::missing("Utilization", "unavailable from supported sources"),
+        Row::missing("Memory", "unavailable from supported sources"),
+        Row::missing("Power", "unavailable from supported sources"),
+        Row::missing("Fan speed", "not attributed to this device"),
+    ];
+    let mut zones = snapshot.in_group(group).peekable();
+    if zones.peek().is_none() {
+        rows.push(Row::missing("Firmware zone", "none identified by name"));
+    } else {
+        rows.extend(zones.map(|zone| {
+            let value = format!(
+                "{}: {} (not per-device)",
+                zone.label,
+                format_temperature(zone.celsius)
+            );
+            if zone.celsius.is_some() {
+                Row::found("Firmware zone", value)
+            } else {
+                Row {
+                    label: "Firmware zone",
+                    value,
+                    missing: true,
+                }
+            }
+        }));
+    }
+    rows
 }
 
 /// Explains a missing speed or a limitation of the source that reported it.

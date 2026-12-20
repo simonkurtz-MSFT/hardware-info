@@ -146,6 +146,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Grouped the CPU, GPU and NPU cards together under **Processors**, spelling
+  out their full names. Show firmware-name-grouped GPU/NPU thermal zones as
+  non-device-specific readings, and explicitly mark clocks, utilization,
+  memory, power and per-device fans as unavailable from supported sources.
+  Windows-reported device descriptions and driver providers are now included
+  in the cards and additional JSON detail fields. Adapter names and details
+  come from one enumeration; no privacy allowlist is widened.
 - Separated Rust unit-test modules from production source files, moved the
   automation test suite under `tests/automation/`, and documented test discovery
   and naming conventions.

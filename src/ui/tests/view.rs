@@ -25,6 +25,30 @@ fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
 }
 
 #[test]
+fn processor_cards_stay_in_order_before_memory() {
+    for width in [400, 900] {
+        let mut columns = Columns::new(width, 0, |v| v);
+        let heading = columns.place(Card::Processor, 26);
+        let cpu = columns.place(Card::Processor, 100);
+        let gpu = columns.place(Card::Graphics, 100);
+        let npu = columns.place(Card::NeuralProcessing, 100);
+        let memory = columns.place(Card::Memory, 100);
+        assert!(heading.bottom < cpu.top);
+        assert!(cpu.bottom < gpu.top);
+        assert!(gpu.bottom < npu.top);
+        assert!(npu.bottom < memory.top);
+        assert_eq!(cpu.left, gpu.left);
+        assert_eq!(gpu.left, npu.left);
+    }
+    assert_eq!(Card::Processor.title(), "Central Processing Unit (CPU)");
+    assert_eq!(Card::Graphics.title(), "Graphics Processing Unit (GPU)");
+    assert_eq!(
+        Card::NeuralProcessing.title(),
+        "Neural Processing Unit (NPU)"
+    );
+}
+
+#[test]
 fn only_clipped_content_requires_scrolling() {
     for margin in [16, 20, 32] {
         assert_eq!(scroll_limit(997, 1000, margin), 0);
