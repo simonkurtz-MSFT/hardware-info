@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-beta.2] - 2026-12-20
+
 ### Added
 
+- A manually selected release-preparation agent that drafts version and
+  changelog updates for review without independently tagging or publishing.
 - Graphics and neural-processing cards, with multiple display/compute
-  accelerators, Windows-reported manufacturer and driver version, and honest
-  not-detected or unavailable states. The existing `gpus` and `npus` JSON name
-  arrays remain unchanged; new `gpuDetails` and `npuDetails` objects add stable
-  information without live vendor metrics or device-instance identifiers.
+  accelerators, Windows-reported manufacturer, driver provider and version, and
+  honest not-detected or unavailable states. The existing `gpus` and `npus` JSON
+  name arrays remain unchanged; new `gpuDetails` and `npuDetails` objects add
+  stable information without live vendor metrics or device-instance identifiers.
 - SemVer prerelease tags such as `1.2.3-beta.1` use the release workflow and
   publish as GitHub prereleases without selecting Latest.
 - A stable-tag release workflow that reuses CI, validates version-specific
@@ -49,6 +53,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the website can see the browser's public IP and normal request metadata.
   `tests/privacy.rs` pins the destination, Shell call and activation path.
   No crate, feature or DLL allowlist was widened; the CLI remains offline.
+
+### Changed
+
+- The owner approved `dxgi.dll` and `dxcore.dll` in the window's import
+  allowlist for future use; neither is used by this build. The CLI allowlist
+  remains unchanged. See [Privacy](docs/privacy.md).
+- Moved the Mainboard and BIOS card directly below System when details are
+  available.
+- Grouped the CPU, GPU and NPU cards together, spelling out their full names
+  and using concise labels for unavailable readings. Firmware-name-grouped
+  GPU/NPU thermal zones are not device-specific; clocks, utilization, memory,
+  power and per-device fans remain unavailable from supported sources.
+- Separated Rust unit-test modules from production source files, moved the
+  automation test suite under `tests/automation/`, and documented test discovery
+  and naming conventions.
+
+### Fixed
+
+- On startup, keep the initial window hidden while switching to the saved
+  privilege mode, avoiding a flash of the wrong mode. If the handoff fails or
+  UAC is cancelled, show the original window and its actionable error.
+- Standard-user restarts inherit the caller's desktop and use the necessary
+  token access. Token verification failures are distinguished from Windows
+  launch errors. The full window handoff still needs interactive verification.
+
+## [1.0.0-beta.1] - 2026-12-18
+
+### Added
+
 - Native Windows 11 window (x64 and ARM64) showing temperatures and fan speeds,
   with light/dark theme, per-monitor DPI scaling, scrolling, and sampling that
   pauses while minimized.
@@ -94,8 +127,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   program name, version, developer, the GitHub address of the source, the license
   and the privacy promise. Its facts come from the package manifest (the new
   `authors` field and the existing version, repository and license), so they
-  cannot drift from the build. The source address remains text only; the
-  separately approved author website link is described above.
+  cannot drift from the build. The address is text only because the program
+  never opens links; no import or API was added for it.
 - A **Run as** setting (Administrator by default, or Standard user), applied at
   the next start. With Administrator, a window that is not already elevated asks
   Windows, through the UAC prompt, to start an elevated copy of itself and then
@@ -148,22 +181,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Approved `dxgi.dll` and `dxcore.dll` in the window's import allowlist for
-  future GPU and NPU information; neither is used yet. The CLI allowlist and
-  the restrictions on networking, dynamic loading and identifying data remain
-  unchanged. See [Privacy](docs/privacy.md).
-- Moved the Mainboard and BIOS card directly below System when details are
-  available.
-- Grouped the CPU, GPU and NPU cards together, spelling out their full names
-  and using concise labels for unavailable readings. Show firmware-name-grouped
-  GPU/NPU thermal zones as non-device-specific readings, and explicitly mark clocks, utilization,
-  memory, power and per-device fans as unavailable from supported sources.
-  Windows-reported device descriptions and driver providers are now included
-  in the cards and additional JSON detail fields. Adapter names and details
-  come from one enumeration; no privacy allowlist is widened.
-- Separated Rust unit-test modules from production source files, moved the
-  automation test suite under `tests/automation/`, and documented test discovery
-  and naming conventions.
 - After the first minimize to **System tray**, restoring the window keeps the
   icon. Clicking it again brings the window forward without changing its size.
   Switching to **Taskbar**, resetting settings or exiting removes the icon.
@@ -223,16 +240,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- On startup, keep the initial window hidden while switching to the saved
-  privilege mode, avoiding a flash of the wrong mode. If the handoff fails or
-  UAC is cancelled, show the original window and its actionable error.
-- Standard-user restarts now inherit the caller's desktop so Windows can grant
-  the interactive user access. Token verification failures are distinguished
-  from Windows launch errors. The standard-user token now includes default- and
-  session-adjustment access, both needed by Windows to start the replacement in
-  a live elevated test. The app does not itself adjust the token's defaults or
-  session. The process, token, API, crate and DLL allowlists remain unchanged.
-  The full window handoff still needs interactive verification.
 - The dashboard no longer shows a nearly immovable scrollbar when only the
   blank margin below the last card or warning extends past the window.
 - If Windows hides the tray icon, launching Hardware Info again with the same

@@ -5,6 +5,20 @@ approved stable or prerelease tag. It does not create tags, sign binaries or pub
 elsewhere. Publishing and creating or pushing a tag require explicit owner
 approval. This process does not change the app's offline behavior.
 
+## Release preparation agent
+
+Select the repository's **Release preparer** custom agent and request a specific
+version, for example: "Prepare a release PR for `1.0.0-beta.2`." The agent
+prepares the manifest, lockfile and changelog for review and runs the available
+checks. The About version, CLI version and executable metadata are derived from
+the manifest at build time.
+
+The agent does not merge or publish as part of preparation. Tagging the reviewed
+merged commit requires separate explicit approval and starts the release
+workflow. The agent profile guides behavior; GitHub permissions, branch
+protections and human review remain necessary controls. Availability depends on
+the Copilot client and its access to the agent profile.
+
 ## Prepare
 
 1. Review the changes and release notes. Set `package.version` in `Cargo.toml`
@@ -87,3 +101,7 @@ code was copied. This project uses Cargo as its version authority and Windows
 archives rather than the collection's example packaging. The prerelease
 extension adapts the same guidance in `.github/scripts/release.cjs`,
 `.github/workflows/release.yml` and `tests/automation/release.test.cjs`.
+The collection's `docs/guides/copilot-customization.md` also informs
+`.github/agents/release-preparer.agent.md`: the local profile adapts its
+task-specific role, approval boundaries and validation guidance to this
+repository's release workflow. No agent template was copied.
