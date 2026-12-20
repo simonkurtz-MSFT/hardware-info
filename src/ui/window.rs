@@ -2639,7 +2639,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             palette.muted
         };
         let mut value = RECT {
-            left: row.left + row_label_width,
+            left: row.left + row_label_width + s(6),
             ..row
         };
         painter.text(
@@ -2647,7 +2647,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             color,
             &format_rpm(fan.rpm),
             &mut value,
-            SINGLE_LINE | DT_RIGHT,
+            SINGLE_LINE,
         );
         row.top += row_height;
     }
