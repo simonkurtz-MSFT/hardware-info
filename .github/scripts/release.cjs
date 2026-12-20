@@ -4,11 +4,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+// Tags use SemVer without a v prefix or build metadata; Windows limits the core separately.
+const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+const NUMERIC_IDENTIFIER_PATTERN = /^\d+$/;
+
+// These patterns target the repository's Cargo and Keep a Changelog formats, not arbitrary TOML or Markdown.
+const MANIFEST_PACKAGE_PATTERN = /^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m;
+const MANIFEST_VERSION_PATTERN = /^version\s*=\s*"([^"]+)"\s*$/m;
+const LOCK_PACKAGES_PATTERN = /^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm;
+const LOCK_PACKAGE_NAME_PATTERN = /^name = "hardware-info"\s*$/m;
+const LOCK_PACKAGE_VERSION_PATTERN = /^version = "([^"]+)"\s*$/m;
+const CHANGELOG_HEADING_PATTERN = /^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm;
+const NEXT_VERSION_HEADING_PATTERN = /^## /m;
+const CHANGE_CATEGORY_HEADING_PATTERN = /^### /m;
+const RELEASE_CATEGORY_PATTERN = /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/;
+const CHANGE_ENTRY_PATTERN = /^- \S/m;
+
 function assertVersion(version) {
-  const match = typeof version === 'string' &&
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(version);
+  const match = typeof version === 'string' && VERSION_PATTERN.exec(version);
+  // JavaScript's $ can match before a trailing newline; a tag must match in full.
   if (!match || match[0] !== version ||
-      match[4]?.split('.').some((part) => /^\d+$/.test(part) && part.length > 1 && part.startsWith('0'))) {
+      match[4]?.split('.').some((part) => NUMERIC_IDENTIFIER_PATTERN.test(part) && part.length > 1 && part.startsWith('0'))) {
     throw new Error('Tag must be a stable or prerelease SemVer without a prefix or build metadata');
   }
   if (match.slice(1, 4).some((part) => BigInt(part) > 65535n)) {
@@ -23,15 +39,15 @@ function isPrerelease(version) {
 
 function validateInputs(version, manifest, lock, changelog) {
   assertVersion(version);
-  const packageSection = manifest.match(/^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
-  const manifestVersion = packageSection?.[1].match(/^version\s*=\s*"([^"]+)"\s*$/m)?.[1];
-  const packages = [...lock.matchAll(/^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm)];
-  const ownPackages = packages.filter((entry) => /^name = "hardware-info"\s*$/m.test(entry[1]));
-  const lockVersion = ownPackages[0]?.[1].match(/^version = "([^"]+)"\s*$/m)?.[1];
+  const packageSection = manifest.match(MANIFEST_PACKAGE_PATTERN);
+  const manifestVersion = packageSection?.[1].match(MANIFEST_VERSION_PATTERN)?.[1];
+  const packages = [...lock.matchAll(LOCK_PACKAGES_PATTERN)];
+  const ownPackages = packages.filter((entry) => LOCK_PACKAGE_NAME_PATTERN.test(entry[1]));
+  const lockVersion = ownPackages[0]?.[1].match(LOCK_PACKAGE_VERSION_PATTERN)?.[1];
   if (manifestVersion !== version || ownPackages.length !== 1 || lockVersion !== version) {
     throw new Error('Tag, Cargo.toml package version and Cargo.lock package version must match');
   }
-  const headings = [...changelog.matchAll(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm)];
+  const headings = [...changelog.matchAll(CHANGELOG_HEADING_PATTERN)];
   const matches = headings.filter((heading) => heading[1] === version);
   if (matches.length !== 1 || !matches[0][2]) {
     throw new Error('Changelog must contain exactly one dated heading for the tag');
@@ -39,11 +55,10 @@ function validateInputs(version, manifest, lock, changelog) {
   const heading = matches[0];
   const start = heading.index + heading[0].length;
   const rest = changelog.slice(start);
-  const next = rest.search(/^## /m);
+  const next = rest.search(NEXT_VERSION_HEADING_PATTERN);
   const body = (next < 0 ? rest : rest.slice(0, next)).trim();
-  const hasEntry = body.split(/^### /m).slice(1).some((section) =>
-    /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/.test(section) &&
-    /^- \S/m.test(section));
+  const hasEntry = body.split(CHANGE_CATEGORY_HEADING_PATTERN).slice(1).some((section) =>
+    RELEASE_CATEGORY_PATTERN.test(section) && CHANGE_ENTRY_PATTERN.test(section));
   if (!hasEntry) {
     throw new Error('Version-specific changelog notes must contain a change category and entry');
   }
@@ -64,6 +79,7 @@ function checksums(directory, version) {
 }
 
 function verify(directory, version) {
+  // Reject extra or missing assets as well as altered bytes before publication.
   const expected = [...assetNames(version), 'SHA256SUMS.txt'];
   const actual = fs.readdirSync(directory).sort();
   if (actual.join('\n') !== expected.sort().join('\n')) {
