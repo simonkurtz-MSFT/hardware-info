@@ -65,6 +65,51 @@ fn table(parts: &[Vec<u8>]) -> Vec<u8> {
     all
 }
 
+#[cfg(windows)]
+#[test]
+fn firmware_reads_honor_the_header_length_and_reject_a_failed_transfer() {
+    use super::platform::read_with;
+
+    for probe in [0, 8] {
+        assert!(
+            read_with(|buffer| {
+                assert!(buffer.is_empty());
+                probe
+            })
+            .modules
+            .is_empty()
+        );
+    }
+    for returned in [0, 8, 17] {
+        assert!(
+            read_with(|buffer| {
+                if buffer.is_empty() {
+                    16
+                } else {
+                    assert_eq!(buffer.len(), 16);
+                    returned
+                }
+            })
+            .modules
+            .is_empty()
+        );
+    }
+
+    let first = module(8192, &[]);
+    let mut raw = vec![0; 8];
+    raw[4..8].copy_from_slice(&(first.len() as u32).to_le_bytes());
+    raw.extend(first);
+    raw.extend(module(16384, &[]));
+    let result = read_with(|buffer| {
+        if !buffer.is_empty() {
+            buffer.copy_from_slice(&raw);
+        }
+        raw.len() as u32
+    });
+    assert_eq!(result.modules.len(), 1);
+    assert_eq!(result.modules[0].size_mb, Some(8192));
+}
+
 // Positive tests
 #[test]
 fn reads_a_memory_module() {

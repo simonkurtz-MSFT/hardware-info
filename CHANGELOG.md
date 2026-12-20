@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   83% lines and 66% branches. Deterministic tests also cover tray registration
   rollback and menu routing, thermal counter errors, and Surface hub discovery
   and read failures.
+- Separate coverage totals for the shared Rust library, with fixtures for
+  SMBIOS, ACPI fan and thermal counter responses and invalid topology records.
 - Restores the window's last normal position and size after a move or resize,
   fitting it to available monitor work areas and current DPI. Reset to defaults
   clears the saved placement along with the other preferences.

@@ -155,51 +155,64 @@ mod platform {
 
         /// Returns `(instance name, tenths of a kelvin)` for every zone.
         pub fn read(&mut self) -> Result<Vec<(String, f64)>, String> {
-            // SAFETY: `self.query` is a live query handle.
-            let status = unsafe { PdhCollectQueryData(self.query) };
-            if status != PDH_SUCCESS {
-                return Err(format!("PdhCollectQueryData failed (0x{status:08X})"));
+            let query = self.query;
+            let counter = self.counter;
+            // SAFETY: the query and counter are live. PDH initializes the
+            // returned items and their names; collect_array bounds the buffer.
+            unsafe {
+                read_zones(
+                    &mut self.buffer,
+                    self.to_decikelvin,
+                    || PdhCollectQueryData(query),
+                    |size, count, items| {
+                        PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, size, count, items)
+                    },
+                )
             }
+        }
+    }
 
-            let count = collect_array(&mut self.buffer, |size, count, items| {
-                // SAFETY: collect_array supplies either a null probe or an
-                // aligned buffer at least `size` bytes long.
-                unsafe {
-                    PdhGetFormattedCounterArrayW(self.counter, PDH_FMT_DOUBLE, size, count, items)
-                }
-            })?;
-            if count == 0 {
-                return Ok(Vec::new());
+    // On a successful fill `query` must initialize the returned items as
+    // PDH_FMT_DOUBLE values with valid names for the duration of this call.
+    pub(super) unsafe fn read_zones(
+        buffer: &mut Vec<u64>,
+        to_decikelvin: f64,
+        collect: impl FnOnce() -> u32,
+        query: impl FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32,
+    ) -> Result<Vec<(String, f64)>, String> {
+        let status = collect();
+        if status != PDH_SUCCESS {
+            return Err(format!("PdhCollectQueryData failed (0x{status:08X})"));
+        }
+        let count = collect_array(buffer, query)?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+
+        // SAFETY: on success PDH filled `count` items at the start of the
+        // buffer; their name pointers refer to strings later in the same
+        // buffer, which outlives this borrow.
+        let items = unsafe {
+            std::slice::from_raw_parts(buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), count)
+        };
+
+        let mut readings = Vec::with_capacity(items.len());
+        for item in items {
+            let status = item.FmtValue.CStatus;
+            if status != PDH_CSTATUS_VALID_DATA && status != PDH_CSTATUS_NEW_DATA {
+                continue;
             }
-
-            // SAFETY: on success PDH filled `count` items at the start of the
-            // buffer; their name pointers refer to strings later in the same
-            // buffer, which outlives this borrow.
-            let items = unsafe {
-                std::slice::from_raw_parts(
-                    self.buffer.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(),
-                    count,
+            // SAFETY: PDH_FMT_DOUBLE was requested, so `doubleValue` is the
+            // active union member; `szName` is a NUL-terminated string.
+            let (name, value) = unsafe {
+                (
+                    string_from_wide_ptr(item.szName),
+                    item.FmtValue.Anonymous.doubleValue,
                 )
             };
-
-            let mut readings = Vec::with_capacity(items.len());
-            for item in items {
-                let status = item.FmtValue.CStatus;
-                if status != PDH_CSTATUS_VALID_DATA && status != PDH_CSTATUS_NEW_DATA {
-                    continue;
-                }
-                // SAFETY: PDH_FMT_DOUBLE was requested, so `doubleValue` is the
-                // active union member; `szName` is a NUL-terminated string.
-                let (name, value) = unsafe {
-                    (
-                        string_from_wide_ptr(item.szName),
-                        item.FmtValue.Anonymous.doubleValue,
-                    )
-                };
-                readings.push((name, value * self.to_decikelvin));
-            }
-            Ok(readings)
+            readings.push((name, value * to_decikelvin));
         }
+        Ok(readings)
     }
 
     pub(super) fn select_counter<T>(
@@ -260,6 +273,7 @@ mod platform {
 
 #[cfg(all(test, windows))]
 #[path = "tests/thermal_pdh.rs"]
+#[allow(unsafe_code)]
 mod thermal_pdh_tests;
 
 #[cfg(test)]

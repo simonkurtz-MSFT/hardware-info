@@ -128,8 +128,15 @@ and 66% branches; functions are reported but not gated. Exact integer
 comparisons prevent a below-floor result from passing due to display rounding.
 Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 
-The target is at least 90% for both lines and branches, with no production
-exclusions. The default suite exercises native window and menu procedures in
+The first milestone is at least 90% for both lines and branches in the shared
+Rust library (`src/lib/`). CI prints library line, function and branch totals
+separately from the same validated report. These totals exclude the UI, CLI
+and test files. The whole-project floors still apply to all production code;
+the library milestone is not a separate gate. Prefer synthetic firmware and
+device responses for library tests so coverage does not depend on the
+runner's hardware.
+
+The default suite exercises native window and menu procedures in
 hidden windows, rendering with synthetic readings, startup placement,
 worker pause and resume, isolated settings, and the meter for the test
 process. It also tests startup privilege decisions and profile-read failures,

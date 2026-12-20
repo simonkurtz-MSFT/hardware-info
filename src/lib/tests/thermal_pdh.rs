@@ -1,5 +1,5 @@
 use super::platform::{
-    HIGH_PRECISION_PATH, KELVIN_PATH, PDH_SUCCESS, collect_array, select_counter,
+    HIGH_PRECISION_PATH, KELVIN_PATH, PDH_SUCCESS, collect_array, read_zones, select_counter,
 };
 use std::mem::size_of;
 use windows_sys::Win32::System::Performance::{PDH_FMT_COUNTERVALUE_ITEM_W, PDH_MORE_DATA};
@@ -102,5 +102,84 @@ fn rejects_failed_queries_and_counts_that_exceed_the_buffer() {
         })
         .unwrap_err();
         assert!(error.contains(detail), "{error}");
+    }
+}
+
+#[test]
+fn skips_unavailable_items_and_converts_both_valid_statuses() {
+    use crate::win::wide;
+    use windows_sys::Win32::System::Performance::{PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA};
+
+    let mut first = wide("First");
+    let mut second = wide("Second");
+    let items = [
+        (first.as_mut_ptr(), PDH_CSTATUS_VALID_DATA, 298.0),
+        (std::ptr::null_mut(), 5, 999.0),
+        (second.as_mut_ptr(), PDH_CSTATUS_NEW_DATA, 303.0),
+    ]
+    .map(|(name, status, value)| {
+        let mut item = PDH_FMT_COUNTERVALUE_ITEM_W {
+            szName: name,
+            ..Default::default()
+        };
+        item.FmtValue.CStatus = status;
+        item.FmtValue.Anonymous.doubleValue = value;
+        item
+    });
+    let bytes = std::mem::size_of_val(&items) as u32;
+    // SAFETY: the fill copies three initialized double items into the sized
+    // array. The names remain live, and null is allowed by the name reader.
+    let result = unsafe {
+        read_zones(
+            &mut Vec::new(),
+            10.0,
+            || PDH_SUCCESS,
+            |size, count, out| {
+                if out.is_null() {
+                    *size = bytes;
+                    return PDH_MORE_DATA;
+                }
+                assert_eq!(*size, bytes);
+                out.copy_from_nonoverlapping(items.as_ptr(), items.len());
+                *count = items.len() as u32;
+                PDH_SUCCESS
+            },
+        )
+    };
+    assert_eq!(
+        result,
+        Ok(vec![
+            ("First".to_owned(), 2980.0),
+            ("Second".to_owned(), 3030.0)
+        ])
+    );
+}
+
+#[test]
+fn distinguishes_failed_collection_from_no_items() {
+    let mut buffer = Vec::new();
+    // SAFETY: neither fixture reports items to read.
+    unsafe {
+        assert_eq!(
+            read_zones(
+                &mut buffer,
+                1.0,
+                || 5,
+                |_, _, _| panic!("collection failed")
+            ),
+            Err("PdhCollectQueryData failed (0x00000005)".into())
+        );
+        assert_eq!(
+            read_zones(
+                &mut buffer,
+                1.0,
+                || PDH_SUCCESS,
+                |_, _, out| {
+                    assert!(out.is_null());
+                    PDH_SUCCESS
+                }
+            ),
+            Ok(Vec::new())
+        );
     }
 }

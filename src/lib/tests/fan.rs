@@ -98,3 +98,50 @@ fn rejects_a_package_length_that_overruns_the_buffer() {
     buf[14..16].copy_from_slice(&u16::MAX.to_le_bytes());
     assert_eq!(parse_fst(&buf), None);
 }
+
+#[cfg(windows)]
+#[test]
+fn acpi_fans_keep_unavailable_rows_for_devices_that_cannot_return_a_reading() {
+    use crate::win::wide;
+
+    let fans = AcpiFans::open_paths(vec![wide("NUL"), wide(r"\\?\FixtureInvalidDevice")]);
+    let readings = fans.read();
+    assert_eq!(
+        readings
+            .iter()
+            .map(|fan| (fan.label.as_str(), fan.rpm))
+            .collect::<Vec<_>>(),
+        [("ACPI fan 1", None), ("ACPI fan 2", None)]
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn acpi_query_reads_only_the_returned_fst_bytes() {
+    use super::platform::evaluate_fst_with;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+
+    let fixture = std::fs::File::open("NUL").expect("open Windows null device");
+    let handle = fixture.as_raw_handle();
+    let data = output(ARGUMENT_PACKAGE, &[integer(0), integer(0), integer(1800)]);
+    for (returned, expected) in [
+        (data.len() as u32, Some(1800)),
+        (u32::MAX, None),
+        (12, None),
+    ] {
+        let result = evaluate_fst_with(handle, &|actual, input, buffer, size| {
+            assert_eq!(actual, handle);
+            assert_eq!(input, b"TFIB_FST");
+            buffer[..data.len()].copy_from_slice(&data);
+            *size = returned;
+            1
+        });
+        assert_eq!(result.and_then(|value| value.rpm), expected);
+    }
+    assert_eq!(evaluate_fst_with(handle, &|_, _, _, _| 0), None);
+    assert_eq!(
+        evaluate_fst_with(INVALID_HANDLE_VALUE, &|_, _, _, _| panic!("invalid handle")),
+        None
+    );
+}

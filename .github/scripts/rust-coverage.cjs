@@ -98,7 +98,9 @@ function checkCoverage(report, root, expectedSources, floors = thresholds) {
   }
   if (expectedSources.length === 0) throw new Error('No eligible Rust production source files were found.');
 
-  const totals = Object.fromEntries(metrics.map(metric => [metric, { covered: 0, count: 0 }]));
+  const emptyTotals = () => Object.fromEntries(metrics.map(metric => [metric, { covered: 0, count: 0 }]));
+  const totals = emptyTotals();
+  const libraryTotals = emptyTotals();
   for (const source of expectedSources) {
     const summary = files.get(source) ?? Object.fromEntries(
       metrics.map(metric => [metric, { covered: 0, count: 0 }]),
@@ -119,6 +121,10 @@ function checkCoverage(report, root, expectedSources, floors = thresholds) {
       }
       totals[metric].covered += counts.covered;
       totals[metric].count += counts.count;
+      if (source.startsWith('src/lib/')) {
+        libraryTotals[metric].covered += counts.covered;
+        libraryTotals[metric].count += counts.count;
+      }
     }
   }
 
@@ -150,7 +156,7 @@ function checkCoverage(report, root, expectedSources, floors = thresholds) {
       ...Object.fromEntries(metrics.map(metric => [metric, summary[metric]])),
     };
   });
-  return { files: expectedSources.length, fileCoverage, totals };
+  return { files: expectedSources.length, fileCoverage, totals, libraryTotals };
 }
 
 function runCoverage(root) {
@@ -192,6 +198,12 @@ function runCoverage(root) {
     console.log(
       `${metric}: ${covered}/${count} (${percentage}%)${floor === undefined ? '' : `; floor ${floor}%`}`,
     );
+  }
+  console.log('Shared Rust library coverage (src/lib):');
+  for (const metric of metrics) {
+    const { covered, count } = coverage.libraryTotals[metric];
+    const percentage = count === 0 ? 'n/a' : `${(covered / count * 100).toFixed(4)}%`;
+    console.log(`  ${metric}: ${covered}/${count} (${percentage})`);
   }
 }
 

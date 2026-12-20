@@ -32,6 +32,25 @@ test('fails instead of passing when line coverage falls below its floor', () => 
   ]), root, ['src/lib/device.rs']), /lines: 8299\/10000 .* is below 83%/);
 });
 
+test('reports shared library totals without counting UI, CLI, or test files', () => {
+  const result = coverage.checkCoverage(report([
+    file('src/lib/device.rs', { covered: 80, count: 100 }, { covered: 1, count: 2 },
+      { covered: 6, count: 10 }),
+    file('src/lib/nested/parser.rs', { covered: 10, count: 20 }, { covered: 2, count: 3 },
+      { covered: 2, count: 4 }),
+    file('src/ui/window.rs', { covered: 100, count: 100 }, { covered: 1, count: 1 },
+      { covered: 4, count: 4 }),
+    file('src/cli/main.rs', { covered: 100, count: 100 }),
+    file('src/lib/tests/device.rs', { covered: 100, count: 100 }),
+  ]), root, ['src/lib/device.rs', 'src/lib/nested/parser.rs', 'src/ui/window.rs', 'src/cli/main.rs']);
+  assert.deepEqual(result.libraryTotals, {
+    lines: { covered: 90, count: 120 },
+    functions: { covered: 3, count: 5 },
+    branches: { covered: 8, count: 14 },
+  });
+  assert.deepEqual(result.totals.lines, { covered: 290, count: 320 });
+});
+
 test('enforces the measured branch floor without rounding', () => {
   assert.throws(() => coverage.checkCoverage(report([
     file('src/lib/device.rs', { covered: 100, count: 100 }, { covered: 1, count: 1 },
