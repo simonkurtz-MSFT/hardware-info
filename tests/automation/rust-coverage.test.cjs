@@ -17,26 +17,26 @@ function file(filename, lines, functions = { covered: 1, count: 1 }, branches = 
 
 test('covers every eligible production source, including files with no executed lines', () => {
   const result = coverage.checkCoverage(report([
-    file('src/lib/device.rs', { covered: 82, count: 100 }, { covered: 1, count: 1 },
-      { covered: 64, count: 100 }),
+    file('src/lib/device.rs', { covered: 83, count: 100 }, { covered: 1, count: 1 },
+      { covered: 66, count: 100 }),
     file('src/ui/window.rs', { covered: 0, count: 0 }, { covered: 0, count: 0 }, { covered: 0, count: 0 }),
   ]), root, ['src/lib/device.rs', 'src/lib/lib.rs', 'src/ui/window.rs']);
   assert.equal(result.files, 3);
-  assert.deepEqual(result.totals.lines, { covered: 82, count: 100 });
+  assert.deepEqual(result.totals.lines, { covered: 83, count: 100 });
   assert.equal(result.fileCoverage[1].instrumented, false);
 });
 
 test('fails instead of passing when line coverage falls below its floor', () => {
   assert.throws(() => coverage.checkCoverage(report([
-    file('src/lib/device.rs', { covered: 8199, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /lines: 8199\/10000 .* is below 82%/);
+    file('src/lib/device.rs', { covered: 8299, count: 10000 }),
+  ]), root, ['src/lib/device.rs']), /lines: 8299\/10000 .* is below 83%/);
 });
 
 test('enforces the measured branch floor without rounding', () => {
   assert.throws(() => coverage.checkCoverage(report([
     file('src/lib/device.rs', { covered: 100, count: 100 }, { covered: 1, count: 1 },
-      { covered: 6399, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /branches: 6399\/10000 .* is below 64%/);
+      { covered: 6599, count: 10000 }),
+  ]), root, ['src/lib/device.rs']), /branches: 6599\/10000 .* is below 66%/);
 });
 
 test('fails closed when the report omits a production source file', () => {

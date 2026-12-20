@@ -924,12 +924,14 @@ fn show_settings_error(hwnd: HWND, error: u32) {
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
-fn persist_active_mode(app: &mut App) -> ActiveModePersistence {
+type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
+
+fn persist_active_mode(app: &mut App, save: &SaveSettings<'_>) -> ActiveModePersistence {
     handoff::remember_active_mode(&mut app.settings, app.elevated, |settings| {
         let Some(profile) = app.profile.as_ref() else {
             return ActiveModePersistence::ProfileUnavailable;
         };
-        match settings_store::save(profile.impersonation_handle(), settings) {
+        match save(profile.impersonation_handle(), settings) {
             Ok(()) => ActiveModePersistence::Saved,
             Err(error) => ActiveModePersistence::Failed(error),
         }
@@ -952,6 +954,59 @@ fn show_handoff_error(
     ));
     // SAFETY: both strings are NUL-terminated and live through the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+type ReportHandoffError<'a> =
+    dyn Fn(HWND, RunAs, Option<bool>, HandoffFailure, ActiveModePersistence) + 'a;
+
+fn reveal_dashboard(hwnd: HWND) {
+    // SAFETY: the hidden startup window remains live after a failed handoff.
+    unsafe { ShowWindow(hwnd, SW_SHOW) };
+}
+
+fn finish_handoff(
+    hwnd: HWND,
+    status: WPARAM,
+    details: LPARAM,
+    reveal: &dyn Fn(HWND),
+    report: &ReportHandoffError<'_>,
+    save: &SaveSettings<'_>,
+) {
+    let result = app_from_window(hwnd).map(|app| {
+        let target = app.handoff_target.unwrap_or(app.settings.run_as);
+        let active = app.elevated;
+        let window_action = app.startup_action.handoff_finished(status == 0);
+        app.handoff_pending = false;
+        app.handoff_target = None;
+        let persistence = if status == 0 {
+            ActiveModePersistence::NotApplicable
+        } else {
+            let result = persist_active_mode(app, save);
+            if result != ActiveModePersistence::NotApplicable {
+                invalidate(hwnd);
+            }
+            result
+        };
+        (target, active, persistence, window_action)
+    });
+    let Some((target, active, persistence, window_action)) = result else {
+        return;
+    };
+    if window_action == HandoffWindowAction::Close {
+        // SAFETY: the replacement is ready; closing stops the sampler and removes the tray icon.
+        unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+    } else {
+        if window_action == HandoffWindowAction::Reveal {
+            reveal(hwnd);
+        }
+        report(
+            hwnd,
+            target,
+            active,
+            handoff::decode_failure(status, details),
+            persistence,
+        );
+    }
 }
 
 fn begin_handoff(hwnd: HWND, app: &mut App, settings: Settings, reset: bool) {
@@ -1748,42 +1803,14 @@ unsafe extern "system" fn window_proc(
     }
 
     if message == WM_HANDOFF_FINISHED {
-        let result = app_from_window(hwnd).map(|app| {
-            let target = app.handoff_target.unwrap_or(app.settings.run_as);
-            let active = app.elevated;
-            let window_action = app.startup_action.handoff_finished(wparam == 0);
-            app.handoff_pending = false;
-            app.handoff_target = None;
-            let persistence = if wparam == 0 {
-                ActiveModePersistence::NotApplicable
-            } else {
-                let result = persist_active_mode(app);
-                if result != ActiveModePersistence::NotApplicable {
-                    invalidate(hwnd);
-                }
-                result
-            };
-            (target, active, persistence, window_action)
-        });
-        if let Some((target, active, persistence, window_action)) = result {
-            if window_action == HandoffWindowAction::Close {
-                // SAFETY: the replacement is visible and ready; closing this
-                // window stops its sampler and removes its tray icon.
-                unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-            } else {
-                if window_action == HandoffWindowAction::Reveal {
-                    // SAFETY: the hidden startup window remains live after a failed handoff.
-                    unsafe { ShowWindow(hwnd, SW_SHOW) };
-                }
-                show_handoff_error(
-                    hwnd,
-                    target,
-                    active,
-                    handoff::decode_failure(wparam, lparam),
-                    persistence,
-                );
-            }
-        }
+        finish_handoff(
+            hwnd,
+            wparam,
+            lparam,
+            &reveal_dashboard,
+            &show_handoff_error,
+            &settings_store::save,
+        );
         return 0;
     }
 

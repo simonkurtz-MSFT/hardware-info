@@ -680,6 +680,106 @@ fn privilege_change_without_a_profile_posts_a_handoff_failure() {
     assert_eq!(app.settings, settings);
 }
 
+#[test]
+fn a_failed_handoff_keeps_the_window_and_restores_only_a_verified_active_mode() {
+    let window = HiddenWindow::new(dashboard());
+    let hwnd = window.0;
+    let revealed = Cell::new(false);
+    let saves = Cell::new(0);
+    for (startup, active, profile, write_result, expected) in [
+        (
+            StartupAction::StartHiddenHandoff,
+            Some(false),
+            true,
+            Err(5),
+            ActiveModePersistence::Failed(5),
+        ),
+        (
+            StartupAction::Show,
+            Some(false),
+            true,
+            Ok(()),
+            ActiveModePersistence::Saved,
+        ),
+        (
+            StartupAction::Show,
+            Some(false),
+            false,
+            Ok(()),
+            ActiveModePersistence::ProfileUnavailable,
+        ),
+        (
+            StartupAction::Show,
+            None,
+            false,
+            Ok(()),
+            ActiveModePersistence::NotApplicable,
+        ),
+    ] {
+        let app = app_from_window(hwnd).unwrap();
+        app.elevated = active;
+        app.startup_action = startup;
+        app.handoff_pending = true;
+        app.handoff_target = Some(RunAs::Administrator);
+        app.profile = profile.then(|| elevation::UserProfile::current().unwrap());
+        app.settings = Settings {
+            theme: Theme::Light,
+            ..Settings::default()
+        };
+        let mut expected_settings = app.settings;
+        if active == Some(false) {
+            expected_settings.run_as = RunAs::StandardUser;
+        }
+        let token = app
+            .profile
+            .as_ref()
+            .map(|profile| profile.impersonation_handle());
+        let failure = HandoffFailure::from(if active.is_none() {
+            HandoffError::ActivePrivilegeUnknown
+        } else {
+            HandoffError::Cancelled
+        });
+        let (status, details) = handoff::encode_result(Err(failure));
+        let reported = Cell::new(false);
+        finish_handoff(
+            hwnd,
+            status,
+            details,
+            &|owner| {
+                assert_eq!(owner, hwnd);
+                revealed.set(true);
+            },
+            &|owner, target, actual, cause, persistence| {
+                assert_eq!(
+                    (owner, target, actual),
+                    (hwnd, RunAs::Administrator, active)
+                );
+                assert_eq!(cause, failure);
+                assert_eq!(persistence, expected);
+                reported.set(true);
+            },
+            &|handle, settings| {
+                assert_eq!(Some(handle), token);
+                assert_eq!(*settings, expected_settings);
+                saves.set(saves.get() + 1);
+                write_result
+            },
+        );
+        assert!(reported.get());
+        assert_eq!(
+            revealed.replace(false),
+            startup == StartupAction::StartHiddenHandoff
+        );
+        assert!(window.take_message(WM_CLOSE).is_none());
+        let app = app_from_window(hwnd).unwrap();
+        assert_eq!(app.settings, expected_settings);
+        assert_eq!(app.startup_action, StartupAction::Show);
+        assert!(!app.handoff_pending);
+        assert_eq!(app.handoff_target, None);
+    }
+    assert_eq!(saves.get(), 2);
+}
+
 // Positive and negative: only a confirmed successful handoff closes the
 // original window; a timeout on an ordinary window must not close it.
 #[test]

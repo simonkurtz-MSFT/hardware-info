@@ -4,7 +4,7 @@ const { spawnSync } = require('node:child_process');
 
 const toolchain = 'nightly-2026-12-20';
 const reportRelativePath = path.join('target', 'llvm-cov', 'rust-coverage.json');
-const thresholds = { lines: 82, branches: 64 };
+const thresholds = { lines: 83, branches: 66 };
 const sourceRoots = ['src/lib', 'src/ui', 'src/cli'];
 const metrics = ['lines', 'functions', 'branches'];
 const nonExecutableSources = new Set(['src/lib/lib.rs']);
