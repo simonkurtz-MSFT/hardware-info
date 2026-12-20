@@ -411,6 +411,73 @@ fn minimize_posts_a_tray_hide_only_in_tray_mode_and_skips_a_restored_window() {
 }
 
 #[test]
+fn tray_registration_reuses_one_icon_and_cleans_up_after_failure_or_mode_change() {
+    let window = HiddenWindow::new(dashboard());
+    let hwnd = window.0;
+    let add_calls = Cell::new(0);
+    let remove_calls = Cell::new(0);
+    let add = |owner, icon: HICON| {
+        assert_eq!(owner, hwnd);
+        assert!(!icon.is_null());
+        add_calls.set(add_calls.get() + 1);
+    };
+    let remove = |owner| {
+        assert_eq!(owner, hwnd);
+        remove_calls.set(remove_calls.get() + 1);
+    };
+
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|_, _| panic!("taskbar mode must not register a tray icon"),
+        &remove,
+    ));
+    app_from_window(hwnd).unwrap().settings.minimize_to = MinimizeTo::SystemTray;
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            false
+        },
+        &remove,
+    ));
+    assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert_eq!(remove_calls.get(), 0);
+
+    assert!(ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            true
+        },
+        &remove,
+    ));
+    assert!(!app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert!(ensure_tray_icon_with(
+        hwnd,
+        &|_, _| panic!("an existing icon must be reused"),
+        &remove,
+    ));
+    let app = app_from_window(hwnd).unwrap();
+    drop_tray_icon_with(hwnd, app, &remove);
+    drop_tray_icon_with(hwnd, app, &remove);
+    assert!(app.tray_icon.is_null());
+    assert_eq!((add_calls.get(), remove_calls.get()), (2, 1));
+
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            // Explorer's calls can dispatch a setting change before returning.
+            app_from_window(owner).unwrap().settings.minimize_to = MinimizeTo::Taskbar;
+            true
+        },
+        &remove,
+    ));
+    assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert_eq!((add_calls.get(), remove_calls.get()), (3, 2));
+}
+
+#[test]
 fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
     let window = HiddenWindow::new(dashboard());
     let open = menu_window::open_hidden;
@@ -663,6 +730,53 @@ fn placement_warning_is_deferred_until_show_and_posted_once() {
     assert_eq!((warning.wParam, warning.lParam), (5, 1));
     window.send(WM_SHOWWINDOW, 1, 0);
     assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+}
+
+#[test]
+fn normal_window_placement_saves_only_valid_bounds_and_posts_write_errors() {
+    let window = HiddenWindow::new(dashboard());
+    let normal = (true, false, false);
+    let app = app_from_window(window.0).unwrap();
+    let no_save = |_, _| panic!("only valid normal bounds should be saved");
+    for show_state in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        save_normal_placement_with(
+            window.0,
+            app,
+            show_state,
+            |_| panic!("must not read bounds of a hidden, minimized, or maximized window"),
+            &no_save,
+        );
+    }
+    save_normal_placement_with(window.0, app, normal, |_| None, &no_save);
+    save_normal_placement_with(window.0, app, normal, |_| Some(RECT::default()), &no_save);
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+
+    let outer = window_rect(window.0).expect("live window has outer bounds");
+    let bounds = Bounds::from_edges(outer.left, outer.top, outer.right, outer.bottom).unwrap();
+    let app = app_from_window(window.0).unwrap();
+    app.dpi = 144;
+    save_normal_placement_with(window.0, app, normal, window_rect, &|token, saved| {
+        assert_eq!(token, 0);
+        assert_eq!(saved, SavedPlacement { bounds, dpi: 144 });
+        Ok(())
+    });
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+
+    let app = app_from_window(window.0).unwrap();
+    app.dpi = 0;
+    app.profile = elevation::UserProfile::current();
+    let profile = app.profile.as_ref().expect("duplicate the test profile");
+    save_normal_placement_with(window.0, app, normal, window_rect, &|token, saved| {
+        assert_eq!(token, profile.impersonation_handle());
+        assert_eq!(saved, SavedPlacement { bounds, dpi: 96 });
+        Err(5)
+    });
+    let error = window.take_message(WM_PLACEMENT_ERROR).unwrap();
+    assert_eq!((error.wParam, error.lParam), (5, 0));
 }
 
 // Positive and negative: startup placement uses the actual hidden window

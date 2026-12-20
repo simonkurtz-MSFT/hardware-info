@@ -120,11 +120,11 @@ files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
 The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` is 5,103/6,064 lines (84.15%), 566/651 functions (86.94%),
-and 731/1,106 branches (66.09%). The previous baseline before native UI
+`nightly-2026-12-20` is 5,180/6,086 lines (85.11%), 571/653 functions (87.44%),
+and 752/1,106 branches (67.99%). The previous baseline before native UI
 tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
-the runner does not have the same hardware. The enforced floors are 79% lines
-and 60% branches; functions are reported but not gated. Exact integer
+the runner does not have the same hardware. The enforced floors are 82% lines
+and 64% branches; functions are reported but not gated. Exact integer
 comparisons prevent a below-floor result from passing due to display rounding.
 Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 
@@ -136,8 +136,10 @@ process. It also tests startup privilege decisions and profile-read failures,
 the native startup watchdog and sampler attachment, and privilege launch
 arguments and polling without starting another process. Native popups exercise
 menu switching and keyboard routing without showing or activating a window.
-Tray rollback, thermal query errors, and Surface hub selection, reads and
-transfer cancellation use fixtures that need neither Explorer nor sensor hardware.
+Window placement tests intercept writes and verify errors without touching
+saved settings. Tray icon ownership, thermal query errors, and Surface hub
+selection, reads and cancellation use fixtures that need neither Explorer
+nor sensor hardware.
 Most remaining uncovered branches are in `src/ui/window.rs`. Prioritize
 fixture-driven Win32 failure paths there, then test Explorer tray integration,
 elevated handoff, and device failures in controlled Windows environments.

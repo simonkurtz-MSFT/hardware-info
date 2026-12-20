@@ -1213,11 +1213,15 @@ impl HandoffPlatform for WindowsHandoff {
 
 /// Takes the notification-area icon out, if it is shown, and frees it.
 fn drop_tray_icon(hwnd: HWND, app: &mut App) {
+    drop_tray_icon_with(hwnd, app, &tray::remove);
+}
+
+fn drop_tray_icon_with(hwnd: HWND, app: &mut App, remove: &dyn Fn(HWND)) {
     let icon = std::mem::replace(&mut app.tray_icon, null_mut());
     if icon.is_null() {
         return;
     }
-    tray::remove(hwnd);
+    remove(hwnd);
     // SAFETY: the app owned this icon and no longer uses it.
     unsafe { DestroyIcon(icon) };
 }
@@ -1262,6 +1266,14 @@ fn recover_tray_window(elevated: bool) -> bool {
 
 /// Register once, independently of whether the window is currently visible.
 fn ensure_tray_icon(hwnd: HWND) -> bool {
+    ensure_tray_icon_with(hwnd, &tray::add, &tray::remove)
+}
+
+fn ensure_tray_icon_with(
+    hwnd: HWND,
+    add: &dyn Fn(HWND, HICON) -> bool,
+    remove: &dyn Fn(HWND),
+) -> bool {
     let Some(app) = app_from_window(hwnd) else {
         return false;
     };
@@ -1278,14 +1290,14 @@ fn ensure_tray_icon(hwnd: HWND) -> bool {
     if icon.is_null() {
         return false;
     }
-    if tray::add(hwnd, icon) {
+    if add(hwnd, icon) {
         // Explorer can dispatch messages during registration.
         if let Some(app) = app_from_window(hwnd) {
             if app.settings.minimize_to == MinimizeTo::SystemTray {
                 app.tray_icon = icon;
                 return true;
             }
-            tray::remove(hwnd);
+            remove(hwnd);
         }
     }
     // SAFETY: the icon was made here and ownership never passed to the App.
@@ -1547,27 +1559,41 @@ fn window_work_area(hwnd: HWND) -> Option<WorkArea> {
 fn save_normal_placement(hwnd: HWND, app: &App) {
     // Never persist minimized, maximized or tray-hidden window coordinates.
     // SAFETY: these are read-only queries on the live window.
-    let (visible, minimized, maximized) = unsafe {
+    let show_state = unsafe {
         (
             IsWindowVisible(hwnd) != 0,
             IsIconic(hwnd) != 0,
             IsZoomed(hwnd) != 0,
         )
     };
+    save_normal_placement_with(
+        hwnd,
+        app,
+        show_state,
+        window_rect,
+        &settings_store::save_placement,
+    );
+}
+
+fn window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is a valid out-pointer for a live top-level window.
+    (unsafe { GetWindowRect(hwnd, &mut rect) } != 0).then_some(rect)
+}
+
+fn save_normal_placement_with(
+    hwnd: HWND,
+    app: &App,
+    (visible, minimized, maximized): (bool, bool, bool),
+    read_rect: fn(HWND) -> Option<RECT>,
+    persist: &dyn Fn(usize, SavedPlacement) -> Result<(), u32>,
+) {
     if !placement::should_save(visible, minimized, maximized) {
         return;
     }
-
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `rect` is a valid out-pointer for a live top-level window.
-    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+    let Some(rect) = read_rect(hwnd) else {
         return;
-    }
+    };
     let Some(bounds) = Bounds::from_edges(rect.left, rect.top, rect.right, rect.bottom) else {
         return;
     };
@@ -1579,15 +1605,11 @@ fn save_normal_placement(hwnd: HWND, app: &App) {
             96
         },
     };
-    if let Some(error) = app
+    let token = app
         .profile
         .as_ref()
-        .map_or_else(
-            || settings_store::save_placement(0, saved),
-            |profile| settings_store::save_placement(profile.impersonation_handle(), saved),
-        )
-        .err()
-    {
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    if let Err(error) = persist(token, saved) {
         // SAFETY: queue an error after this window-procedure borrow ends.
         unsafe { PostMessageW(hwnd, WM_PLACEMENT_ERROR, error as usize, 0) };
     }
