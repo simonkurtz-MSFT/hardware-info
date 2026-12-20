@@ -230,19 +230,30 @@ mod platform {
     /// Reads and parses the firmware table, or returns nothing when the
     /// firmware offers none. The raw table is dropped before returning.
     pub fn read() -> Smbios {
-        raw_table().map(|table| parse(&table)).unwrap_or_default()
+        read_with(|buffer| {
+            let pointer = if buffer.is_empty() {
+                null_mut()
+            } else {
+                buffer.as_mut_ptr().cast()
+            };
+            // SAFETY: an empty buffer requests the size; otherwise the slice is writable.
+            unsafe { GetSystemFirmwareTable(RAW_SMBIOS, 0, pointer, buffer.len() as u32) }
+        })
     }
 
-    fn raw_table() -> Option<Vec<u8>> {
-        // SAFETY: a null buffer with size 0 asks for the required size.
-        let size = unsafe { GetSystemFirmwareTable(RAW_SMBIOS, 0, null_mut(), 0) };
+    pub(super) fn read_with(mut fetch: impl FnMut(&mut [u8]) -> u32) -> Smbios {
+        raw_table(&mut fetch)
+            .map(|table| parse(&table))
+            .unwrap_or_default()
+    }
+
+    fn raw_table(fetch: &mut dyn FnMut(&mut [u8]) -> u32) -> Option<Vec<u8>> {
+        let size = fetch(&mut []);
         if size as usize <= HEADER_LEN {
             return None;
         }
         let mut buffer = vec![0u8; size as usize];
-        // SAFETY: `buffer` is writable for `size` bytes.
-        let written =
-            unsafe { GetSystemFirmwareTable(RAW_SMBIOS, 0, buffer.as_mut_ptr().cast(), size) };
+        let written = fetch(&mut buffer);
         if written as usize <= HEADER_LEN || written > size {
             return None;
         }

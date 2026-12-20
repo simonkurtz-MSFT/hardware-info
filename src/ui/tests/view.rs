@@ -1,5 +1,6 @@
 use super::*;
 
+// Positive tests
 #[test]
 fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
     for dpi in [96, 144, 192] {
@@ -67,6 +68,7 @@ fn processor_cards_stay_in_order_before_memory() {
     );
 }
 
+// Negative and boundary tests
 #[test]
 fn only_clipped_content_requires_scrolling() {
     for margin in [16, 20, 32] {

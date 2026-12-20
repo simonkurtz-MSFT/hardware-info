@@ -1,5 +1,6 @@
 use super::*;
 
+// Positive tests
 #[test]
 fn defaults_match_the_original_behavior() {
     let settings = Settings::default();
@@ -36,6 +37,7 @@ fn every_choice_survives_a_round_trip() {
     }
 }
 
+// Negative tests
 #[test]
 fn unknown_or_missing_values_fall_back_one_by_one() {
     let restored = Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1));

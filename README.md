@@ -302,7 +302,13 @@ display-resolution or DPI configuration is claimed as tested.
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+node .github/scripts/rust-coverage.cjs
 ```
+
+The Rust coverage command requires `cargo-llvm-cov` 0.9.4 and the pinned
+`nightly-2026-12-20` toolchain with `llvm-tools-preview`; setup and the measured
+coverage scope and staged 90% line and branch targets are documented in
+[Development layout and tests](docs/development.md#rust-coverage-scope-and-rollout).
 
 For contributor checks, install a supported LTS release compatible with the
 pinned linter; Node.js 26 (the current Active LTS line used by CI) is recommended.
@@ -320,7 +326,8 @@ branches or publish releases.
 
 CI cross-lints for Windows ARM64; release packaging cross-builds but does not
 run the ARM64 tests. Run `cargo test --locked` on native ARM64 before release
-when a suitable CI runner is unavailable.
+when a suitable CI runner is unavailable. The coverage run measures the Windows
+x64 source build; it is not native ARM64 runtime validation.
 
 | Path                      | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

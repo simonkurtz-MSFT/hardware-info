@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -11,7 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DT_CALCRECT,
@@ -316,9 +319,33 @@ impl App {
     fn rebuild_resources(&mut self) {
         self.resources = Some(Resources::new(self.dpi, self.palette()));
     }
+
+    fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
+        let structural =
+            sample.snapshot.differs_beyond_live(&self.snapshot) || sample.process != self.process;
+        let live_changed = sample.snapshot != self.snapshot;
+        self.snapshot = sample.snapshot;
+        self.process = sample.process;
+        structural || (live_changed && live_visible(self))
+    }
 }
 
 /// Runs the window until it is closed. Returns the process exit code.
+#[derive(Debug, PartialEq, Eq)]
+enum StartupFailure {
+    ProfileUnavailable,
+    SettingsRead(u32),
+    InvalidHandoffPrivilege,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StartupPlan {
+    settings: Settings,
+    action: StartupAction,
+    saved_placement: Option<SavedPlacement>,
+    placement_load_error: Option<u32>,
+}
+
 pub fn run() -> i32 {
     // SAFETY: called before any window exists, as the API requires.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -329,45 +356,38 @@ pub fn run() -> i32 {
             .then(elevation::UserProfile::current)
             .flatten()
     });
-    if elevated == Some(true) && profile.is_none() {
-        show_startup_error(
-            "Hardware Info could not access the interactive user's profile. \
-             Close the app and start it from the Windows desktop session.",
-        );
-        return 1;
-    }
-    let profile_token = profile
-        .as_ref()
-        .map_or(0, elevation::UserProfile::impersonation_handle);
-    let stored_settings = match settings_store::load(profile_token) {
-        Ok(settings) => settings,
-        Err(error) => {
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let plan = match prepare_startup(
+        elevated,
+        profile.as_ref(),
+        &arguments,
+        settings_store::load,
+        settings_store::load_placement,
+    ) {
+        Ok(plan) => plan,
+        Err(StartupFailure::ProfileUnavailable) => {
+            show_startup_error(
+                "Hardware Info could not access the interactive user's profile. \
+                 Close the app and start it from the Windows desktop session.",
+            );
+            return 1;
+        }
+        Err(StartupFailure::SettingsRead(error)) => {
             show_startup_error(&format!(
                 "Hardware Info could not read its settings (Windows error {error}). \
                  Check access to your Windows user profile, then restart the app."
             ));
             return 1;
         }
+        Err(StartupFailure::InvalidHandoffPrivilege) => return 1,
     };
-    let (saved_placement, placement_load_error) =
-        match settings_store::load_placement(profile_token) {
-            Ok(placement) => (placement, None),
-            Err(error) => (None, Some(error)),
-        };
-    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    let handoff_request = (arguments.len() == 1)
-        .then(|| arguments[0].to_str().and_then(handoff::parse_argument))
-        .flatten();
-    let handoff_child = handoff_request.is_some();
-    let settings = handoff_request.map_or(stored_settings, |request| request.settings);
-    if handoff_child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
-        return 1;
-    }
-    let startup_action = StartupAction::from_transition(transition_decision(
-        settings.run_as,
-        elevated,
-        handoff_child,
-    ));
+    let StartupPlan {
+        settings,
+        action: startup_action,
+        saved_placement,
+        placement_load_error,
+    } = plan;
+    let handoff_child = startup_action == StartupAction::WaitForHiddenCommit;
     if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
     }
@@ -397,7 +417,7 @@ pub fn run() -> i32 {
         handoff_child,
         startup_action,
         handoff_pending: false,
-        handoff_target: handoff_request.map(|request| request.settings.run_as),
+        handoff_target: handoff_child.then_some(settings.run_as),
         handoff_cancelled: Arc::new(AtomicBool::new(false)),
         handoff_committed: Arc::new(AtomicBool::new(false)),
         dark,
@@ -414,13 +434,54 @@ pub fn run() -> i32 {
         tray_icon: null_mut(),
         taskbar_created: 0,
     });
-    let app_ptr = Box::into_raw(app);
-
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
+    if !register_dashboard(&class_name, instance) || !menu_window::register() {
+        return 1;
+    }
 
+    let hwnd = create_dashboard(&class_name, &title, instance, app);
+    if hwnd.is_null() {
+        return 1;
+    }
+    place_dashboard(hwnd);
+    apply_title_bar_theme(hwnd, dark);
+    start_dashboard_worker(hwnd, &shared, logical_processors, sampling_loop);
+    if !activate_dashboard(hwnd, startup_action, settings) {
+        return 1;
+    }
+    message_loop()
+}
+
+fn prepare_startup(
+    elevated: Option<bool>,
+    profile: Option<&elevation::UserProfile>,
+    arguments: &[OsString],
+    load_settings: fn(usize) -> Result<Settings, u32>,
+    load_placement: fn(usize) -> Result<Option<SavedPlacement>, u32>,
+) -> Result<StartupPlan, StartupFailure> {
+    if elevated == Some(true) && profile.is_none() {
+        return Err(StartupFailure::ProfileUnavailable);
+    }
+    let token = profile.map_or(0, elevation::UserProfile::impersonation_handle);
+    let stored_settings = load_settings(token).map_err(StartupFailure::SettingsRead)?;
+    let (saved_placement, placement_load_error) = match load_placement(token) {
+        Ok(placement) => (placement, None),
+        Err(error) => (None, Some(error)),
+    };
+    let (settings, action) = startup_settings(arguments, stored_settings, elevated)
+        .ok_or(StartupFailure::InvalidHandoffPrivilege)?;
+    Ok(StartupPlan {
+        settings,
+        action,
+        saved_placement,
+        placement_load_error,
+    })
+}
+
+fn register_dashboard(class_name: &[u16], instance: HINSTANCE) -> bool {
     // SAFETY: WNDCLASSEXW is plain data; every used field is set below.
     let mut class: WNDCLASSEXW = unsafe { zeroed() };
     class.cbSize = size_of::<WNDCLASSEXW>() as u32;
@@ -437,110 +498,36 @@ pub fn run() -> i32 {
     class.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
     class.lpszClassName = class_name.as_ptr();
     // SAFETY: `class` is fully initialized and `class_name` outlives the call.
-    if unsafe { RegisterClassExW(&class) } == 0 || !menu_window::register() {
-        return 1;
-    }
+    unsafe { RegisterClassExW(&class) != 0 }
+}
 
-    // SAFETY: the class is registered; `app_ptr` stays valid until WM_NCDESTROY.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            class_name.as_ptr(),
-            title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            START_WIDTH,
-            START_HEIGHT,
-            null_mut(),
-            null_mut(),
-            instance,
-            app_ptr.cast(),
-        )
-    };
-    if hwnd.is_null() {
-        return 1;
-    }
-
-    // SAFETY: nothing else touches the App yet, and the shared borrow ends
-    // before any call that could re-enter the window procedure.
-    let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
-    // SAFETY: as above; the window procedure is not running.
-    unsafe { (*app_ptr).content_height = content };
-    // SAFETY: as above.
-    unsafe { (*app_ptr).taskbar_created = tray::taskbar_created_message(hwnd) };
-    // SAFETY: repositions a live, still hidden window owned by this thread.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            null_mut(),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-    };
-    // The first pass moves the hidden window to its saved monitor. Windows
-    // reports that monitor's DPI synchronously; the second pass then fits the
-    // saved logical size using the actual target DPI rather than the primary's.
-    // SAFETY: the window procedure is not running yet, so the App is exclusive.
-    if unsafe { (*app_ptr).saved_placement.is_some() } {
-        // SAFETY: the window procedure is not running and the App is exclusive.
-        let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
-        // SAFETY: the App pointer remains exclusively accessible on this thread.
-        unsafe { (*app_ptr).content_height = content };
-        // SAFETY: the hidden window is live and remains owned by this thread.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        };
-    }
-    // The initial SetWindowPos can move the hidden window to a monitor with a
-    // different DPI, causing WM_DPICHANGED to update the App before showing.
-    // Re-measure using the final client width and scale.
-    let mut client = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `hwnd` is live and `client` is a valid out-pointer.
-    if unsafe { GetClientRect(hwnd, &mut client) } != 0 {
-        // SAFETY: the window procedure is not running yet, so the App pointer
-        // remains exclusively accessible on this thread.
-        unsafe {
-            (*app_ptr).content_height = measure_content(&*app_ptr, client.right - client.left)
-        };
-    }
-    apply_title_bar_theme(hwnd, dark);
-
+fn start_dashboard_worker(
+    hwnd: HWND,
+    shared: &Arc<Shared>,
+    logical_processors: u32,
+    run_worker: fn(usize, &Shared, u32),
+) {
     let hwnd_value = hwnd as usize;
-    let worker_shared = Arc::clone(&shared);
+    let worker_shared = Arc::clone(shared);
     let spawned = thread::Builder::new()
         .name("sampler".into())
         .stack_size(256 * 1024)
-        .spawn(move || sampling_loop(hwnd_value, &worker_shared, logical_processors));
-    if let Ok(handle) = spawned {
-        // SAFETY: the window procedure only runs on this thread, from the
-        // message loop below, so nothing else touches the App right now.
-        unsafe { (*app_ptr).worker = Some(handle.thread().clone()) };
+        .spawn(move || run_worker(hwnd_value, &worker_shared, logical_processors));
+    if let Ok(handle) = spawned
+        && let Some(app) = app_from_window(hwnd)
+    {
+        app.worker = Some(handle.thread().clone());
     }
+}
 
+fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Settings) -> bool {
     match startup_action {
         StartupAction::WaitForHiddenCommit => {
             // SAFETY: the coordinator verifies this hidden child before commit.
             if unsafe { SetTimer(hwnd, HANDOFF_TIMER_ID, HANDOFF_CHILD_TIMEOUT_MS, None) } == 0 {
                 // SAFETY: destroying the uncommitted hidden window releases App.
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
-                return 1;
+                return false;
             }
         }
         StartupAction::StartHiddenHandoff => {
@@ -560,22 +547,120 @@ pub fn run() -> i32 {
         }
     }
 
+    true
+}
+
+fn startup_settings(
+    arguments: &[OsString],
+    stored: Settings,
+    elevated: Option<bool>,
+) -> Option<(Settings, StartupAction)> {
+    let request = match arguments {
+        [argument] => argument.to_str().and_then(handoff::parse_argument),
+        _ => None,
+    };
+    let settings = request.map_or(stored, |request| request.settings);
+    let child = request.is_some();
+    if child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
+        return None;
+    }
+    let action =
+        StartupAction::from_transition(transition_decision(settings.run_as, elevated, child));
+    Some((settings, action))
+}
+
+fn message_loop() -> i32 {
     // SAFETY: MSG is plain data; GetMessageW fills it.
     let mut message: MSG = unsafe { zeroed() };
-    // SAFETY: standard message loop on the thread that created the window.
-    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+    loop {
+        // SAFETY: standard message loop on the thread that created the window.
+        match unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } {
+            -1 => {
+                show_startup_error("Windows could not read the Hardware Info message queue.");
+                return 1;
+            }
+            0 => return message.wParam as i32,
+            _ => {}
+        }
         // SAFETY: `message` was just filled by GetMessageW.
         unsafe {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
-    message.wParam as i32
+}
+
+fn create_dashboard(class_name: &[u16], title: &[u16], instance: HINSTANCE, app: Box<App>) -> HWND {
+    let mut state = Some(app);
+    // SAFETY: callers supply terminated strings. The registered procedure
+    // takes the App from the slot in WM_NCCREATE; the slot lives through the call.
+    unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            START_WIDTH,
+            START_HEIGHT,
+            null_mut(),
+            null_mut(),
+            instance,
+            (&raw mut state).cast(),
+        )
+    }
+}
+
+fn place_dashboard(hwnd: HWND) {
+    let taskbar_created = tray::taskbar_created_message(hwnd);
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    app.taskbar_created = taskbar_created;
+    // The first move can change DPI synchronously. Fit the saved size again
+    // using the target monitor's DPI, without holding App across either move.
+    let passes = if app.saved_placement.is_some() { 2 } else { 1 };
+    for _ in 0..passes {
+        let Some(app) = app_from_window(hwnd) else {
+            return;
+        };
+        let (x, y, width, height, content) = initial_placement(app);
+        app.content_height = content;
+        // SAFETY: repositions the live window on its creating thread.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+    let mut client = RECT::default();
+    // SAFETY: the window is live and `client` is writable.
+    if unsafe { GetClientRect(hwnd, &mut client) } != 0
+        && let Some(app) = app_from_window(hwnd)
+    {
+        app.content_height = measure_content(app, client.right - client.left);
+    }
 }
 
 fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
     // Created here because the sensor handles must stay on one thread.
     let mut sampler = Sampler::new();
+    sample_on_worker(hwnd, shared, logical_processors, || sampler.sample());
+}
+
+fn sample_on_worker(
+    hwnd: usize,
+    shared: &Shared,
+    logical_processors: u32,
+    mut sample: impl FnMut() -> Snapshot,
+) {
     let mut meter = ProcessMeter::new(logical_processors);
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
@@ -584,7 +669,7 @@ fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
             meter.reset();
             continue;
         }
-        let snapshot = sampler.sample();
+        let snapshot = sample();
         let process = meter.read();
         *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Sample { snapshot, process });
@@ -644,6 +729,13 @@ fn menu_colors(palette: &Palette) -> menu_window::Colors {
 /// itself, in steps, because opening the drop-down changes the mouse capture,
 /// which re-enters the window procedure.
 fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
+    toggle_menu_with(hwnd, menu, from_keyboard, menu_window::open);
+}
+
+type OpenPopup =
+    fn(HWND, (i32, i32), Vec<menu::Entry>, i32, menu_window::Colors, u32, bool) -> HWND;
+
+fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPopup) {
     let Some(app) = app_from_window(hwnd) else {
         return;
     };
@@ -677,7 +769,7 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
     );
     // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
     unsafe { ClientToScreen(hwnd, &mut anchor) };
-    let popup = menu_window::open(
+    let popup = open(
         hwnd,
         (anchor.x, anchor.y),
         entries,
@@ -696,6 +788,22 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
 /// Puts `new` into effect and saves it. `reset` removes the saved settings
 /// instead of writing the defaults.
 fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
+    apply_settings_with(hwnd, app, new, reset, |profile_token| {
+        if reset {
+            settings_store::clear(profile_token)
+        } else {
+            settings_store::save(profile_token, &new)
+        }
+    });
+}
+
+fn apply_settings_with(
+    hwnd: HWND,
+    app: &mut App,
+    new: Settings,
+    reset: bool,
+    persist: impl FnOnce(usize) -> Result<(), u32>,
+) {
     let old = app.settings;
     if app.handoff_pending {
         return;
@@ -736,12 +844,7 @@ fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
         .profile
         .as_ref()
         .map_or(0, elevation::UserProfile::impersonation_handle);
-    let saved = if reset {
-        settings_store::clear(profile_token)
-    } else {
-        settings_store::save(profile_token, &new)
-    };
-    if let Err(error) = saved {
+    if let Err(error) = persist(profile_token) {
         // SAFETY: the error is an integer and the message is processed after
         // this settings borrow has ended.
         unsafe { PostMessageW(hwnd, WM_SETTINGS_ERROR, error as usize, 0) };
@@ -821,12 +924,14 @@ fn show_settings_error(hwnd: HWND, error: u32) {
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
-fn persist_active_mode(app: &mut App) -> ActiveModePersistence {
+type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
+
+fn persist_active_mode(app: &mut App, save: &SaveSettings<'_>) -> ActiveModePersistence {
     handoff::remember_active_mode(&mut app.settings, app.elevated, |settings| {
         let Some(profile) = app.profile.as_ref() else {
             return ActiveModePersistence::ProfileUnavailable;
         };
-        match settings_store::save(profile.impersonation_handle(), settings) {
+        match save(profile.impersonation_handle(), settings) {
             Ok(()) => ActiveModePersistence::Saved,
             Err(error) => ActiveModePersistence::Failed(error),
         }
@@ -849,6 +954,59 @@ fn show_handoff_error(
     ));
     // SAFETY: both strings are NUL-terminated and live through the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+type ReportHandoffError<'a> =
+    dyn Fn(HWND, RunAs, Option<bool>, HandoffFailure, ActiveModePersistence) + 'a;
+
+fn reveal_dashboard(hwnd: HWND) {
+    // SAFETY: the hidden startup window remains live after a failed handoff.
+    unsafe { ShowWindow(hwnd, SW_SHOW) };
+}
+
+fn finish_handoff(
+    hwnd: HWND,
+    status: WPARAM,
+    details: LPARAM,
+    reveal: &dyn Fn(HWND),
+    report: &ReportHandoffError<'_>,
+    save: &SaveSettings<'_>,
+) {
+    let result = app_from_window(hwnd).map(|app| {
+        let target = app.handoff_target.unwrap_or(app.settings.run_as);
+        let active = app.elevated;
+        let window_action = app.startup_action.handoff_finished(status == 0);
+        app.handoff_pending = false;
+        app.handoff_target = None;
+        let persistence = if status == 0 {
+            ActiveModePersistence::NotApplicable
+        } else {
+            let result = persist_active_mode(app, save);
+            if result != ActiveModePersistence::NotApplicable {
+                invalidate(hwnd);
+            }
+            result
+        };
+        (target, active, persistence, window_action)
+    });
+    let Some((target, active, persistence, window_action)) = result else {
+        return;
+    };
+    if window_action == HandoffWindowAction::Close {
+        // SAFETY: the replacement is ready; closing stops the sampler and removes the tray icon.
+        unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+    } else {
+        if window_action == HandoffWindowAction::Reveal {
+            reveal(hwnd);
+        }
+        report(
+            hwnd,
+            target,
+            active,
+            handoff::decode_failure(status, details),
+            persistence,
+        );
+    }
 }
 
 fn begin_handoff(hwnd: HWND, app: &mut App, settings: Settings, reset: bool) {
@@ -920,6 +1078,62 @@ struct WindowsHandoff {
     cancelled: Arc<AtomicBool>,
 }
 
+fn poll_handoff<T>(
+    mut check: impl FnMut() -> Result<Option<T>, HandoffError>,
+    mut expired: impl FnMut() -> bool,
+    mut wait: impl FnMut(),
+    timeout_error: HandoffError,
+) -> Result<T, HandoffError> {
+    loop {
+        if let Some(result) = check()? {
+            return Ok(result);
+        }
+        if expired() {
+            return Err(timeout_error);
+        }
+        wait();
+    }
+}
+
+fn ready_window<T>(
+    target: RunAs,
+    cancelled: impl FnOnce() -> bool,
+    running: impl FnOnce() -> Result<bool, u32>,
+    elevated: impl FnOnce() -> Option<bool>,
+    find: impl FnOnce() -> Option<T>,
+) -> Result<Option<T>, HandoffError> {
+    if cancelled() {
+        return Err(HandoffError::Cancelled);
+    }
+    if !running().map_err(HandoffError::ProcessCheckFailed)? {
+        return Err(HandoffError::ChildExited);
+    }
+    let active = elevated().ok_or(HandoffError::PrivilegeMismatch)?;
+    if !target.is_active(active) {
+        return Err(HandoffError::PrivilegeMismatch);
+    }
+    Ok(find())
+}
+
+fn committed_window(
+    running: impl FnOnce() -> Result<bool, u32>,
+    exists: impl FnOnce() -> bool,
+    visible_owner: impl FnOnce() -> Option<u32>,
+    expected_owner: u32,
+) -> Result<Option<()>, HandoffError> {
+    if !running().map_err(HandoffError::ProcessCheckFailed)? {
+        return Err(HandoffError::ChildExitedDuringCommit);
+    }
+    if !exists() {
+        return Err(HandoffError::ChildWindowLost);
+    }
+    match visible_owner() {
+        None => Ok(None),
+        Some(owner) if owner == expected_owner => Ok(Some(())),
+        Some(_) => Err(HandoffError::ChildWindowMismatch),
+    }
+}
+
 impl HandoffPlatform for WindowsHandoff {
     type Child = elevation::ChildProcess;
 
@@ -952,30 +1166,21 @@ impl HandoffPlatform for WindowsHandoff {
         if !child.is_own_executable() {
             return Err(HandoffError::PrivilegeMismatch);
         }
-        loop {
-            if self.cancelled.load(Ordering::Relaxed) || !is_window(self.owner as HWND) {
-                return Err(HandoffError::Cancelled);
-            }
-            if !child
-                .is_running()
-                .map_err(HandoffError::ProcessCheckFailed)?
-            {
-                return Err(HandoffError::ChildExited);
-            }
-            let active = child.is_elevated().ok_or(HandoffError::PrivilegeMismatch)?;
-            let expected = self.target == RunAs::Administrator;
-            if active != expected {
-                return Err(HandoffError::PrivilegeMismatch);
-            }
-            if let Some(window) = find_window_for_process(child.process_id()) {
-                self.child_window = window;
-                return Ok(());
-            }
-            if started.elapsed() >= timeout {
-                return Err(HandoffError::TimedOut);
-            }
-            thread::sleep(Duration::from_millis(40));
-        }
+        self.child_window = poll_handoff(
+            || {
+                ready_window(
+                    self.target,
+                    || self.cancelled.load(Ordering::Relaxed) || !is_window(self.owner as HWND),
+                    || child.is_running(),
+                    || child.is_elevated(),
+                    || find_window_for_process(child.process_id()),
+                )
+            },
+            || started.elapsed() >= timeout,
+            || thread::sleep(Duration::from_millis(40)),
+            HandoffError::TimedOut,
+        )?;
+        Ok(())
     }
 
     fn commit(
@@ -1010,30 +1215,28 @@ impl HandoffPlatform for WindowsHandoff {
         }
 
         let started = Instant::now();
-        loop {
-            if !child
-                .is_running()
-                .map_err(HandoffError::ProcessCheckFailed)?
-            {
-                return Err(HandoffError::ChildExitedDuringCommit);
-            }
-            if !is_window(self.child_window) {
-                return Err(HandoffError::ChildWindowLost);
-            }
-            // SAFETY: the child window was verified above and is still valid.
-            if unsafe { IsWindowVisible(self.child_window) } != 0 {
-                let mut process_id = 0;
-                // SAFETY: `self.child_window` is still valid.
-                unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
-                return (process_id == child.process_id())
-                    .then_some(())
-                    .ok_or(HandoffError::ChildWindowMismatch);
-            }
-            if started.elapsed() >= handoff::STARTUP_TIMEOUT {
-                return Err(HandoffError::CommitTimedOut);
-            }
-            thread::sleep(Duration::from_millis(40));
-        }
+        poll_handoff(
+            || {
+                committed_window(
+                    || child.is_running(),
+                    || is_window(self.child_window),
+                    || {
+                        // SAFETY: read-only query after checking the child window.
+                        if unsafe { IsWindowVisible(self.child_window) } == 0 {
+                            return None;
+                        }
+                        let mut process_id = 0;
+                        // SAFETY: `process_id` is writable for the call.
+                        unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
+                        Some(process_id)
+                    },
+                    child.process_id(),
+                )
+            },
+            || started.elapsed() >= handoff::STARTUP_TIMEOUT,
+            || thread::sleep(Duration::from_millis(40)),
+            HandoffError::CommitTimedOut,
+        )
     }
 
     fn abort(&mut self, child: Self::Child) -> AbortFailures {
@@ -1065,11 +1268,15 @@ impl HandoffPlatform for WindowsHandoff {
 
 /// Takes the notification-area icon out, if it is shown, and frees it.
 fn drop_tray_icon(hwnd: HWND, app: &mut App) {
+    drop_tray_icon_with(hwnd, app, &tray::remove);
+}
+
+fn drop_tray_icon_with(hwnd: HWND, app: &mut App, remove: &dyn Fn(HWND)) {
     let icon = std::mem::replace(&mut app.tray_icon, null_mut());
     if icon.is_null() {
         return;
     }
-    tray::remove(hwnd);
+    remove(hwnd);
     // SAFETY: the app owned this icon and no longer uses it.
     unsafe { DestroyIcon(icon) };
 }
@@ -1114,6 +1321,14 @@ fn recover_tray_window(elevated: bool) -> bool {
 
 /// Register once, independently of whether the window is currently visible.
 fn ensure_tray_icon(hwnd: HWND) -> bool {
+    ensure_tray_icon_with(hwnd, &tray::add, &tray::remove)
+}
+
+fn ensure_tray_icon_with(
+    hwnd: HWND,
+    add: &dyn Fn(HWND, HICON) -> bool,
+    remove: &dyn Fn(HWND),
+) -> bool {
     let Some(app) = app_from_window(hwnd) else {
         return false;
     };
@@ -1130,14 +1345,14 @@ fn ensure_tray_icon(hwnd: HWND) -> bool {
     if icon.is_null() {
         return false;
     }
-    if tray::add(hwnd, icon) {
+    if add(hwnd, icon) {
         // Explorer can dispatch messages during registration.
         if let Some(app) = app_from_window(hwnd) {
             if app.settings.minimize_to == MinimizeTo::SystemTray {
                 app.tray_icon = icon;
                 return true;
             }
-            tray::remove(hwnd);
+            remove(hwnd);
         }
     }
     // SAFETY: the icon was made here and ownership never passed to the App.
@@ -1170,10 +1385,20 @@ fn restore_from_tray(hwnd: HWND) {
 /// `App`: the icon's menu runs a nested message loop that re-enters the
 /// window procedure.
 fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    on_tray_event_with(hwnd, wparam, lparam, &tray::show_menu, &restore_from_tray);
+}
+
+fn on_tray_event_with(
+    hwnd: HWND,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    show_menu: &dyn Fn(HWND, i32, i32) -> Option<TrayCommand>,
+    restore: &dyn Fn(HWND),
+) {
     match tray::decode(wparam, lparam) {
-        tray::Event::Restore => restore_from_tray(hwnd),
-        tray::Event::Menu { x, y } => match tray::show_menu(hwnd, x, y) {
-            Some(TrayCommand::Show) => restore_from_tray(hwnd),
+        tray::Event::Restore => restore(hwnd),
+        tray::Event::Menu { x, y } => match show_menu(hwnd, x, y) {
+            Some(TrayCommand::Show) => restore(hwnd),
             // SAFETY: posting to a live window; closing it ends the program.
             Some(TrayCommand::Exit) => unsafe {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
@@ -1389,27 +1614,41 @@ fn window_work_area(hwnd: HWND) -> Option<WorkArea> {
 fn save_normal_placement(hwnd: HWND, app: &App) {
     // Never persist minimized, maximized or tray-hidden window coordinates.
     // SAFETY: these are read-only queries on the live window.
-    let (visible, minimized, maximized) = unsafe {
+    let show_state = unsafe {
         (
             IsWindowVisible(hwnd) != 0,
             IsIconic(hwnd) != 0,
             IsZoomed(hwnd) != 0,
         )
     };
+    save_normal_placement_with(
+        hwnd,
+        app,
+        show_state,
+        window_rect,
+        &settings_store::save_placement,
+    );
+}
+
+fn window_rect(hwnd: HWND) -> Option<RECT> {
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is a valid out-pointer for a live top-level window.
+    (unsafe { GetWindowRect(hwnd, &mut rect) } != 0).then_some(rect)
+}
+
+fn save_normal_placement_with(
+    hwnd: HWND,
+    app: &App,
+    (visible, minimized, maximized): (bool, bool, bool),
+    read_rect: fn(HWND) -> Option<RECT>,
+    persist: &dyn Fn(usize, SavedPlacement) -> Result<(), u32>,
+) {
     if !placement::should_save(visible, minimized, maximized) {
         return;
     }
-
-    let mut rect = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `rect` is a valid out-pointer for a live top-level window.
-    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+    let Some(rect) = read_rect(hwnd) else {
         return;
-    }
+    };
     let Some(bounds) = Bounds::from_edges(rect.left, rect.top, rect.right, rect.bottom) else {
         return;
     };
@@ -1421,15 +1660,11 @@ fn save_normal_placement(hwnd: HWND, app: &App) {
             96
         },
     };
-    if let Some(error) = app
+    let token = app
         .profile
         .as_ref()
-        .map_or_else(
-            || settings_store::save_placement(0, saved),
-            |profile| settings_store::save_placement(profile.impersonation_handle(), saved),
-        )
-        .err()
-    {
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    if let Err(error) = persist(token, saved) {
         // SAFETY: queue an error after this window-procedure borrow ends.
         unsafe { PostMessageW(hwnd, WM_PLACEMENT_ERROR, error as usize, 0) };
     }
@@ -1493,8 +1728,13 @@ unsafe extern "system" fn window_proc(
     if message == WM_NCCREATE {
         // SAFETY: for WM_NCCREATE, lparam points to a CREATESTRUCTW.
         let create = unsafe { &*(lparam as *const CREATESTRUCTW) };
-        // SAFETY: stores the App pointer passed to CreateWindowExW.
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
+        // SAFETY: create_dashboard keeps this slot live for the synchronous callback.
+        let state = unsafe { &mut *create.lpCreateParams.cast::<Option<Box<App>>>() };
+        let Some(app) = state.take() else {
+            return 0;
+        };
+        // SAFETY: WM_NCDESTROY reclaims the stored box.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(app) as isize) };
         if let Some(app) = app_from_window(hwnd) {
             // SAFETY: plain query on the window being created.
             app.dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -1563,42 +1803,14 @@ unsafe extern "system" fn window_proc(
     }
 
     if message == WM_HANDOFF_FINISHED {
-        let result = app_from_window(hwnd).map(|app| {
-            let target = app.handoff_target.unwrap_or(app.settings.run_as);
-            let active = app.elevated;
-            let window_action = app.startup_action.handoff_finished(wparam == 0);
-            app.handoff_pending = false;
-            app.handoff_target = None;
-            let persistence = if wparam == 0 {
-                ActiveModePersistence::NotApplicable
-            } else {
-                let result = persist_active_mode(app);
-                if result != ActiveModePersistence::NotApplicable {
-                    invalidate(hwnd);
-                }
-                result
-            };
-            (target, active, persistence, window_action)
-        });
-        if let Some((target, active, persistence, window_action)) = result {
-            if window_action == HandoffWindowAction::Close {
-                // SAFETY: the replacement is visible and ready; closing this
-                // window stops its sampler and removes its tray icon.
-                unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
-            } else {
-                if window_action == HandoffWindowAction::Reveal {
-                    // SAFETY: the hidden startup window remains live after a failed handoff.
-                    unsafe { ShowWindow(hwnd, SW_SHOW) };
-                }
-                show_handoff_error(
-                    hwnd,
-                    target,
-                    active,
-                    handoff::decode_failure(wparam, lparam),
-                    persistence,
-                );
-            }
-        }
+        finish_handoff(
+            hwnd,
+            wparam,
+            lparam,
+            &reveal_dashboard,
+            &show_handoff_error,
+            &settings_store::save,
+        );
         return 0;
     }
 
@@ -1659,12 +1871,7 @@ unsafe extern "system" fn window_proc(
                 // Skip repainting when nothing visible changed. The live
                 // readings change on almost every sample, so they count only
                 // while the cards that show them are in view.
-                let structural = sample.snapshot.differs_beyond_live(&app.snapshot)
-                    || sample.process != app.process;
-                let live_changed = sample.snapshot != app.snapshot;
-                app.snapshot = sample.snapshot;
-                app.process = sample.process;
-                if structural || (live_changed && live_cards_visible(hwnd, app)) {
+                if app.accept_sample(sample, |app| live_cards_visible(hwnd, app)) {
                     invalidate(hwnd);
                 }
             }
@@ -1734,6 +1941,9 @@ unsafe extern "system" fn window_proc(
         }
         WM_DPICHANGED => {
             menu_window::close(app.menu_popup);
+            let Some(app) = app_from_window(hwnd) else {
+                return 0;
+            };
             app.dpi = (wparam & 0xFFFF) as u32;
             app.rebuild_resources();
             // SAFETY: for this message, lparam points to the suggested RECT.
@@ -1749,6 +1959,9 @@ unsafe extern "system" fn window_proc(
                     suggested.bottom - suggested.top,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 )
+            };
+            let Some(app) = app_from_window(hwnd) else {
+                return 0;
             };
             let mut client = RECT {
                 left: 0,
@@ -2666,3 +2879,7 @@ fn draw_menu_bar(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/window.rs"]
+mod tests;

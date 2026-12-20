@@ -29,9 +29,9 @@ jobs:
       - run: node --test tests/automation
 
   windows-x64:
-    name: Windows x64 (format, lint, test)
+    name: Windows x64 (format, lint, test, coverage)
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,6 +40,54 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  rust-coverage:
+    name: Windows x64 coverage (informational)
+    needs: windows-x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Install coverage toolchain
+        id: coverage_toolchain
+        continue-on-error: true
+        run: rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview --target x86_64-pc-windows-msvc
+      - name: Install coverage collector
+        id: coverage_collector
+        if: steps.coverage_toolchain.outcome == 'success'
+        continue-on-error: true
+        run: cargo install cargo-llvm-cov --version 0.9.4 --locked
+      - name: Collect Rust coverage
+        id: coverage
+        if: steps.coverage_collector.outcome == 'success'
+        continue-on-error: true
+        run: node .github/scripts/rust-coverage.cjs
+      - name: Report unavailable coverage
+        if: steps.coverage.outcome != 'success'
+        continue-on-error: true
+        run: |
+          Write-Output "::warning::Rust coverage is unavailable; see the coverage steps for details."
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "### Rust coverage`n`nCoverage is unavailable; see the coverage steps for details."
+      - name: Upload Rust coverage report
+        id: coverage_artifact
+        if: steps.coverage.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-coverage-report
+          path: target/llvm-cov/rust-coverage.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Report unavailable coverage artifact
+        if: steps.coverage_artifact.outcome == 'failure'
+        continue-on-error: true
+        run: |
+          Write-Output "::warning::The Rust coverage artifact could not be uploaded."
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "The Rust coverage artifact could not be uploaded."
 
   # Hosted ARM64 Windows runners are not available to private repositories, so
   # this job cross-lints for ARM64 but cannot execute the result.

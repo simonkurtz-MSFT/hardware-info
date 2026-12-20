@@ -8,6 +8,7 @@ fn test_key(name: &str) -> String {
     format!("Software\\Hardware Info Test {} {name}", std::process::id())
 }
 
+// Positive tests
 #[test]
 fn saved_settings_load_back() {
     let key = test_key("roundtrip");
@@ -23,6 +24,7 @@ fn saved_settings_load_back() {
     assert!(clear_at(&key));
 }
 
+// Negative tests
 #[test]
 fn nothing_saved_loads_the_defaults_and_clear_is_idempotent() {
     let key = test_key("missing");
@@ -61,21 +63,8 @@ fn save_placement_to(key: &str, placement: SavedPlacement) -> bool {
 }
 
 fn load_placement_from(key: &str) -> Option<SavedPlacement> {
-    let left = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_LEFT_VALUE).ok()??;
-    let top = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_TOP_VALUE).ok()??;
-    let width = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_WIDTH_VALUE).ok()??;
-    let height = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_HEIGHT_VALUE).ok()??;
-    let dpi = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_DPI_VALUE).ok()??;
-    let saved = SavedPlacement {
-        bounds: Bounds {
-            x: left as i32,
-            y: top as i32,
-            width: width as i32,
-            height: height as i32,
-        },
-        dpi,
-    };
-    saved.is_valid().then_some(saved)
+    with_current_user(0, KEY_READ, |root| load_placement_at(root, key))
+        .expect("read isolated placement fixture")
 }
 
 #[test]
@@ -95,6 +84,18 @@ fn incomplete_or_corrupt_placement_is_ignored() {
     assert!(set_dword_for_test(&key, WINDOW_WIDTH_VALUE, 0));
     assert_eq!(load_placement_from(&key), None);
     assert!(clear_at(&key));
+}
+
+#[test]
+fn invalid_placement_is_rejected_and_registry_errors_are_not_treated_as_missing() {
+    let mut invalid = saved_placement();
+    invalid.dpi = 0;
+    assert_eq!(save_placement(0, invalid), Err(ERROR_INVALID_DATA));
+
+    // A null root cannot name a registry key; this never touches the app key.
+    let key = test_key("invalid-root");
+    assert!(load_placement_at(null_mut(), &key).is_err());
+    assert!(save_placement_at(null_mut(), &key, saved_placement()).is_err());
 }
 
 fn set_dword_for_test(key: &str, name: &str, value: u32) -> bool {
@@ -154,4 +155,35 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         );
     }
     assert!(clear_at(&key));
+}
+
+#[test]
+fn a_profile_token_reads_the_isolated_key_and_propagates_operation_failure() {
+    let key = test_key("impersonated-read");
+    let settings = Settings {
+        theme: Theme::Dark,
+        ..Settings::default()
+    };
+    assert!(save_to(&key, &settings));
+    let profile = crate::elevation::UserProfile::current().expect("duplicate the test token");
+    let opened = with_current_user(profile.impersonation_handle(), KEY_READ, |root| {
+        Ok(load_at(root, &key))
+    });
+    let failed = with_current_user(profile.impersonation_handle(), KEY_READ, |_| {
+        Err::<(), _>(ERROR_INVALID_DATA)
+    });
+    assert!(clear_at(&key));
+    assert_eq!(opened, Ok(settings));
+    assert_eq!(failed, Err(ERROR_INVALID_DATA));
+}
+
+#[test]
+fn an_unusable_profile_token_never_falls_back_to_the_current_hive() {
+    use std::os::windows::io::AsRawHandle;
+
+    let file = std::fs::File::open("NUL").expect("open the Windows null device");
+    let result = with_current_user(file.as_raw_handle() as usize, KEY_READ, |_| {
+        panic!("an unusable profile token must prevent registry access")
+    });
+    assert!(Result::<(), _>::is_err(&result));
 }

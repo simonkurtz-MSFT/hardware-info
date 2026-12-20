@@ -46,6 +46,7 @@ fn grouped_snapshot() -> Snapshot {
     }
 }
 
+// Positive tests
 #[test]
 fn formats_fan_speeds_and_missing_readings() {
     assert_eq!(format_rpm(Some(3200)), "3200 RPM");
@@ -92,6 +93,7 @@ fn system_rows_name_every_component() {
     assert!(rows.iter().all(|row| !row.missing));
 }
 
+// Negative tests
 #[test]
 fn system_rows_say_so_when_a_component_is_absent() {
     let mut machine = info();
@@ -397,6 +399,40 @@ fn speed_falls_back_to_the_rating_when_no_configured_speed_is_known() {
     machine.hardware.memory = vec![only_rated];
     let rows = memory_rows(&machine, &Snapshot::default());
     assert!(rows.iter().any(|r| r.value == "5600 MT/s (rated)"));
+}
+
+#[test]
+fn unknown_module_size_does_not_become_an_installed_capacity() {
+    let mut machine = info();
+    let mut unknown = module("DIMM B1", 8192);
+    unknown.size_mb = None;
+    let mut known = module("DIMM A1", 8192);
+    known.configured_mts = known.rated_mts;
+    machine.hardware.memory = vec![known, unknown];
+    assert_eq!(
+        rows_text(&memory_rows(&machine, &Snapshot::default())),
+        [
+            "Installed|2 modules",
+            "Type|DDR5, SO-DIMM",
+            "Speed|5600 MT/s",
+            "Modules|DIMM A1: 8 GB, Contoso Memory CT8G",
+            "|DIMM B1: size not reported, Contoso Memory CT8G",
+        ]
+    );
+}
+
+#[test]
+fn cache_rows_label_known_levels_and_omit_unknown_levels() {
+    let mut machine = info();
+    machine.hardware.processor.topology.caches = vec![
+        cache(1, CacheKind::Unified, 64, 1),
+        cache(4, CacheKind::Unified, 64 * 1024, 1),
+        cache(5, CacheKind::Unified, 128 * 1024, 1),
+    ];
+    assert_eq!(
+        rows_text(&processor_rows(&machine, &Snapshot::default())),
+        ["L1 cache|64 KB", "L4 cache|64 MB"]
+    );
 }
 
 #[test]

@@ -13,8 +13,8 @@ use windows_sys::Win32::UI::Shell::{
     NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, DestroyMenu, HICON, MF_DEFAULT,
-    MF_STRING, MSGFLT_ALLOW, PostMessageW, RegisterWindowMessageW, SetForegroundWindow,
+    AppendMenuW, ChangeWindowMessageFilterEx, CreatePopupMenu, DestroyMenu, HICON, HMENU,
+    MF_DEFAULT, MF_STRING, MSGFLT_ALLOW, PostMessageW, RegisterWindowMessageW, SetForegroundWindow,
     TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
     WM_CONTEXTMENU, WM_LBUTTONUP, WM_NULL,
 };
@@ -80,6 +80,27 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
 /// Explorer accepted it; when it did not, nothing is left behind and the
 /// caller should keep the window where it is.
 pub fn add(hwnd: HWND, icon: HICON) -> bool {
+    add_with(
+        hwnd,
+        icon,
+        // SAFETY: add_with provides initialized data for the caller's live window.
+        |data| unsafe { Shell_NotifyIconW(NIM_ADD, data) != 0 },
+        // SAFETY: as above; called only after successful registration.
+        |data| unsafe { Shell_NotifyIconW(NIM_SETVERSION, data) != 0 },
+        // SAFETY: as above; rolls back only the icon registered by this call.
+        |data| unsafe {
+            Shell_NotifyIconW(NIM_DELETE, data);
+        },
+    )
+}
+
+fn add_with(
+    hwnd: HWND,
+    icon: HICON,
+    register: impl FnOnce(&NOTIFYICONDATAW) -> bool,
+    version: impl FnOnce(&NOTIFYICONDATAW) -> bool,
+    rollback: impl FnOnce(&NOTIFYICONDATAW),
+) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = WM_TRAY;
@@ -87,15 +108,12 @@ pub fn add(hwnd: HWND, icon: HICON) -> bool {
     for (slot, unit) in data.szTip.iter_mut().zip(TIP.encode_utf16()) {
         *slot = unit;
     }
-    // SAFETY: `data` is a fully initialized NOTIFYICONDATAW naming a live window.
-    if unsafe { Shell_NotifyIconW(NIM_ADD, &data) } == 0 {
+    if !register(&data) {
         return false;
     }
     data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-    // SAFETY: as above.
-    if unsafe { Shell_NotifyIconW(NIM_SETVERSION, &data) } == 0 {
-        // SAFETY: as above.
-        unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
+    if !version(&data) {
+        rollback(&data);
         return false;
     }
     true
@@ -127,6 +145,15 @@ pub fn taskbar_created_message(hwnd: HWND) -> u32 {
 /// `None` when it was dismissed. Runs a nested message loop, so the caller
 /// must not hold a borrow of the window's state across it.
 pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<TrayCommand> {
+    show_menu_with(hwnd, x, y, &track_menu)
+}
+
+fn show_menu_with(
+    hwnd: HWND,
+    x: i32,
+    y: i32,
+    choose: &dyn Fn(HMENU, HWND, i32, i32) -> i32,
+) -> Option<TrayCommand> {
     // SAFETY: creates a menu that is destroyed before returning.
     let menu = unsafe { CreatePopupMenu() };
     if menu.is_null() {
@@ -139,21 +166,8 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<TrayCommand> {
     unsafe {
         AppendMenuW(menu, MF_STRING | MF_DEFAULT, ID_SHOW, show.as_ptr());
         AppendMenuW(menu, MF_STRING, ID_EXIT, exit.as_ptr());
-        // Without this the menu would stay open when the user clicks elsewhere.
-        SetForegroundWindow(hwnd);
     }
-    // SAFETY: the menu and window are live; the optional rectangle is null.
-    let chosen = unsafe {
-        TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
-            x,
-            y,
-            0,
-            hwnd,
-            null(),
-        )
-    };
+    let chosen = choose(menu, hwnd, x, y);
     // SAFETY: the usual follow-up that lets a tray menu close properly, then
     // the menu is destroyed exactly once.
     unsafe {
@@ -164,6 +178,23 @@ pub fn show_menu(hwnd: HWND, x: i32, y: i32) -> Option<TrayCommand> {
         ID_SHOW => Some(TrayCommand::Show),
         ID_EXIT => Some(TrayCommand::Exit),
         _ => None,
+    }
+}
+
+fn track_menu(menu: HMENU, hwnd: HWND, x: i32, y: i32) -> i32 {
+    // SAFETY: the menu and window are live; the optional rectangle is null.
+    unsafe {
+        // Without this the menu would stay open when the user clicks elsewhere.
+        SetForegroundWindow(hwnd);
+        TrackPopupMenu(
+            menu,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+            x,
+            y,
+            0,
+            hwnd,
+            null(),
+        )
     }
 }
 

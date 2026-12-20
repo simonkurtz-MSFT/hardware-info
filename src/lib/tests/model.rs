@@ -2,6 +2,7 @@ use super::*;
 
 const GB: u64 = 1024 * 1024 * 1024;
 
+// Positive tests
 #[test]
 fn memory_use_rounds_to_a_hundred_megabytes() {
     let reading = MemoryUse::from_bytes(16 * GB, 16 * GB - 9_437_000_000).unwrap();
@@ -44,10 +45,40 @@ fn live_readings_alone_are_not_a_structural_change() {
     assert!(base.differs_beyond_live(&warned));
 }
 
+// Negative tests
 #[test]
 fn memory_use_rejects_impossible_counts() {
     assert_eq!(MemoryUse::from_bytes(0, 0), None);
     assert_eq!(MemoryUse::from_bytes(GB, 2 * GB), None);
     let all_used = MemoryUse::from_bytes(GB, 0).unwrap();
     assert_eq!(all_used.percent(), 100);
+}
+
+#[test]
+fn memory_use_handles_rounding_to_zero_and_unrepresentable_totals() {
+    const MB: u64 = 1024 * 1024;
+    let small = MemoryUse::from_bytes(49 * MB, 0).unwrap();
+    assert_eq!(small.total_mb, 0);
+    assert_eq!(small.percent(), 0);
+    assert_eq!(MemoryUse::from_bytes(u64::MAX, u64::MAX), None);
+}
+
+#[test]
+fn sensor_changes_invalidate_the_view_even_when_clock_and_memory_stay_fixed() {
+    let base = Snapshot::default();
+    let with_note = Snapshot {
+        fan_note: Some("Fan unavailable"),
+        ..base.clone()
+    };
+    let with_temperature = Snapshot {
+        temperatures: vec![Temperature {
+            id: "zone".into(),
+            label: "Zone".into(),
+            celsius: Some(42.0),
+            group: Group::System,
+        }],
+        ..base.clone()
+    };
+    assert!(base.differs_beyond_live(&with_note));
+    assert!(base.differs_beyond_live(&with_temperature));
 }

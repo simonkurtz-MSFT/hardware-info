@@ -23,6 +23,7 @@ fn cache_record(level: u8, kind: u32, size: u32) -> Vec<u8> {
     bytes
 }
 
+// Positive tests
 #[test]
 fn counts_cores_threads_and_efficiency_classes() {
     let buffer = [
@@ -96,6 +97,7 @@ fn skips_other_relationships_and_reads_past_them() {
     assert_eq!(topology.cores(), 1);
 }
 
+// Negative tests
 #[test]
 fn malformed_buffers_yield_what_was_readable() {
     assert_eq!(parse(&[]), Topology::default());
@@ -106,4 +108,25 @@ fn malformed_buffers_yield_what_was_readable() {
     let mut truncated = [core_record(0, 1), core_record(0, 2)].concat();
     truncated.truncate(60);
     assert_eq!(parse(&truncated).cores(), 1);
+}
+
+#[test]
+fn skips_invalid_record_bodies_without_losing_later_records() {
+    let mut incomplete_group = core_record(7, 1);
+    incomplete_group[CORE_GROUP_COUNT..CORE_GROUP_COUNT + 2].copy_from_slice(&2u16.to_le_bytes());
+    let buffer = [
+        record(RELATION_PROCESSOR_CORE, CORE_GROUP_COUNT),
+        incomplete_group,
+        record(RELATION_CACHE, CACHE_KIND),
+        cache_record(0, 0, 1024),
+        cache_record(1, 2, 0),
+        core_record(2, 3),
+        cache_record(2, 0, 2048),
+    ]
+    .concat();
+    let topology = parse(&buffer);
+    assert_eq!(topology.cores(), 1);
+    assert_eq!(topology.threads(), 2);
+    assert_eq!(topology.caches.len(), 1);
+    assert_eq!(topology.caches[0].size_bytes, 2048);
 }

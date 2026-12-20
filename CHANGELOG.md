@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Informational, full-source Rust coverage reporting with a pinned Windows x64
+  LLVM toolchain, machine-readable CI artifact and positive/negative test
+  guidance. Deterministic tests cover the window, menu, process meter, settings,
+  tray registration rollback, thermal counter errors, and Surface hub discovery
+  and read failures.
+- Separate coverage totals for the shared Rust library, with fixtures for
+  SMBIOS, ACPI fan and thermal counter responses and invalid topology records.
 - Restores the window's last normal position and size after a move or resize,
   fitting it to available monitor work areas and current DPI. Reset to defaults
   clears the saved placement along with the other preferences.

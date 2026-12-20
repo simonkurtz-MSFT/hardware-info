@@ -5,6 +5,7 @@ fn pixel(size: usize, x: f64, y: f64) -> u32 {
     pixels[(y * size as f64) as usize * size + (x * size as f64) as usize]
 }
 
+// Positive tests; icon rendering has no invalid-input path.
 #[test]
 fn has_one_pixel_per_position_at_every_size() {
     for size in [0, 1, 7, 16, 24, 32, 48, 256] {

@@ -109,9 +109,21 @@ mod platform {
         Active { device: OwnedHandle, count: u16 },
     }
 
+    type QueryDevice<'a> = dyn Fn(&OwnedHandle, Query) -> Result<Option<u16>, &'static str> + 'a;
+
     impl SurfaceFans {
         pub(crate) fn open() -> Self {
             let (paths, complete) = device_paths(&HUB);
+            Self::open_with(paths, complete, is_elevated, open_hub, &query)
+        }
+
+        pub(super) fn open_with(
+            paths: Vec<Vec<u16>>,
+            complete: bool,
+            elevated: fn() -> Option<bool>,
+            open: fn(&[u16]) -> Option<OwnedHandle>,
+            query: &QueryDevice<'_>,
+        ) -> Self {
             if !complete {
                 return Self::Unavailable("Could not check for a Surface Serial Hub.");
             }
@@ -129,17 +141,14 @@ mod platform {
             {
                 return Self::Unavailable("Unsupported Surface Serial Hub configuration.");
             }
-            if let Err(note) = check_privileges(is_elevated()) {
+            if let Err(note) = check_privileges(elevated()) {
                 return Self::Unavailable(note);
             }
-            let handle = open_read_only(path, FILE_FLAG_OVERLAPPED);
-            if handle == INVALID_HANDLE_VALUE {
+            let Some(device) = open(path) else {
                 return Self::Unavailable(
                     "Could not open the Surface Serial Hub for read-only access.",
                 );
-            }
-            // SAFETY: CreateFileW returned a new, valid handle; ownership transfers once.
-            let device = unsafe { OwnedHandle::from_raw_handle(handle) };
+            };
             match query(&device, Query::Count) {
                 Ok(Some(0)) => Self::Unavailable("Surface Serial Hub reports no fans."),
                 Ok(Some(count)) => Self::Active { device, count },
@@ -151,6 +160,10 @@ mod platform {
         }
 
         pub(crate) fn read(&mut self, snapshot: &mut Snapshot) {
+            self.read_with(snapshot, &query);
+        }
+
+        pub(super) fn read_with(&mut self, snapshot: &mut Snapshot, query: &QueryDevice<'_>) {
             match self {
                 Self::Absent => (),
                 Self::Unavailable(note) => snapshot.fan_note = Some(note),
@@ -164,10 +177,49 @@ mod platform {
         }
     }
 
+    fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
+        let handle = open_read_only(path, FILE_FLAG_OVERLAPPED);
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: CreateFileW returned a new, valid handle; ownership transfers once.
+        Some(unsafe { OwnedHandle::from_raw_handle(handle) })
+    }
+
     struct Transfer {
         overlapped: OVERLAPPED,
         input: [u8; 7],
         output: [u8; 2],
+    }
+
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum TransferState {
+        Ready,
+        Failed,
+        TimedOut,
+        StillInFlight,
+    }
+
+    pub(super) fn finish_submission(
+        submission: Result<(), u32>,
+        wait: &dyn Fn(u32) -> bool,
+        cancel: &dyn Fn(),
+    ) -> TransferState {
+        match submission {
+            Ok(()) => TransferState::Ready,
+            Err(ERROR_IO_PENDING) => {
+                if wait(1000) {
+                    return TransferState::Ready;
+                }
+                cancel();
+                if wait(250) {
+                    TransferState::TimedOut
+                } else {
+                    TransferState::StillInFlight
+                }
+            }
+            Err(_) => TransferState::Failed,
+        }
     }
 
     fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
@@ -202,23 +254,32 @@ mod platform {
                 overlapped,
             )
         };
-        if ok == 0 {
+        let submission = if ok == 0 {
             // SAFETY: read the calling thread's error immediately after the failed call.
-            if unsafe { GetLastError() } != ERROR_IO_PENDING {
-                return Err(FAILED);
-            }
+            Err(unsafe { GetLastError() })
+        } else {
+            Ok(())
+        };
+        match finish_submission(
+            submission,
             // SAFETY: this request exclusively owns the event and OVERLAPPED.
-            if unsafe { WaitForSingleObject(event.as_raw_handle(), 1000) } != WAIT_OBJECT_0 {
-                // SAFETY: cancellation can race completion; in either case wait for the
-                // event before releasing anything the driver might still reference.
+            &|timeout| unsafe {
+                WaitForSingleObject(event.as_raw_handle(), timeout) == WAIT_OBJECT_0
+            },
+            &|| {
+                // SAFETY: the device and pending request remain live; the
+                // post-cancel wait controls whether the buffers can be freed.
                 unsafe { CancelIoEx(handle, overlapped) };
-                // SAFETY: the event remains live even if cancellation failed.
-                if unsafe { WaitForSingleObject(event.as_raw_handle(), 250) } != WAIT_OBJECT_0 {
-                    // A stuck driver still owns these addresses. Keep this one transfer
-                    // alive until process exit; the caller disables the hub on error.
-                    std::mem::forget(io);
-                    std::mem::forget(event);
-                }
+            },
+        ) {
+            TransferState::Ready => {}
+            TransferState::Failed => return Err(FAILED),
+            TransferState::TimedOut => return Err(TIMEOUT),
+            TransferState::StillInFlight => {
+                // A stuck driver still owns these addresses. Keep this one transfer
+                // alive until process exit; the caller disables the hub on error.
+                std::mem::forget(io);
+                std::mem::forget(event);
                 return Err(TIMEOUT);
             }
         }

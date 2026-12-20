@@ -136,6 +136,10 @@ mod platform {
         /// Enumerates fan devices once. Failures simply yield no devices.
         pub fn open() -> Self {
             let (paths, _) = device_paths(&GUID_DEVICE_FAN);
+            Self::open_paths(paths)
+        }
+
+        pub(super) fn open_paths(paths: Vec<Vec<u16>>) -> Self {
             let devices = paths
                 .into_iter()
                 .enumerate()
@@ -184,6 +188,31 @@ mod platform {
     }
 
     fn evaluate_fst(handle: HANDLE) -> Option<super::FanStatus> {
+        evaluate_fst_with(handle, &|handle, input, output, returned| {
+            // SAFETY: both buffers are valid for the sizes passed, and the call is
+            // synchronous (no OVERLAPPED).
+            unsafe {
+                DeviceIoControl(
+                    handle,
+                    IOCTL_ACPI_EVAL_METHOD,
+                    input.as_ptr().cast(),
+                    input.len() as u32,
+                    output.as_mut_ptr().cast(),
+                    output.len() as u32,
+                    returned,
+                    null_mut(),
+                )
+            }
+        })
+    }
+
+    type EvaluateFst<'a> =
+        dyn Fn(HANDLE, &[u8; 8], &mut [u8; OUTPUT_CAPACITY], &mut u32) -> i32 + 'a;
+
+    pub(super) fn evaluate_fst_with(
+        handle: HANDLE,
+        control: &EvaluateFst<'_>,
+    ) -> Option<super::FanStatus> {
         if handle == INVALID_HANDLE_VALUE {
             return None;
         }
@@ -193,20 +222,7 @@ mod platform {
 
         let mut output = [0u8; OUTPUT_CAPACITY];
         let mut returned: u32 = 0;
-        // SAFETY: both buffers are valid for the sizes passed, and the call is
-        // synchronous (no OVERLAPPED).
-        let ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_ACPI_EVAL_METHOD,
-                input.as_ptr().cast(),
-                input.len() as u32,
-                output.as_mut_ptr().cast(),
-                output.len() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        };
+        let ok = control(handle, &input, &mut output, &mut returned);
         if ok == 0 {
             return None;
         }

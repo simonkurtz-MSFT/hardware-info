@@ -1,0 +1,201 @@
+use super::*;
+use crate::settings::Settings;
+use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, MSG, PM_REMOVE, PeekMessageW};
+
+struct HiddenWindow(HWND);
+
+impl HiddenWindow {
+    fn owner() -> Self {
+        let name = wide("STATIC");
+        // SAFETY: the predefined class name is terminated and no state is passed.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                name.as_ptr(),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                350,
+                550,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!hwnd.is_null(), "could not create hidden menu fixture");
+        Self(hwnd)
+    }
+
+    fn take_message(&self, message: u32) -> Option<MSG> {
+        let mut received = MSG::default();
+        // SAFETY: filter only messages sent to this fixture's live window.
+        let found = unsafe { PeekMessageW(&mut received, self.0, message, message, PM_REMOVE) };
+        (found != 0).then_some(received)
+    }
+
+    fn menu(&self) -> &Menu {
+        menu_from_window(self.0).expect("live menu fixture")
+    }
+
+    fn send(&self, message: u32, position: LPARAM) {
+        // SAFETY: send only scalar mouse or paint messages to the fixture.
+        unsafe { SendMessageW(self.0, message, 0, position) };
+    }
+}
+
+impl Drop for HiddenWindow {
+    fn drop(&mut self) {
+        // SAFETY: any remaining live window belongs to this test thread.
+        unsafe {
+            if IsWindow(self.0) != 0 {
+                DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
+fn popup(owner: &HiddenWindow, entries: Vec<Entry>, keyboard: bool) -> HiddenWindow {
+    let hwnd = open_hidden(
+        owner.0,
+        (10, 36),
+        entries,
+        350,
+        Colors {
+            background: 0xffffff,
+            border: 0x808080,
+            text: 0,
+            muted: 0x404040,
+            hover: 0xc0c0c0,
+        },
+        96,
+        keyboard,
+    );
+    assert!(!hwnd.is_null(), "could not create hidden menu");
+    HiddenWindow(hwnd)
+}
+
+pub(crate) fn open_hidden(
+    owner: HWND,
+    anchor: (i32, i32),
+    entries: Vec<Entry>,
+    width: i32,
+    colors: Colors,
+    dpi: u32,
+    keyboard: bool,
+) -> HWND {
+    static REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    assert!(*REGISTERED.get_or_init(register));
+    let (x, y, menu) = prepare(owner, anchor, entries, width, colors, dpi, keyboard);
+    create(x, y, menu)
+}
+
+// Positive and negative: the real popup procedure paints both menus and posts
+// choices to a hidden owner, which never dispatches them to settings or the browser.
+#[test]
+fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks() {
+    let owner = HiddenWindow::owner();
+    let settings = popup(&owner, menu::settings_entries(&Settings::default()), false);
+    send_key(settings.0, VK_RETURN);
+    assert!(owner.take_message(WM_COMMAND).is_none());
+    send_key(settings.0, VK_HOME);
+    assert!(settings.menu().hot.is_some());
+    send_key(settings.0, VK_DOWN);
+    send_key(settings.0, VK_UP);
+    send_key(settings.0, VK_END);
+    assert_eq!(
+        settings
+            .menu()
+            .hot
+            .and_then(|i| settings.menu().entries[i].id()),
+        Some(menu::ID_RESET)
+    );
+    settings.send(WM_PAINT, 0);
+    settings.send(WM_PAINT, 0);
+    assert!(settings.menu().objects.is_some());
+    send_key(settings.0, VK_SPACE);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        settings.0 as LPARAM
+    );
+    assert_eq!(
+        owner.take_message(WM_COMMAND).unwrap().wParam,
+        menu::ID_RESET as WPARAM
+    );
+
+    let about = popup(&owner, menu::about_entries(), false);
+    let menu = about.menu();
+    let row = menu.entries.iter().position(Entry::is_selectable).unwrap();
+    let position = ((menu.tops[row] as LPARAM + 1) << 16) | 40;
+    about.send(WM_PAINT, 0);
+    about.send(WM_LBUTTONUP, position);
+    about.send(WM_RBUTTONDOWN, position);
+    about.send(WM_LBUTTONUP, position);
+    about.send(WM_LBUTTONDOWN, 40);
+    about.send(WM_LBUTTONUP, 40);
+    assert!(owner.take_message(WM_COMMAND).is_none());
+    about.send(WM_MOUSEMOVE, position);
+    assert_eq!(about.menu().hot, Some(row));
+    about.send(WM_LBUTTONDOWN, position);
+    about.send(WM_LBUTTONUP, position);
+    assert_eq!(
+        owner.take_message(WM_COMMAND).unwrap().wParam,
+        menu::ID_AUTHOR_WEBSITE as WPARAM
+    );
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        about.0 as LPARAM
+    );
+
+    let dismissed = popup(&owner, menu::settings_entries(&Settings::default()), true);
+    assert!(dismissed.menu().hot.is_some());
+    send_key(dismissed.0, VK_ESCAPE);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        dismissed.0 as LPARAM
+    );
+    assert!(owner.take_message(WM_COMMAND).is_none());
+
+    let outside = popup(&owner, menu::about_entries(), false);
+    outside.send(WM_RBUTTONDOWN, -1);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        outside.0 as LPARAM
+    );
+    assert!(owner.take_message(WM_COMMAND).is_none());
+
+    let lost_capture = popup(&owner, menu::about_entries(), false);
+    lost_capture.send(WM_CAPTURECHANGED, lost_capture.0 as LPARAM);
+    assert!(owner.take_message(WM_MENU_CLOSED).is_none());
+    lost_capture.send(WM_CAPTURECHANGED, owner.0 as LPARAM);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        lost_capture.0 as LPARAM
+    );
+
+    // A captured click on the owner's bar must be forwarded rather than
+    // consumed as a dismissal; an outside click elsewhere closes the popup.
+    let switched = popup(&owner, menu::about_entries(), false);
+    let bar = menu::bar_item(menu::BarMenu::Settings, |value| value);
+    let mut point = POINT {
+        x: bar.left + 1,
+        y: bar.top + 1,
+    };
+    // SAFETY: both fixtures are live on this thread and point is writable.
+    unsafe {
+        assert_ne!(ClientToScreen(owner.0, &mut point), 0);
+        assert_ne!(ScreenToClient(switched.0, &mut point), 0);
+    }
+    assert!(point.y < 0 || point.x < 0 || point.x >= switched.menu().width);
+    let position = ((point.y as u16 as LPARAM) << 16) | point.x as u16 as LPARAM;
+    switched.send(WM_LBUTTONDOWN, position);
+    let forwarded = owner.take_message(WM_LBUTTONDOWN).unwrap();
+    assert_eq!(client_point(forwarded.lParam), (bar.left + 1, bar.top + 1));
+    assert!(owner.take_message(WM_MENU_CLOSED).is_none());
+    switched.send(WM_LBUTTONDOWN, -1);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        switched.0 as LPARAM
+    );
+}

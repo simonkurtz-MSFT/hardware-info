@@ -1,0 +1,1382 @@
+use super::*;
+use crate::settings::{RefreshInterval, Theme};
+use hardware_info::device::DeviceInfo;
+use hardware_info::model::{Arch, Fan, MemoryUse, Temperature};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
+};
+
+fn dashboard() -> App {
+    App {
+        info: SystemInfo {
+            device: DeviceInfo {
+                manufacturer: Some("Fixture maker".into()),
+                model: Some("Fixture model".into()),
+                ..DeviceInfo::default()
+            },
+            cpu_name: "Fixture processor".into(),
+            logical_processors: 4,
+            gpus: Vec::new(),
+            npus: Vec::new(),
+            gpu_details: Vec::new(),
+            npu_details: Vec::new(),
+            build_arch: Arch::X64,
+            native_arch: Arch::X64,
+            hardware: Default::default(),
+        },
+        snapshot: Snapshot::default(),
+        process: None,
+        shared: Arc::new(Shared {
+            latest: Mutex::new(None),
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(false),
+            interval_secs: AtomicU32::new(Settings::default().refresh.seconds()),
+        }),
+        worker: None,
+        settings: Settings::default(),
+        saved_placement: None,
+        placement_load_error: None,
+        elevated: Some(false),
+        profile: None,
+        handoff_child: false,
+        startup_action: StartupAction::Show,
+        handoff_pending: false,
+        handoff_target: None,
+        handoff_cancelled: Arc::new(AtomicBool::new(false)),
+        handoff_committed: Arc::new(AtomicBool::new(false)),
+        dark: false,
+        dpi: 96,
+        resources: None,
+        hints: Hints::default(),
+        scroll: 0,
+        content_height: 0,
+        live_span: Cell::new((0, 0)),
+        scrollbar: (0, 0, 0),
+        menu_popup: null_mut(),
+        open_menu: None,
+        bar_hot: None,
+        tray_icon: null_mut(),
+        taskbar_created: 0,
+    }
+}
+
+struct Canvas(HDC);
+
+impl Canvas {
+    fn new() -> Self {
+        // SAFETY: null requests a memory DC compatible with the screen.
+        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+        assert!(!dc.is_null(), "could not create dashboard drawing surface");
+        Self(dc)
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        // SAFETY: the memory DC belongs to this fixture.
+        unsafe { DeleteDC(self.0) };
+    }
+}
+
+// Positive: synthetic readings use the same drawing and measurement paths as the window.
+#[test]
+fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
+    let mut app = dashboard();
+    app.dark = true;
+    app.info.device.placeholder = true;
+    app.info.hardware.board.model = Some("Fixture board".into());
+    app.info.gpus.push("Fixture display adapter".into());
+    app.info.npus.push("Fixture compute adapter".into());
+    app.process = Some(ProcessUsage {
+        cpu_tenths: Some(24),
+        private_tenth_mb: 21,
+        total_tenth_mb: 56,
+    });
+    app.snapshot = Snapshot {
+        temperatures: [
+            (Group::Cpu, Some(44.0)),
+            (Group::Gpu, Some(72.0)),
+            (Group::System, Some(94.0)),
+            (Group::Npu, None),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (group, celsius))| Temperature {
+            id: format!("fixture-{i}"),
+            label: format!("Zone {i}"),
+            celsius,
+            group,
+        })
+        .collect(),
+        fans: vec![
+            Fan {
+                label: "Fan 1".into(),
+                rpm: Some(1700),
+            },
+            Fan {
+                label: "Fan 2".into(),
+                rpm: None,
+            },
+        ],
+        fan_note: Some("Fixture fan note."),
+        memory: Some(MemoryUse {
+            used_mb: 1024,
+            total_mb: 8192,
+        }),
+        cpu_mhz: Some(2400),
+        warnings: vec!["Some fixture readings are unavailable.".into()],
+    };
+    app.rebuild_resources();
+    app.bar_hot = Some(BarMenu::Settings);
+    let dc = Canvas::new();
+    for width in [380, 1080] {
+        let client = RECT {
+            right: width,
+            bottom: 560,
+            ..RECT::default()
+        };
+        let mut hints = Hints::default();
+        hints.open = Some(Card::Fans);
+        let height = draw(dc.0, client, &app, &mut hints);
+        assert_eq!(height, measure_content(&app, width));
+        let span = app.live_span.get();
+        assert!(span.0 < span.1 && span.1 <= height);
+        assert!(hints.buttons.iter().any(|hint| hint.card == Card::App));
+        assert!(hints.popup.is_some());
+        let before = hints
+            .buttons
+            .iter()
+            .find(|hint| hint.card == Card::Fans)
+            .unwrap()
+            .button;
+        app.scroll = 120;
+        assert_eq!(draw(dc.0, client, &app, &mut hints), height);
+        assert_eq!(app.live_span.get(), span);
+        let after = hints
+            .buttons
+            .iter()
+            .find(|hint| hint.card == Card::Fans)
+            .unwrap()
+            .button;
+        assert_eq!(before.top - after.top, app.scroll);
+        app.scroll = 0;
+    }
+}
+
+// Negative: unavailable readings still render; an offscreen hint is dismissed.
+#[test]
+fn dashboard_dismisses_unavailable_hints_without_losing_content() {
+    let mut app = dashboard();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 460,
+        bottom: 320,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    assert_eq!(draw(dc.0, client, &app, &mut hints), 0);
+    app.rebuild_resources();
+    hints.focused = Some(Card::App);
+    hints.open = Some(Card::App);
+    let height = draw(dc.0, client, &app, &mut hints);
+    assert!(height > client.bottom);
+    assert_eq!((hints.open, hints.focused, hints.popup), (None, None, None));
+    assert!(hints.buttons.iter().all(|hint| hint.card != Card::App));
+}
+
+// Positive and negative: monitor selection restores a synthetic placement
+// within the work area, but ignores malformed saved dimensions.
+#[test]
+fn startup_fits_saved_bounds_to_a_monitor_and_ignores_invalid_bounds() {
+    let mut app = dashboard();
+    app.rebuild_resources();
+    let default = initial_placement(&app);
+    let work = monitor_work_areas().expect("Windows work areas");
+    let area = work[0];
+    let saved = SavedPlacement {
+        bounds: Bounds {
+            x: area.left,
+            y: area.top,
+            width: 480,
+            height: 360,
+        },
+        dpi: 96,
+    };
+    app.saved_placement = Some(saved);
+    let (x, y, width, height, content) = initial_placement(&app);
+    let selected = placement::nearest_work_area(saved.bounds, &work).unwrap();
+    assert!(x >= selected.left && y >= selected.top);
+    assert!(x + width <= selected.right && y + height <= selected.bottom);
+    assert!(width > 0 && height > 0 && content > 0);
+    app.saved_placement.as_mut().unwrap().bounds.width = 0;
+    assert_eq!(initial_placement(&app), default);
+}
+
+struct HiddenWindow(HWND);
+
+impl HiddenWindow {
+    fn new(app: App) -> Self {
+        let name = wide(std::thread::current().name().expect("named test thread"));
+        // SAFETY: no module name requests the handle of the current executable.
+        let instance = unsafe { GetModuleHandleW(null()) };
+        let class = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(window_proc),
+            hInstance: instance,
+            lpszClassName: name.as_ptr(),
+            ..WNDCLASSEXW::default()
+        };
+        // SAFETY: initialized class and terminated class name outlive registration.
+        assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
+        let hwnd = create_dashboard(&name, &wide(""), instance, Box::new(app));
+        assert!(!hwnd.is_null(), "could not create hidden dashboard");
+        let window = Self(hwnd);
+        assert_ne!(
+            // SAFETY: resize only this hidden window on its creating thread.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    500,
+                    360,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            },
+            0
+        );
+        window
+    }
+
+    fn send(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+        // SAFETY: the fixture owns the live window on this thread; callers
+        // provide scalar message arguments for the handled paths.
+        unsafe { SendMessageW(self.0, message, wparam, lparam) }
+    }
+
+    fn take_message(&self, message: u32) -> Option<MSG> {
+        let mut received = MSG::default();
+        // SAFETY: filter only messages sent to this fixture's live window.
+        let found = unsafe { PeekMessageW(&mut received, self.0, message, message, PM_REMOVE) };
+        (found != 0).then_some(received)
+    }
+}
+
+impl Drop for HiddenWindow {
+    fn drop(&mut self) {
+        if is_window(self.0) {
+            // SAFETY: the fixture owns this window and is on its creating thread.
+            unsafe { DestroyWindow(self.0) };
+        }
+    }
+}
+
+// Positive and negative: exercise native input and sampling messages without
+// the bootstrap, sampler, settings writes, foreground window, or tray icon.
+#[test]
+fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
+    let app = dashboard();
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    let app = app_from_window(window.0).unwrap();
+    app.content_height = 1300;
+    app.live_span.set((400, 550));
+    assert!(!live_cards_visible(window.0, app));
+
+    window.send(WM_KEYDOWN, VK_DOWN.into(), 0);
+    let after_line = app_from_window(window.0).unwrap().scroll;
+    assert!(after_line > 0);
+    window.send(WM_VSCROLL, SB_PAGEDOWN as usize, 0);
+    assert!(app_from_window(window.0).unwrap().scroll > after_line);
+    window.send(WM_VSCROLL, SB_PAGEUP as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, after_line);
+    window.send(WM_KEYDOWN, VK_END.into(), 0);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.scroll, app.scroll_limit(client_height(window.0)));
+    window.send(WM_KEYDOWN, VK_HOME.into(), 0);
+    window.send(WM_KEYDOWN, VK_UP.into(), 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, 0);
+    window.send(WM_VSCROLL, SB_THUMBTRACK as usize | (160 << 16), 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, 160);
+    window.send(WM_MOUSEWHEEL, 120 << 16, 0);
+    assert!(app_from_window(window.0).unwrap().scroll < 160);
+    window.send(WM_VSCROLL, SB_TOP as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, 0);
+
+    let app = app_from_window(window.0).unwrap();
+    app.hints.buttons.push(Hint {
+        card: Card::Fans,
+        button: Area {
+            left: 20,
+            top: 100,
+            right: 40,
+            bottom: 120,
+        },
+        text: "Fixture fan hint.",
+    });
+    window.send(WM_KEYDOWN, VK_TAB.into(), 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().hints.focused,
+        Some(Card::Fans)
+    );
+    window.send(WM_KEYDOWN, VK_SPACE.into(), 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().hints.open,
+        Some(Card::Fans)
+    );
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+    window.send(WM_MOUSEMOVE, 0, 30 | (110 << 16));
+    assert_eq!(
+        app_from_window(window.0).unwrap().hints.open,
+        Some(Card::Fans)
+    );
+    window.send(WM_MOUSELEAVE, 0, 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+    window.send(WM_PAINT, 0, 0);
+    assert!(app_from_window(window.0).unwrap().content_height > 0);
+
+    window.send(WM_SIZE, SIZE_MINIMIZED as usize, 0);
+    assert!(shared.paused.load(Ordering::Relaxed));
+    window.send(WM_SIZE, 0, 0);
+    assert!(!shared.paused.load(Ordering::Relaxed));
+    let mut snapshot = Snapshot {
+        warnings: vec!["Fixture warning".into()],
+        ..Snapshot::default()
+    };
+    for cpu_mhz in [None, Some(2400)] {
+        snapshot.cpu_mhz = cpu_mhz;
+        *shared.latest.lock().unwrap() = Some(Sample {
+            snapshot: snapshot.clone(),
+            process: None,
+        });
+        window.send(WM_APP_SAMPLE, 0, 0);
+        assert_eq!(app_from_window(window.0).unwrap().snapshot, snapshot);
+    }
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(app_from_window(window.0).unwrap().snapshot, snapshot);
+
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    assert_eq!(window.send(WM_RECOVER_TRAY, 0, 0), 0);
+    drop(window);
+    assert!(shared.stop.load(Ordering::Relaxed));
+}
+
+#[test]
+fn native_scroll_commands_clamp_and_ignore_end_scroll() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SB_ENDSCROLL;
+
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.content_height = 1300;
+    let limit = app.scroll_limit(client_height(window.0));
+    let line = scale(48, app.dpi);
+    assert!(limit > line);
+    window.send(WM_VSCROLL, SB_BOTTOM as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit);
+    window.send(WM_VSCROLL, SB_LINEDOWN as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit);
+    window.send(WM_VSCROLL, SB_LINEUP as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit - line);
+    window.send(WM_VSCROLL, SB_ENDSCROLL as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit - line);
+    window.send(WM_VSCROLL, SB_THUMBPOSITION as usize | (150 << 16), 0);
+    window.send(WM_KEYDOWN, VK_NEXT.into(), 0);
+    assert!(app_from_window(window.0).unwrap().scroll > 150);
+    window.send(WM_KEYDOWN, VK_PRIOR.into(), 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, 150);
+}
+
+#[test]
+fn minimize_posts_a_tray_hide_only_in_tray_mode_and_skips_a_restored_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SIZE_RESTORED;
+
+    let window = HiddenWindow::new(dashboard());
+    app_from_window(window.0).unwrap().settings.minimize_to = MinimizeTo::Taskbar;
+    window.send(WM_SIZE, SIZE_MINIMIZED as usize, 0);
+    assert!(window.take_message(WM_HIDE_TO_TRAY).is_none());
+
+    app_from_window(window.0).unwrap().settings.minimize_to = MinimizeTo::SystemTray;
+    window.send(WM_SIZE, SIZE_MINIMIZED as usize, 0);
+    let hide = window.take_message(WM_HIDE_TO_TRAY).unwrap();
+    window.send(WM_SIZE, SIZE_RESTORED as usize, 0);
+    window.send(hide.message, hide.wParam, hide.lParam);
+    let app = app_from_window(window.0).unwrap();
+    assert!(!app.shared.paused.load(Ordering::Relaxed));
+    assert!(
+        app.tray_icon.is_null(),
+        "a late hide cannot create a tray icon"
+    );
+}
+
+#[test]
+fn tray_registration_reuses_one_icon_and_cleans_up_after_failure_or_mode_change() {
+    let window = HiddenWindow::new(dashboard());
+    let hwnd = window.0;
+    let add_calls = Cell::new(0);
+    let remove_calls = Cell::new(0);
+    let add = |owner, icon: HICON| {
+        assert_eq!(owner, hwnd);
+        assert!(!icon.is_null());
+        add_calls.set(add_calls.get() + 1);
+    };
+    let remove = |owner| {
+        assert_eq!(owner, hwnd);
+        remove_calls.set(remove_calls.get() + 1);
+    };
+
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|_, _| panic!("taskbar mode must not register a tray icon"),
+        &remove,
+    ));
+    app_from_window(hwnd).unwrap().settings.minimize_to = MinimizeTo::SystemTray;
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            false
+        },
+        &remove,
+    ));
+    assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert_eq!(remove_calls.get(), 0);
+
+    assert!(ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            true
+        },
+        &remove,
+    ));
+    assert!(!app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert!(ensure_tray_icon_with(
+        hwnd,
+        &|_, _| panic!("an existing icon must be reused"),
+        &remove,
+    ));
+    let app = app_from_window(hwnd).unwrap();
+    drop_tray_icon_with(hwnd, app, &remove);
+    drop_tray_icon_with(hwnd, app, &remove);
+    assert!(app.tray_icon.is_null());
+    assert_eq!((add_calls.get(), remove_calls.get()), (2, 1));
+
+    assert!(!ensure_tray_icon_with(
+        hwnd,
+        &|owner, icon| {
+            add(owner, icon);
+            // Explorer's calls can dispatch a setting change before returning.
+            app_from_window(owner).unwrap().settings.minimize_to = MinimizeTo::Taskbar;
+            true
+        },
+        &remove,
+    ));
+    assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
+    assert_eq!((add_calls.get(), remove_calls.get()), (3, 2));
+}
+
+#[test]
+fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let scroll = app_from_window(window.0).unwrap().scroll;
+
+    toggle_menu_with(window.0, BarMenu::Settings, false, open);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.open_menu, Some(BarMenu::Settings));
+    let settings_popup = app.menu_popup;
+    assert!(!settings_popup.is_null());
+    toggle_menu_with(window.0, BarMenu::Settings, false, |_, _, _, _, _, _, _| {
+        panic!("toggling the open menu must not create another window")
+    });
+    assert!(!is_window(settings_popup));
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+    assert!(window.take_message(WM_MENU_CLOSED).is_some());
+
+    toggle_menu_with(window.0, BarMenu::Settings, true, open);
+    let old_popup = app_from_window(window.0).unwrap().menu_popup;
+    toggle_menu_with(window.0, BarMenu::About, true, open);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.open_menu, Some(BarMenu::About));
+    let about_popup = app.menu_popup;
+    assert_ne!(old_popup, about_popup);
+    assert!(!is_window(old_popup));
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, about_popup);
+
+    window.send(WM_KEYDOWN, VK_DOWN.into(), 0);
+    window.send(WM_KEYDOWN, VK_TAB.into(), 0);
+    window.send(WM_MOUSEWHEEL, 120 << 16, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, scroll);
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    assert!(window.take_message(WM_COMMAND).is_none());
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    toggle_menu_with(window.0, BarMenu::About, false, |_, _, _, _, _, _, _| {
+        null_mut()
+    });
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+}
+
+#[test]
+fn tray_event_routing_ignores_unrelated_events_and_only_exit_posts_close() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONUP};
+
+    let window = HiddenWindow::new(dashboard());
+    let restored = Cell::new(0);
+    let restore = |hwnd| {
+        assert_eq!(hwnd, window.0);
+        restored.set(restored.get() + 1);
+    };
+    let no_menu = |_, _, _| panic!("not an event that opens a menu");
+    let icon = 1 << 16;
+    on_tray_event_with(window.0, 0, WM_LBUTTONUP as LPARAM, &no_menu, &restore);
+    assert_eq!(restored.get(), 0);
+    on_tray_event_with(
+        window.0,
+        0,
+        icon | WM_LBUTTONUP as LPARAM,
+        &no_menu,
+        &restore,
+    );
+    assert_eq!(restored.get(), 1);
+    let position = usize::from((-10_i16) as u16) | (20 << 16);
+    for (choice, count) in [
+        (None, 1),
+        (Some(TrayCommand::Show), 2),
+        (Some(TrayCommand::Exit), 2),
+    ] {
+        on_tray_event_with(
+            window.0,
+            position,
+            icon | WM_CONTEXTMENU as LPARAM,
+            &|hwnd, x, y| {
+                assert_eq!((hwnd, x, y), (window.0, -10, 20));
+                choice
+            },
+            &restore,
+        );
+        assert_eq!(restored.get(), count);
+        assert_eq!(
+            window.take_message(WM_CLOSE).is_some(),
+            choice == Some(TrayCommand::Exit)
+        );
+    }
+}
+
+#[test]
+fn a_system_setting_change_preserves_the_explicit_theme() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.settings.theme = Theme::Dark;
+    assert!(!app.dark);
+
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().dark);
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().dark);
+
+    app_from_window(window.0).unwrap().settings.theme = Theme::Light;
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(!app_from_window(window.0).unwrap().dark);
+}
+
+#[test]
+fn unknown_privilege_blocks_both_a_retry_and_a_new_run_as_selection() {
+    let window = HiddenWindow::new(dashboard());
+    for change_mode in [false, true] {
+        let app = app_from_window(window.0).unwrap();
+        app.handoff_pending = false;
+        app.handoff_target = None;
+        app.elevated = None;
+        let old = app.settings;
+        let mut new = old;
+        if change_mode {
+            new.run_as = RunAs::StandardUser;
+            assert_ne!(new, old);
+        }
+        apply_settings_with(window.0, app, new, false, |_| {
+            panic!("unverified privilege must not persist settings")
+        });
+        let message = window.take_message(WM_HANDOFF_FINISHED).unwrap();
+        assert_eq!(
+            handoff::decode_failure(message.wParam, message.lParam),
+            HandoffFailure::from(HandoffError::ActivePrivilegeUnknown)
+        );
+        let app = app_from_window(window.0).unwrap();
+        assert_eq!(app.settings, old);
+        assert!(app.handoff_pending);
+        assert_eq!(app.handoff_target, Some(new.run_as));
+    }
+}
+
+// Positive and negative: apply settings without writing the real profile;
+// failures are posted to the window while the in-session choices still apply.
+#[test]
+fn preferences_remain_active_after_a_save_failure_and_pending_restarts_block_edits() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    let new = Settings {
+        refresh: RefreshInterval::FiveSeconds,
+        theme: Theme::Dark,
+        ..app.settings
+    };
+    apply_settings_with(window.0, app, new, false, |profile| {
+        assert_eq!(profile, 0);
+        Err(5)
+    });
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.settings, new);
+    assert!(app.dark);
+    assert_eq!(app.shared.interval_secs.load(Ordering::Relaxed), 5);
+    assert_eq!(window.take_message(WM_SETTINGS_ERROR).unwrap().wParam, 5);
+
+    let app = app_from_window(window.0).unwrap();
+    app.elevated = Some(true);
+    apply_settings_with(window.0, app, new, false, |_| {
+        panic!("unchanged settings should not be saved")
+    });
+    let app = app_from_window(window.0).unwrap();
+    app.handoff_pending = true;
+    apply_settings_with(window.0, app, Settings::default(), true, |_| {
+        panic!("pending restart should block settings changes")
+    });
+    assert_eq!(app_from_window(window.0).unwrap().settings, new);
+
+    let app = app_from_window(window.0).unwrap();
+    app.handoff_pending = false;
+    apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.settings, Settings::default());
+    assert_eq!(
+        app.shared.interval_secs.load(Ordering::Relaxed),
+        Settings::default().refresh.seconds()
+    );
+    assert!(window.take_message(WM_SETTINGS_ERROR).is_none());
+}
+
+// Negative: a restart with no profile is reported without saving or launching.
+#[test]
+fn privilege_change_without_a_profile_posts_a_handoff_failure() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    let settings = app.settings;
+    apply_settings_with(window.0, app, settings, false, |_| {
+        panic!("failed handoff must not persist settings")
+    });
+    let message = window.take_message(WM_HANDOFF_FINISHED).unwrap();
+    let failure = handoff::decode_failure(message.wParam, message.lParam);
+    assert_eq!(
+        failure,
+        HandoffFailure::from(HandoffError::ProfileUnavailable)
+    );
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.handoff_pending);
+    assert_eq!(app.settings, settings);
+}
+
+#[test]
+fn a_failed_handoff_keeps_the_window_and_restores_only_a_verified_active_mode() {
+    let window = HiddenWindow::new(dashboard());
+    let hwnd = window.0;
+    let revealed = Cell::new(false);
+    let saves = Cell::new(0);
+    for (startup, active, profile, write_result, expected) in [
+        (
+            StartupAction::StartHiddenHandoff,
+            Some(false),
+            true,
+            Err(5),
+            ActiveModePersistence::Failed(5),
+        ),
+        (
+            StartupAction::Show,
+            Some(false),
+            true,
+            Ok(()),
+            ActiveModePersistence::Saved,
+        ),
+        (
+            StartupAction::Show,
+            Some(false),
+            false,
+            Ok(()),
+            ActiveModePersistence::ProfileUnavailable,
+        ),
+        (
+            StartupAction::Show,
+            None,
+            false,
+            Ok(()),
+            ActiveModePersistence::NotApplicable,
+        ),
+    ] {
+        let app = app_from_window(hwnd).unwrap();
+        app.elevated = active;
+        app.startup_action = startup;
+        app.handoff_pending = true;
+        app.handoff_target = Some(RunAs::Administrator);
+        app.profile = profile.then(|| elevation::UserProfile::current().unwrap());
+        app.settings = Settings {
+            theme: Theme::Light,
+            ..Settings::default()
+        };
+        let mut expected_settings = app.settings;
+        if active == Some(false) {
+            expected_settings.run_as = RunAs::StandardUser;
+        }
+        let token = app
+            .profile
+            .as_ref()
+            .map(|profile| profile.impersonation_handle());
+        let failure = HandoffFailure::from(if active.is_none() {
+            HandoffError::ActivePrivilegeUnknown
+        } else {
+            HandoffError::Cancelled
+        });
+        let (status, details) = handoff::encode_result(Err(failure));
+        let reported = Cell::new(false);
+        finish_handoff(
+            hwnd,
+            status,
+            details,
+            &|owner| {
+                assert_eq!(owner, hwnd);
+                revealed.set(true);
+            },
+            &|owner, target, actual, cause, persistence| {
+                assert_eq!(
+                    (owner, target, actual),
+                    (hwnd, RunAs::Administrator, active)
+                );
+                assert_eq!(cause, failure);
+                assert_eq!(persistence, expected);
+                reported.set(true);
+            },
+            &|handle, settings| {
+                assert_eq!(Some(handle), token);
+                assert_eq!(*settings, expected_settings);
+                saves.set(saves.get() + 1);
+                write_result
+            },
+        );
+        assert!(reported.get());
+        assert_eq!(
+            revealed.replace(false),
+            startup == StartupAction::StartHiddenHandoff
+        );
+        assert!(window.take_message(WM_CLOSE).is_none());
+        let app = app_from_window(hwnd).unwrap();
+        assert_eq!(app.settings, expected_settings);
+        assert_eq!(app.startup_action, StartupAction::Show);
+        assert!(!app.handoff_pending);
+        assert_eq!(app.handoff_target, None);
+    }
+    assert_eq!(saves.get(), 2);
+}
+
+// Positive and negative: only a confirmed successful handoff closes the
+// original window; a timeout on an ordinary window must not close it.
+#[test]
+fn restart_completion_closes_the_original_only_after_success() {
+    let window = HiddenWindow::new(dashboard());
+    window.send(WM_TIMER, HANDOFF_TIMER_ID, 0);
+    assert!(window.take_message(WM_CLOSE).is_none());
+    let app = app_from_window(window.0).unwrap();
+    app.handoff_pending = true;
+    app.handoff_target = Some(RunAs::Administrator);
+    window.send(WM_HANDOFF_FINISHED, 0, 0);
+    assert!(window.take_message(WM_CLOSE).is_some());
+    let app = app_from_window(window.0).unwrap();
+    assert!(!app.handoff_pending);
+    assert_eq!(app.handoff_target, None);
+}
+
+// Negative: a watchdog timeout closes an uncommitted child without showing it.
+#[test]
+fn uncommitted_handoff_child_is_closed_by_its_watchdog() {
+    let mut app = dashboard();
+    app.handoff_child = true;
+    app.startup_action = StartupAction::WaitForHiddenCommit;
+    let window = HiddenWindow::new(app);
+    window.send(WM_NULL, HANDOFF_COMMIT_MARKER, 1);
+    assert!(window.take_message(WM_CLOSE).is_none());
+    window.send(WM_TIMER, HANDOFF_TIMER_ID, 0);
+    assert!(window.take_message(WM_CLOSE).is_some());
+    assert!(
+        !app_from_window(window.0)
+            .unwrap()
+            .handoff_committed
+            .load(Ordering::Relaxed)
+    );
+}
+
+// Negative: startup registry errors are deferred until the window is ready
+// to show and are posted once.
+#[test]
+fn placement_warning_is_deferred_until_show_and_posted_once() {
+    let mut app = dashboard();
+    app.placement_load_error = Some(5);
+    let window = HiddenWindow::new(app);
+    window.send(WM_SHOWWINDOW, 0, 0);
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+    window.send(WM_SHOWWINDOW, 1, 0);
+    let warning = window.take_message(WM_PLACEMENT_ERROR).unwrap();
+    assert_eq!((warning.wParam, warning.lParam), (5, 1));
+    window.send(WM_SHOWWINDOW, 1, 0);
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+}
+
+#[test]
+fn normal_window_placement_saves_only_valid_bounds_and_posts_write_errors() {
+    let window = HiddenWindow::new(dashboard());
+    let normal = (true, false, false);
+    let app = app_from_window(window.0).unwrap();
+    let no_save = |_, _| panic!("only valid normal bounds should be saved");
+    for show_state in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        save_normal_placement_with(
+            window.0,
+            app,
+            show_state,
+            |_| panic!("must not read bounds of a hidden, minimized, or maximized window"),
+            &no_save,
+        );
+    }
+    save_normal_placement_with(window.0, app, normal, |_| None, &no_save);
+    save_normal_placement_with(window.0, app, normal, |_| Some(RECT::default()), &no_save);
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+
+    let outer = window_rect(window.0).expect("live window has outer bounds");
+    let bounds = Bounds::from_edges(outer.left, outer.top, outer.right, outer.bottom).unwrap();
+    let app = app_from_window(window.0).unwrap();
+    app.dpi = 144;
+    save_normal_placement_with(window.0, app, normal, window_rect, &|token, saved| {
+        assert_eq!(token, 0);
+        assert_eq!(saved, SavedPlacement { bounds, dpi: 144 });
+        Ok(())
+    });
+    assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+
+    let app = app_from_window(window.0).unwrap();
+    app.dpi = 0;
+    app.profile = elevation::UserProfile::current();
+    let profile = app.profile.as_ref().expect("duplicate the test profile");
+    save_normal_placement_with(window.0, app, normal, window_rect, &|token, saved| {
+        assert_eq!(token, profile.impersonation_handle());
+        assert_eq!(saved, SavedPlacement { bounds, dpi: 96 });
+        Err(5)
+    });
+    let error = window.take_message(WM_PLACEMENT_ERROR).unwrap();
+    assert_eq!((error.wParam, error.lParam), (5, 0));
+}
+
+// Positive and negative: startup placement uses the actual hidden window
+// without writing preferences, and creation failure drops the unclaimed state.
+#[test]
+fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
+    let mut app = dashboard();
+    let work = monitor_work_areas().expect("Windows work areas");
+    app.saved_placement = Some(SavedPlacement {
+        bounds: Bounds {
+            x: work[0].left,
+            y: work[0].top,
+            width: 640,
+            height: 480,
+        },
+        dpi: 96,
+    });
+    let window = HiddenWindow::new(app);
+    place_dashboard(window.0);
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    // SAFETY: the window is live on this thread and both outputs are writable.
+    unsafe {
+        assert_ne!(GetWindowRect(window.0, &mut outer), 0);
+        assert_ne!(GetClientRect(window.0, &mut client), 0);
+        assert_eq!(IsWindowVisible(window.0), 0);
+    }
+    let app = app_from_window(window.0).unwrap();
+    let saved = app.saved_placement.unwrap();
+    let area = placement::nearest_work_area(saved.bounds, &work).unwrap();
+    assert!(outer.left >= area.left && outer.top >= area.top);
+    assert!(outer.right <= area.right && outer.bottom <= area.bottom);
+    assert_eq!(app.content_height, measure_content(app, client.right));
+
+    let app = dashboard();
+    let shared = Arc::downgrade(&app.shared);
+    assert!(
+        create_dashboard(
+            &wide("NoSuchHardwareInfoTestWindowClass"),
+            &wide(""),
+            null_mut(),
+            Box::new(app),
+        )
+        .is_null()
+    );
+    assert!(shared.upgrade().is_none());
+}
+
+#[test]
+fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
+    fn sample_fixture(hwnd: usize, shared: &Shared, logical_processors: u32) {
+        sample_on_worker(hwnd, shared, logical_processors, || Snapshot {
+            cpu_mhz: Some(2400),
+            ..Snapshot::default()
+        });
+    }
+
+    let class = wide(WINDOW_CLASS);
+    // SAFETY: null requests the currently running executable's module.
+    let instance = unsafe { GetModuleHandleW(null()) };
+    assert!(register_dashboard(&class, instance));
+    let mut app = dashboard();
+    app.handoff_child = true;
+    let shared = Arc::clone(&app.shared);
+    let settings = app.settings;
+    let hwnd = create_dashboard(&class, &wide(WINDOW_TITLE), instance, Box::new(app));
+    assert!(!hwnd.is_null());
+    let window = HiddenWindow(hwnd);
+    assert_eq!(find_window_for_process(std::process::id()), Some(hwnd));
+    assert_eq!(find_window_for_process(u32::MAX), None);
+    let mut child = elevation::current_child_fixture();
+    let profile = elevation::UserProfile::current().expect("duplicate the test profile");
+    let active = profile.is_elevated().expect("determine test privilege");
+    let target = settings.with_active_mode(active).run_as;
+    let mut handoff = WindowsHandoff {
+        owner: hwnd as usize,
+        profile,
+        target,
+        old_settings: settings,
+        child_window: null_mut(),
+        saved_candidate: false,
+        cancelled: Arc::new(AtomicBool::new(false)),
+    };
+    assert_eq!(handoff.wait_until_ready(&mut child, Duration::ZERO), Ok(()));
+    assert_eq!(handoff.child_window, hwnd);
+    handoff.target = settings.with_active_mode(!active).run_as;
+    assert_eq!(
+        handoff.wait_until_ready(&mut child, Duration::ZERO),
+        Err(HandoffError::PrivilegeMismatch)
+    );
+    handoff.cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(
+        handoff.wait_until_ready(&mut child, Duration::ZERO),
+        Err(HandoffError::Cancelled)
+    );
+    start_dashboard_worker(hwnd, &shared, 1, sample_fixture);
+    assert!(app_from_window(hwnd).unwrap().worker.is_some());
+    assert!(activate_dashboard(
+        hwnd,
+        StartupAction::WaitForHiddenCommit,
+        settings
+    ));
+    // SAFETY: the live fixture owns this timer; a successful removal shows
+    // startup armed it without requiring the test to wait for its deadline.
+    unsafe {
+        assert_eq!(IsWindowVisible(hwnd), 0);
+        assert_ne!(KillTimer(hwnd, HANDOFF_TIMER_ID), 0);
+    }
+    let started = Instant::now();
+    while window.take_message(WM_APP_SAMPLE).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(app_from_window(hwnd).unwrap().snapshot.cpu_mhz, Some(2400));
+    window.send(WM_TIMER, HANDOFF_TIMER_ID, 0);
+    assert!(window.take_message(WM_CLOSE).is_some());
+    drop(window);
+    assert!(shared.stop.load(Ordering::Relaxed));
+}
+
+// Positive and negative: minimizing prevents samples until the worker wakes,
+// and a resumed worker publishes the injected snapshot to the window.
+#[test]
+fn sampler_worker_publishes_only_after_resume() {
+    let app = dashboard();
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    window.send(WM_SIZE, SIZE_MINIMIZED as WPARAM, 0);
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker_shared = Arc::clone(&shared);
+    let hwnd = window.0 as usize;
+    let worker = thread::spawn(move || {
+        assert!(worker_shared.paused.load(Ordering::Relaxed));
+        send.send(()).unwrap();
+        sample_on_worker(hwnd, &worker_shared, 1, || {
+            worker_shared.stop.store(true, Ordering::Relaxed);
+            thread::current().unpark();
+            Snapshot {
+                cpu_mhz: Some(2400),
+                ..Snapshot::default()
+            }
+        });
+    });
+    let ready = receive.recv_timeout(Duration::from_secs(5));
+    let before = shared.latest.lock().unwrap().is_some();
+    window.send(WM_SIZE, 0, 0);
+    worker.thread().unpark();
+    worker.join().unwrap();
+    ready.expect("sampling worker started");
+    assert!(!before);
+    assert!(window.take_message(WM_APP_SAMPLE).is_some());
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().snapshot.cpu_mhz,
+        Some(2400)
+    );
+}
+
+// Positive: Windows applies the proposed DPI bounds and the dashboard
+// remeasures its contents using the resulting client width.
+#[test]
+fn dpi_change_updates_resources_and_remeasures_the_dashboard() {
+    let window = HiddenWindow::new(dashboard());
+    let suggested = RECT {
+        right: 640,
+        bottom: 480,
+        ..RECT::default()
+    };
+    // SAFETY: the synchronous message borrows the live rectangle on this
+    // thread, the same way Windows passes the recommended bounds.
+    unsafe {
+        SendMessageW(
+            window.0,
+            WM_DPICHANGED,
+            144 | (144 << 16),
+            std::ptr::from_ref(&suggested) as LPARAM,
+        )
+    };
+    let mut client = RECT::default();
+    // SAFETY: the window is live on this thread and client is writable.
+    assert_ne!(unsafe { GetClientRect(window.0, &mut client) }, 0);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.dpi, 144);
+    assert!(app.content_height > 0);
+    assert_eq!(app.content_height, measure_content(app, client.right));
+}
+
+// Positive and negative: only a recognized handoff with the verified
+// requested privilege can replace stored preferences at startup.
+#[test]
+fn startup_uses_handoff_settings_only_for_a_matching_child() {
+    let stored = Settings::default();
+    let replacement = Settings {
+        run_as: RunAs::StandardUser,
+        theme: Theme::Dark,
+        ..stored
+    };
+    let argument = OsString::from(handoff::arguments(HandoffRequest {
+        settings: replacement,
+        reset: false,
+    }));
+    let arguments = [argument.clone()];
+    assert_eq!(
+        startup_settings(&arguments, stored, Some(false)),
+        Some((replacement, StartupAction::WaitForHiddenCommit))
+    );
+    for elevated in [Some(true), None] {
+        assert_eq!(startup_settings(&arguments, stored, elevated), None);
+    }
+    for ordinary in [
+        vec![],
+        vec![OsString::from("--unrecognized")],
+        vec![argument, OsString::from("--extra")],
+    ] {
+        for (elevated, action) in [
+            (Some(true), StartupAction::Show),
+            (Some(false), StartupAction::StartHiddenHandoff),
+            (None, StartupAction::ShowWithPrivilegeError),
+        ] {
+            assert_eq!(
+                startup_settings(&ordinary, stored, elevated),
+                Some((stored, action))
+            );
+        }
+    }
+}
+
+#[test]
+fn startup_aborts_before_placement_when_profile_or_settings_access_fails() {
+    let no_placement = |_| panic!("an unusable profile must prevent further reads");
+    assert_eq!(
+        prepare_startup(
+            Some(true),
+            None,
+            &[],
+            |_| panic!("do not fall back to the elevated process hive"),
+            no_placement,
+        ),
+        Err(StartupFailure::ProfileUnavailable)
+    );
+    assert_eq!(
+        prepare_startup(
+            Some(false),
+            None,
+            &[],
+            |token| {
+                assert_eq!(token, 0);
+                Err(5)
+            },
+            no_placement,
+        ),
+        Err(StartupFailure::SettingsRead(5))
+    );
+}
+
+#[test]
+fn startup_uses_the_selected_profile_and_defers_only_the_placement_error() {
+    let profile = elevation::UserProfile::current().expect("duplicate the test profile");
+    let stored = Settings {
+        run_as: RunAs::StandardUser,
+        ..Settings::default()
+    };
+    let read_settings = |token| {
+        assert_ne!(token, 0);
+        Ok(Settings {
+            run_as: RunAs::StandardUser,
+            ..Settings::default()
+        })
+    };
+    let read_placement = |token| {
+        assert_ne!(token, 0);
+        Err(5)
+    };
+    assert_eq!(
+        prepare_startup(
+            Some(false),
+            Some(&profile),
+            &[],
+            read_settings,
+            read_placement
+        ),
+        Ok(StartupPlan {
+            settings: stored,
+            action: StartupAction::Show,
+            saved_placement: None,
+            placement_load_error: Some(5),
+        })
+    );
+    let argument = OsString::from(handoff::arguments(HandoffRequest {
+        settings: stored,
+        reset: false,
+    }));
+    assert_eq!(
+        prepare_startup(
+            Some(true),
+            Some(&profile),
+            &[argument],
+            read_settings,
+            |_| Ok(None)
+        ),
+        Err(StartupFailure::InvalidHandoffPrivilege)
+    );
+}
+
+// Positive: dispatch a real close message to a hidden dashboard and let
+// WM_DESTROY stop the sampler and end the thread's message loop.
+#[test]
+fn native_message_loop_dispatches_close_and_stops_sampling() {
+    let app = dashboard();
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    // SAFETY: the window is live on this thread and WM_CLOSE has no pointers.
+    assert_ne!(unsafe { PostMessageW(window.0, WM_CLOSE, 0, 0) }, 0);
+    assert_eq!(message_loop(), 0);
+    assert!(!is_window(window.0));
+    assert!(shared.stop.load(Ordering::Relaxed));
+}
+
+// Positive and negative: wait for a verified window, never retry terminal
+// failures, and never sleep once the deadline has expired.
+#[test]
+fn handoff_polling_distinguishes_pending_ready_timeout_and_failure() {
+    let attempts = Cell::new(0);
+    let waits = Cell::new(0);
+    let result = poll_handoff(
+        || {
+            attempts.set(attempts.get() + 1);
+            Ok((attempts.get() == 3).then_some(42))
+        },
+        || false,
+        || waits.set(waits.get() + 1),
+        HandoffError::TimedOut,
+    );
+    assert_eq!(result, Ok(42));
+    assert_eq!(waits.get(), 2);
+    assert_eq!(
+        poll_handoff::<()>(
+            || Ok(None),
+            || true,
+            || panic!("deadline has passed"),
+            HandoffError::CommitTimedOut,
+        ),
+        Err(HandoffError::CommitTimedOut),
+    );
+    assert_eq!(
+        poll_handoff::<()>(
+            || Err(HandoffError::ChildExited),
+            || panic!("terminal error must not be retried"),
+            || panic!("terminal error must not be retried"),
+            HandoffError::TimedOut,
+        ),
+        Err(HandoffError::ChildExited),
+    );
+}
+
+#[test]
+fn handoff_readiness_never_looks_for_an_unverified_child_window() {
+    for (cancelled, running, elevated, expected) in [
+        (true, Ok(true), Some(false), HandoffError::Cancelled),
+        (false, Ok(false), Some(false), HandoffError::ChildExited),
+        (
+            false,
+            Err(5),
+            Some(false),
+            HandoffError::ProcessCheckFailed(5),
+        ),
+        (false, Ok(true), None, HandoffError::PrivilegeMismatch),
+        (false, Ok(true), Some(true), HandoffError::PrivilegeMismatch),
+    ] {
+        assert_eq!(
+            ready_window::<()>(
+                RunAs::StandardUser,
+                || cancelled,
+                || {
+                    assert!(!cancelled);
+                    running
+                },
+                || {
+                    assert_eq!(running, Ok(true));
+                    elevated
+                },
+                || panic!("window discovery requires a verified child"),
+            ),
+            Err(expected),
+        );
+    }
+
+    for window in [None, Some(42)] {
+        assert_eq!(
+            ready_window(
+                RunAs::StandardUser,
+                || false,
+                || Ok(true),
+                || Some(false),
+                || window,
+            ),
+            Ok(window)
+        );
+    }
+}
+
+#[test]
+fn handoff_commit_requires_a_visible_window_from_the_verified_process() {
+    for (owner, expected) in [
+        (None, Ok(None)),
+        (Some(42), Ok(Some(()))),
+        (Some(9), Err(HandoffError::ChildWindowMismatch)),
+    ] {
+        assert_eq!(
+            committed_window(|| Ok(true), || true, || owner, 42),
+            expected
+        );
+    }
+
+    for (running, exists, expected) in [
+        (Ok(false), true, HandoffError::ChildExitedDuringCommit),
+        (Err(5), true, HandoffError::ProcessCheckFailed(5)),
+        (Ok(true), false, HandoffError::ChildWindowLost),
+    ] {
+        assert_eq!(
+            committed_window(
+                || running,
+                || {
+                    assert_eq!(running, Ok(true));
+                    exists
+                },
+                || panic!("only a live child window can be inspected"),
+                42,
+            ),
+            Err(expected)
+        );
+    }
+}
+
+// Positive and negative: focus is dismissed by outside clicks and
+// deactivation, but stale popup notifications must not clear a newer popup.
+#[test]
+fn dashboard_dismisses_hints_and_ignores_stale_menu_notifications() {
+    let window = HiddenWindow::new(dashboard());
+    let focus = |popup| {
+        let app = app_from_window(window.0).unwrap();
+        app.hints.focused = Some(Card::Fans);
+        app.hints.open = Some(Card::Fans);
+        app.hints.popup = popup;
+    };
+    focus(Some(Area {
+        left: 20,
+        top: 90,
+        right: 60,
+        bottom: 130,
+    }));
+    window.send(WM_LBUTTONDOWN, 0, 30 | (110 << 16));
+    assert_eq!(
+        app_from_window(window.0).unwrap().hints.open,
+        Some(Card::Fans)
+    );
+    window.send(WM_LBUTTONDOWN, 0, 80 | (110 << 16));
+    assert_eq!(app_from_window(window.0).unwrap().hints.focused, None);
+    focus(None);
+    window.send(WM_ACTIVATE, WA_INACTIVE as WPARAM, 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+    focus(None);
+    window.send(WM_CANCELMODE, 0, 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+
+    // The notification compares popup identity without using the popup handle.
+    let app = app_from_window(window.0).unwrap();
+    app.menu_popup = window.0;
+    app.open_menu = Some(BarMenu::About);
+    window.send(WM_MENU_CLOSED, 0, 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::About)
+    );
+    window.send(WM_MENU_CLOSED, 0, window.0 as LPARAM);
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+}
+
+// Positive and negative: identical or offscreen live updates do not schedule
+// a paint, while visible live updates and structural changes do.
+#[test]
+fn sampling_invalidates_only_when_a_change_can_be_seen() {
+    let mut app = dashboard();
+    let mut update = |visible, cpu_mhz, warnings| {
+        app.accept_sample(
+            Sample {
+                snapshot: Snapshot {
+                    cpu_mhz: Some(cpu_mhz),
+                    warnings,
+                    ..Snapshot::default()
+                },
+                process: None,
+            },
+            |_| visible,
+        )
+    };
+    assert!(!update(false, 1000, vec![]));
+    assert!(update(true, 2000, vec![]));
+    assert!(!update(true, 2000, vec![]));
+    assert!(update(false, 2000, vec!["Fixture warning".into()]));
+    assert_eq!(app.snapshot.cpu_mhz, Some(2000));
+}

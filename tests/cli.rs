@@ -8,6 +8,7 @@ fn run(args: &[&str]) -> std::process::Output {
     Command::new(CLI).args(args).output().expect("cli starts")
 }
 
+// Positive tests
 #[test]
 fn text_report_has_the_expected_sections() {
     let output = run(&[]);
@@ -76,6 +77,7 @@ fn help_and_version_exit_successfully() {
     }
 }
 
+// Negative tests
 #[test]
 fn unknown_option_fails_with_usage_code() {
     let output = run(&["--bogus"]);

@@ -4,12 +4,14 @@ fn pair(instance: &str, raw: f64) -> (String, f64) {
     (instance.to_string(), raw)
 }
 
+// Positive tests
 #[test]
 fn converts_tenths_of_kelvin_to_celsius() {
     let celsius = celsius_from_decikelvin(3278.0).expect("plausible reading");
     assert!((celsius - 54.65).abs() < 1e-9);
 }
 
+// Negative tests
 #[test]
 fn rejects_zero_sentinel_and_implausible_values() {
     assert_eq!(celsius_from_decikelvin(0.0), None);
@@ -18,6 +20,7 @@ fn rejects_zero_sentinel_and_implausible_values() {
     assert_eq!(celsius_from_decikelvin(f64::NAN), None);
 }
 
+// Positive tests
 #[test]
 fn accepts_the_plausible_range_edges() {
     assert!(celsius_from_decikelvin((MIN_PLAUSIBLE_C + 273.15) * 10.0 + 0.1).is_some());
