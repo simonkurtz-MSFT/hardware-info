@@ -414,8 +414,6 @@ pub fn run() -> i32 {
         tray_icon: null_mut(),
         taskbar_created: 0,
     });
-    let app_ptr = Box::into_raw(app);
-
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
@@ -441,85 +439,11 @@ pub fn run() -> i32 {
         return 1;
     }
 
-    // SAFETY: the class is registered; `app_ptr` stays valid until WM_NCDESTROY.
-    let hwnd = unsafe {
-        CreateWindowExW(
-            0,
-            class_name.as_ptr(),
-            title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            START_WIDTH,
-            START_HEIGHT,
-            null_mut(),
-            null_mut(),
-            instance,
-            app_ptr.cast(),
-        )
-    };
+    let hwnd = create_dashboard(&class_name, &title, instance, app);
     if hwnd.is_null() {
         return 1;
     }
-
-    // SAFETY: nothing else touches the App yet, and the shared borrow ends
-    // before any call that could re-enter the window procedure.
-    let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
-    // SAFETY: as above; the window procedure is not running.
-    unsafe { (*app_ptr).content_height = content };
-    // SAFETY: as above.
-    unsafe { (*app_ptr).taskbar_created = tray::taskbar_created_message(hwnd) };
-    // SAFETY: repositions a live, still hidden window owned by this thread.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            null_mut(),
-            x,
-            y,
-            width,
-            height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        )
-    };
-    // The first pass moves the hidden window to its saved monitor. Windows
-    // reports that monitor's DPI synchronously; the second pass then fits the
-    // saved logical size using the actual target DPI rather than the primary's.
-    // SAFETY: the window procedure is not running yet, so the App is exclusive.
-    if unsafe { (*app_ptr).saved_placement.is_some() } {
-        // SAFETY: the window procedure is not running and the App is exclusive.
-        let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
-        // SAFETY: the App pointer remains exclusively accessible on this thread.
-        unsafe { (*app_ptr).content_height = content };
-        // SAFETY: the hidden window is live and remains owned by this thread.
-        unsafe {
-            SetWindowPos(
-                hwnd,
-                null_mut(),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        };
-    }
-    // The initial SetWindowPos can move the hidden window to a monitor with a
-    // different DPI, causing WM_DPICHANGED to update the App before showing.
-    // Re-measure using the final client width and scale.
-    let mut client = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `hwnd` is live and `client` is a valid out-pointer.
-    if unsafe { GetClientRect(hwnd, &mut client) } != 0 {
-        // SAFETY: the window procedure is not running yet, so the App pointer
-        // remains exclusively accessible on this thread.
-        unsafe {
-            (*app_ptr).content_height = measure_content(&*app_ptr, client.right - client.left)
-        };
-    }
+    place_dashboard(hwnd);
     apply_title_bar_theme(hwnd, dark);
 
     let hwnd_value = hwnd as usize;
@@ -528,10 +452,10 @@ pub fn run() -> i32 {
         .name("sampler".into())
         .stack_size(256 * 1024)
         .spawn(move || sampling_loop(hwnd_value, &worker_shared, logical_processors));
-    if let Ok(handle) = spawned {
-        // SAFETY: the window procedure only runs on this thread, from the
-        // message loop below, so nothing else touches the App right now.
-        unsafe { (*app_ptr).worker = Some(handle.thread().clone()) };
+    if let Ok(handle) = spawned
+        && let Some(app) = app_from_window(hwnd)
+    {
+        app.worker = Some(handle.thread().clone());
     }
 
     match startup_action {
@@ -573,9 +497,82 @@ pub fn run() -> i32 {
     message.wParam as i32
 }
 
+fn create_dashboard(
+    class_name: &[u16],
+    title: &[u16],
+    instance: windows_sys::Win32::Foundation::HINSTANCE,
+    app: Box<App>,
+) -> HWND {
+    let mut state = Some(app);
+    // SAFETY: callers supply terminated strings. The registered procedure
+    // takes the App from the slot in WM_NCCREATE; the slot lives through the call.
+    unsafe {
+        CreateWindowExW(
+            0,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            START_WIDTH,
+            START_HEIGHT,
+            null_mut(),
+            null_mut(),
+            instance,
+            (&raw mut state).cast(),
+        )
+    }
+}
+
+fn place_dashboard(hwnd: HWND) {
+    let taskbar_created = tray::taskbar_created_message(hwnd);
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    app.taskbar_created = taskbar_created;
+    // The first move can change DPI synchronously. Fit the saved size again
+    // using the target monitor's DPI, without holding App across either move.
+    let passes = if app.saved_placement.is_some() { 2 } else { 1 };
+    for _ in 0..passes {
+        let Some(app) = app_from_window(hwnd) else {
+            return;
+        };
+        let (x, y, width, height, content) = initial_placement(app);
+        app.content_height = content;
+        // SAFETY: repositions the live window on its creating thread.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+    let mut client = RECT::default();
+    // SAFETY: the window is live and `client` is writable.
+    if unsafe { GetClientRect(hwnd, &mut client) } != 0
+        && let Some(app) = app_from_window(hwnd)
+    {
+        app.content_height = measure_content(app, client.right - client.left);
+    }
+}
+
 fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
     // Created here because the sensor handles must stay on one thread.
     let mut sampler = Sampler::new();
+    sample_on_worker(hwnd, shared, logical_processors, || sampler.sample());
+}
+
+fn sample_on_worker(
+    hwnd: usize,
+    shared: &Shared,
+    logical_processors: u32,
+    mut sample: impl FnMut() -> Snapshot,
+) {
     let mut meter = ProcessMeter::new(logical_processors);
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
@@ -584,7 +581,7 @@ fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
             meter.reset();
             continue;
         }
-        let snapshot = sampler.sample();
+        let snapshot = sample();
         let process = meter.read();
         *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(Sample { snapshot, process });
@@ -1504,8 +1501,13 @@ unsafe extern "system" fn window_proc(
     if message == WM_NCCREATE {
         // SAFETY: for WM_NCCREATE, lparam points to a CREATESTRUCTW.
         let create = unsafe { &*(lparam as *const CREATESTRUCTW) };
-        // SAFETY: stores the App pointer passed to CreateWindowExW.
-        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
+        // SAFETY: create_dashboard keeps this slot live for the synchronous callback.
+        let state = unsafe { &mut *create.lpCreateParams.cast::<Option<Box<App>>>() };
+        let Some(app) = state.take() else {
+            return 0;
+        };
+        // SAFETY: WM_NCDESTROY reclaims the stored box.
+        unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(app) as isize) };
         if let Some(app) = app_from_window(hwnd) {
             // SAFETY: plain query on the window being created.
             app.dpi = unsafe { GetDpiForWindow(hwnd) };
@@ -1745,6 +1747,9 @@ unsafe extern "system" fn window_proc(
         }
         WM_DPICHANGED => {
             menu_window::close(app.menu_popup);
+            let Some(app) = app_from_window(hwnd) else {
+                return 0;
+            };
             app.dpi = (wparam & 0xFFFF) as u32;
             app.rebuild_resources();
             // SAFETY: for this message, lparam points to the suggested RECT.
@@ -1760,6 +1765,9 @@ unsafe extern "system" fn window_proc(
                     suggested.bottom - suggested.top,
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 )
+            };
+            let Some(app) = app_from_window(hwnd) else {
+                return 0;
             };
             let mut client = RECT {
                 left: 0,

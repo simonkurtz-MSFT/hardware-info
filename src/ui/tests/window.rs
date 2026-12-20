@@ -3,7 +3,7 @@ use crate::settings::{RefreshInterval, Theme};
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Fan, MemoryUse, Temperature};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WS_POPUP,
+    DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
 };
 
 fn dashboard() -> App {
@@ -228,27 +228,25 @@ impl HiddenWindow {
         };
         // SAFETY: initialized class and terminated class name outlive registration.
         assert_ne!(unsafe { RegisterClassExW(&class) }, 0);
-        let app = Box::into_raw(Box::new(app));
-        // SAFETY: the registered procedure takes the App in WM_NCCREATE and drops it
-        // in WM_NCDESTROY. The window stays hidden and belongs to this test thread.
-        let hwnd = unsafe {
-            CreateWindowExW(
-                0,
-                name.as_ptr(),
-                null(),
-                WS_POPUP | WS_VSCROLL,
-                0,
-                0,
-                480,
-                320,
-                null_mut(),
-                null_mut(),
-                instance,
-                app.cast(),
-            )
-        };
+        let hwnd = create_dashboard(&name, &wide(""), instance, Box::new(app));
         assert!(!hwnd.is_null(), "could not create hidden dashboard");
-        Self(hwnd)
+        let window = Self(hwnd);
+        assert_ne!(
+            // SAFETY: resize only this hidden window on its creating thread.
+            unsafe {
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    0,
+                    0,
+                    500,
+                    360,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+            },
+            0
+        );
+        window
     }
 
     fn send(&self, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -478,4 +476,117 @@ fn placement_warning_is_deferred_until_show_and_posted_once() {
     assert_eq!((warning.wParam, warning.lParam), (5, 1));
     window.send(WM_SHOWWINDOW, 1, 0);
     assert!(window.take_message(WM_PLACEMENT_ERROR).is_none());
+}
+
+// Positive and negative: startup placement uses the actual hidden window
+// without writing preferences, and creation failure drops the unclaimed state.
+#[test]
+fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
+    let mut app = dashboard();
+    let work = monitor_work_areas().expect("Windows work areas");
+    app.saved_placement = Some(SavedPlacement {
+        bounds: Bounds {
+            x: work[0].left,
+            y: work[0].top,
+            width: 640,
+            height: 480,
+        },
+        dpi: 96,
+    });
+    let window = HiddenWindow::new(app);
+    place_dashboard(window.0);
+    let mut outer = RECT::default();
+    let mut client = RECT::default();
+    // SAFETY: the window is live on this thread and both outputs are writable.
+    unsafe {
+        assert_ne!(GetWindowRect(window.0, &mut outer), 0);
+        assert_ne!(GetClientRect(window.0, &mut client), 0);
+        assert_eq!(IsWindowVisible(window.0), 0);
+    }
+    let app = app_from_window(window.0).unwrap();
+    let saved = app.saved_placement.unwrap();
+    let area = placement::nearest_work_area(saved.bounds, &work).unwrap();
+    assert!(outer.left >= area.left && outer.top >= area.top);
+    assert!(outer.right <= area.right && outer.bottom <= area.bottom);
+    assert_eq!(app.content_height, measure_content(app, client.right));
+
+    let app = dashboard();
+    let shared = Arc::downgrade(&app.shared);
+    assert!(
+        create_dashboard(
+            &wide("NoSuchHardwareInfoTestWindowClass"),
+            &wide(""),
+            null_mut(),
+            Box::new(app),
+        )
+        .is_null()
+    );
+    assert!(shared.upgrade().is_none());
+}
+
+// Positive and negative: minimizing prevents samples until the worker wakes,
+// and a resumed worker publishes the injected snapshot to the window.
+#[test]
+fn sampler_worker_publishes_only_after_resume() {
+    let app = dashboard();
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    window.send(WM_SIZE, SIZE_MINIMIZED as WPARAM, 0);
+    let (send, receive) = std::sync::mpsc::channel();
+    let worker_shared = Arc::clone(&shared);
+    let hwnd = window.0 as usize;
+    let worker = thread::spawn(move || {
+        assert!(worker_shared.paused.load(Ordering::Relaxed));
+        send.send(()).unwrap();
+        sample_on_worker(hwnd, &worker_shared, 1, || {
+            worker_shared.stop.store(true, Ordering::Relaxed);
+            thread::current().unpark();
+            Snapshot {
+                cpu_mhz: Some(2400),
+                ..Snapshot::default()
+            }
+        });
+    });
+    let ready = receive.recv_timeout(Duration::from_secs(5));
+    let before = shared.latest.lock().unwrap().is_some();
+    window.send(WM_SIZE, 0, 0);
+    worker.thread().unpark();
+    worker.join().unwrap();
+    ready.expect("sampling worker started");
+    assert!(!before);
+    assert!(window.take_message(WM_APP_SAMPLE).is_some());
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().snapshot.cpu_mhz,
+        Some(2400)
+    );
+}
+
+// Positive: Windows applies the proposed DPI bounds and the dashboard
+// remeasures its contents using the resulting client width.
+#[test]
+fn dpi_change_updates_resources_and_remeasures_the_dashboard() {
+    let window = HiddenWindow::new(dashboard());
+    let suggested = RECT {
+        right: 640,
+        bottom: 480,
+        ..RECT::default()
+    };
+    // SAFETY: the synchronous message borrows the live rectangle on this
+    // thread, the same way Windows passes the recommended bounds.
+    unsafe {
+        SendMessageW(
+            window.0,
+            WM_DPICHANGED,
+            144 | (144 << 16),
+            std::ptr::from_ref(&suggested) as LPARAM,
+        )
+    };
+    let mut client = RECT::default();
+    // SAFETY: the window is live on this thread and client is writable.
+    assert_ne!(unsafe { GetClientRect(window.0, &mut client) }, 0);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.dpi, 144);
+    assert!(app.content_height > 0);
+    assert_eq!(app.content_height, measure_content(app, client.right));
 }

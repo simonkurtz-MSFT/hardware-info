@@ -119,20 +119,22 @@ the platform-gated source compiled for that target; zero-coverage Win32 FFI
 files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
-The Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` is 4,484/5,850 lines (76.65%), 510/597 functions (85.43%),
-and 611/1,094 branches (55.85%). The previous baseline before native UI
-tests was 49.84% lines and 36.56% branches. The current floors are 76% lines
-and 55% branches; functions are reported but not gated. Exact integer
+The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
+`nightly-2026-12-20` is 4,613/5,868 lines (78.61%), 515/601 functions (85.69%),
+and 629/1,108 branches (56.77%). The previous baseline before native UI
+tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
+the runner does not have the same hardware. The enforced floors are 75% lines
+and 54% branches; functions are reported but not gated. Exact integer
 comparisons prevent a below-floor result from passing due to display rounding.
 Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 
 The target is at least 90% for both lines and branches, with no production
 exclusions. The default suite exercises native window and menu procedures in
-hidden windows, rendering with synthetic readings, isolated settings, and
-the meter for the test process. Most remaining uncovered branches are in
-`src/ui/window.rs`. Prioritize fixture-driven startup and Win32 failure paths
-there, then test Explorer tray integration, elevated handoff, and device
+hidden windows, rendering with synthetic readings, startup placement,
+worker pause and resume, isolated settings, and the meter for the test
+process. Most remaining uncovered branches are in `src/ui/window.rs`.
+Prioritize fixture-driven Win32 failure paths there, then test Explorer
+tray integration, elevated handoff, and device
 failures in controlled Windows environments. Raise each floor after measuring
 it over the full source inventory. Coverage is not proof of correctness.
 
