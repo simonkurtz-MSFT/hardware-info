@@ -48,14 +48,18 @@ impl ProcessorClock {
     /// [`ProcessorClock::read`] after a long pause is the first that can
     /// succeed.
     pub fn open() -> Option<Self> {
+        Self::open_with(add_counter)
+    }
+
+    fn open_with(add: fn(PDH_HQUERY, &str) -> Option<PDH_HCOUNTER>) -> Option<Self> {
         let mut query: PDH_HQUERY = null_mut();
         // SAFETY: a null data source selects the local machine; `query` is a
         // valid out-pointer.
         if unsafe { PdhOpenQueryW(null(), 0, &mut query) } != PDH_SUCCESS {
             return None;
         }
-        let frequency = add_counter(query, FREQUENCY_PATH);
-        let performance = add_counter(query, PERFORMANCE_PATH);
+        let frequency = add(query, FREQUENCY_PATH);
+        let performance = add(query, PERFORMANCE_PATH);
         let (Some(frequency), Some(performance)) = (frequency, performance) else {
             // SAFETY: `query` was opened above and is not used again.
             unsafe { PdhCloseQuery(query) };
@@ -74,12 +78,24 @@ impl ProcessorClock {
     /// The current speed in MHz, or `None` while the counters have no
     /// valid pair of samples yet.
     pub fn read(&mut self) -> Option<u32> {
-        // SAFETY: `self.query` is a live query handle.
-        if unsafe { PdhCollectQueryData(self.query) } != PDH_SUCCESS {
+        self.read_with(collect, &value)
+    }
+
+    fn read_with(
+        &self,
+        collect: fn(PDH_HQUERY) -> u32,
+        value: &dyn Fn(PDH_HCOUNTER) -> Option<f64>,
+    ) -> Option<u32> {
+        if collect(self.query) != PDH_SUCCESS {
             return None;
         }
         effective_mhz(value(self.frequency)?, value(self.performance)?)
     }
+}
+
+fn collect(query: PDH_HQUERY) -> u32 {
+    // SAFETY: the clock holds the live query handle.
+    unsafe { PdhCollectQueryData(query) }
 }
 
 impl Drop for ProcessorClock {
@@ -110,15 +126,20 @@ fn value(counter: PDH_HCOUNTER) -> Option<f64> {
             &mut formatted,
         )
     };
-    if status != PDH_SUCCESS
-        || (formatted.CStatus != PDH_CSTATUS_VALID_DATA
-            && formatted.CStatus != PDH_CSTATUS_NEW_DATA)
-    {
+    if !valid_value(status, formatted.CStatus) {
         return None;
     }
     // SAFETY: PDH_FMT_DOUBLE was requested, so `doubleValue` is the active
     // union member.
     Some(unsafe { formatted.Anonymous.doubleValue })
+}
+
+fn valid_value(status: u32, counter_status: u32) -> bool {
+    status == PDH_SUCCESS
+        && matches!(
+            counter_status,
+            PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
+        )
 }
 
 /// Physical memory in use right now.
