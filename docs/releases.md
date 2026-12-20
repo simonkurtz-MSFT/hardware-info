@@ -30,8 +30,8 @@ the Copilot client and its access to the agent profile.
    decide whether those notes are complete.
 2. Merge the reviewed preparation into `main`. Run the checks in
    [development.md](development.md), and run `cargo test --locked` on native
-   ARM64 hardware before release when available. The hosted ARM64 job only
-   cross-lints and cross-builds.
+   ARM64 hardware before release when available. CI only cross-lints ARM64;
+   the release packaging job cross-builds it.
 3. After approval, identify and verify the exact commit on `main`, confirm that
    the version tag and release do not already exist, then create and push the
    tag. For example, substituting the approved commit and version:
@@ -61,6 +61,9 @@ The tag must resolve to the checked-out commit in `main` history and match
 both Cargo version records. The workflow reuses CI for that commit, builds both
 architectures, checks executable architecture and version metadata, and
 smoke-tests the unpacked x64 CLI. The ARM64 archive is inspected but not run.
+Pull request CI does not build distributable release executables, and a merge
+to `main` does not start CI or release packaging. Tests can still compile test
+executables.
 
 The assets are `hardware-info-<version>-windows-x64.zip`,
 `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive
