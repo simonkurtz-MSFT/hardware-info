@@ -28,12 +28,11 @@ fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
 fn processor_cards_stay_in_order_before_memory() {
     for width in [400, 900] {
         let mut columns = Columns::new(width, 0, |v| v);
-        let heading = columns.place(Card::Processor, 26);
         let cpu = columns.place(Card::Processor, 100);
         let gpu = columns.place(Card::Graphics, 100);
         let npu = columns.place(Card::NeuralProcessing, 100);
         let memory = columns.place(Card::Memory, 100);
-        assert!(heading.bottom < cpu.top);
+        assert_eq!(cpu.top, 0);
         assert!(cpu.bottom < gpu.top);
         assert!(gpu.bottom < npu.top);
         assert!(npu.bottom < memory.top);

@@ -146,9 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Grouped the CPU, GPU and NPU cards together under **Processors**, spelling
-  out their full names. Show firmware-name-grouped GPU/NPU thermal zones as
-  non-device-specific readings, and explicitly mark clocks, utilization,
+- Grouped the CPU, GPU and NPU cards together, spelling out their full names
+  and using concise labels for unavailable readings. Show firmware-name-grouped
+  GPU/NPU thermal zones as non-device-specific readings, and explicitly mark clocks, utilization,
   memory, power and per-device fans as unavailable from supported sources.
   Windows-reported device descriptions and driver providers are now included
   in the cards and additional JSON detail fields. Adapter names and details

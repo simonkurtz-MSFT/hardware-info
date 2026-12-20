@@ -274,7 +274,8 @@ fn accelerator_sections_do_not_attribute_firmware_zones_or_fans_to_a_device() {
         .unwrap();
     assert!(gpu.contains("GFXZ: 50.0 \u{b0}C (not per-device)"));
     assert!(!gpu.contains("TZ01"));
-    assert!(gpu.contains("not attributed to this device"));
+    assert!(gpu.contains("not attributed"));
+    assert!(gpu.contains("not collected"));
     assert!(text.contains("Compute accelerator; NPU not confirmed"));
 }
 

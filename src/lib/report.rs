@@ -527,15 +527,15 @@ pub fn accelerator_monitor_rows(
     format_temperature: impl Fn(Option<f64>) -> String,
 ) -> Vec<Row> {
     let mut rows = vec![
-        Row::missing("Clock", "unavailable from supported sources"),
-        Row::missing("Utilization", "unavailable from supported sources"),
-        Row::missing("Memory", "unavailable from supported sources"),
-        Row::missing("Power", "unavailable from supported sources"),
-        Row::missing("Fan speed", "not attributed to this device"),
+        Row::missing("Clock", "not collected"),
+        Row::missing("Utilization", "not collected"),
+        Row::missing("Memory", "not collected"),
+        Row::missing("Power", "not collected"),
+        Row::missing("Fan speed", "not attributed"),
     ];
     let mut zones = snapshot.in_group(group).peekable();
     if zones.peek().is_none() {
-        rows.push(Row::missing("Firmware zone", "none identified by name"));
+        rows.push(Row::missing("Firmware zone", "not found"));
     } else {
         rows.extend(zones.map(|zone| {
             let value = format!(

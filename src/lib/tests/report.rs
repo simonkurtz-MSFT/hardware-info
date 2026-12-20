@@ -458,8 +458,11 @@ fn accelerator_monitor_shows_only_firmware_named_zones_without_assigning_devices
     );
     assert!(
         gpu.iter()
-            .any(|row| row.label == "Fan speed" && row.missing)
+            .any(|row| row.label == "Fan speed" && row.missing && row.value == "not attributed")
     );
+    for label in ["Clock", "Utilization", "Memory", "Power"] {
+        assert_eq!(values(&gpu, label), ["not collected"]);
+    }
     let npu = accelerator_monitor_rows(&snapshot, Group::Npu, |_| "n/a".into());
     assert_eq!(
         values(&npu, "Firmware zone"),
@@ -472,7 +475,7 @@ fn accelerator_monitor_shows_only_firmware_named_zones_without_assigning_devices
             .missing
     );
     let empty = accelerator_monitor_rows(&Snapshot::default(), Group::Gpu, |_| unreachable!());
-    assert_eq!(values(&empty, "Firmware zone"), ["none identified by name"]);
+    assert_eq!(values(&empty, "Firmware zone"), ["not found"]);
 }
 
 #[test]

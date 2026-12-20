@@ -1880,20 +1880,6 @@ fn rect(area: Area) -> RECT {
 }
 
 impl Dashboard<'_> {
-    fn section_heading(&mut self, card: Card, text: &str) {
-        let s = |v| scale(v, self.dpi);
-        let mut bounds = rect(self.columns.place(card, s(26)));
-        bounds.left += s(16);
-        bounds.right -= s(16);
-        self.painter.text(
-            self.resources.heading,
-            self.palette.text,
-            text,
-            &mut bounds,
-            SINGLE_LINE,
-        );
-    }
-
     fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
         let s = |v| scale(v, self.dpi);
         let (p, r, colors) = (self.painter, self.resources, self.palette);
@@ -2267,7 +2253,6 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         }
     }
 
-    board.section_heading(Card::Processor, "Processors");
     let mut graphics = gpu_rows(&app.info);
     if !app.info.gpus.is_empty() || !app.info.gpu_details.is_empty() {
         graphics.extend(accelerator_monitor_rows(
