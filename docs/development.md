@@ -120,8 +120,8 @@ files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
 The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` is 4,655/5,892 lines (79.01%), 525/613 functions (85.64%),
-and 636/1,110 branches (57.30%). The previous baseline before native UI
+`nightly-2026-12-20` is 4,731/5,947 lines (79.55%), 533/629 functions (84.74%),
+and 653/1,110 branches (58.83%). The previous baseline before native UI
 tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
 the runner does not have the same hardware. The enforced floors are 75% lines
 and 54% branches; functions are reported but not gated. Exact integer
@@ -132,8 +132,9 @@ The target is at least 90% for both lines and branches, with no production
 exclusions. The default suite exercises native window and menu procedures in
 hidden windows, rendering with synthetic readings, startup placement,
 worker pause and resume, isolated settings, and the meter for the test
-process. It also tests tray icon registration rollback and thermal counter
-fallback and buffer errors without Explorer or sensor hardware. Most
+process. It also tests startup privilege decisions, native message-loop
+shutdown, and handoff polling with simulated child state. Tray icon rollback
+and thermal query error tests need neither Explorer nor sensor hardware. Most
 remaining uncovered branches are in `src/ui/window.rs`.
 Prioritize fixture-driven Win32 failure paths there, then test Explorer
 tray integration, elevated handoff, and device

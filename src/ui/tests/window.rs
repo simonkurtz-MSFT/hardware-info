@@ -265,8 +265,10 @@ impl HiddenWindow {
 
 impl Drop for HiddenWindow {
     fn drop(&mut self) {
-        // SAFETY: the fixture owns this window and is on its creating thread.
-        unsafe { DestroyWindow(self.0) };
+        if is_window(self.0) {
+            // SAFETY: the fixture owns this window and is on its creating thread.
+            unsafe { DestroyWindow(self.0) };
+        }
     }
 }
 
@@ -589,4 +591,173 @@ fn dpi_change_updates_resources_and_remeasures_the_dashboard() {
     assert_eq!(app.dpi, 144);
     assert!(app.content_height > 0);
     assert_eq!(app.content_height, measure_content(app, client.right));
+}
+
+// Positive and negative: only a recognized handoff with the verified
+// requested privilege can replace stored preferences at startup.
+#[test]
+fn startup_uses_handoff_settings_only_for_a_matching_child() {
+    let stored = Settings::default();
+    let replacement = Settings {
+        run_as: RunAs::StandardUser,
+        theme: Theme::Dark,
+        ..stored
+    };
+    let argument = OsString::from(handoff::arguments(HandoffRequest {
+        settings: replacement,
+        reset: false,
+    }));
+    let arguments = [argument.clone()];
+    assert_eq!(
+        startup_settings(&arguments, stored, Some(false)),
+        Some((replacement, StartupAction::WaitForHiddenCommit))
+    );
+    for elevated in [Some(true), None] {
+        assert_eq!(startup_settings(&arguments, stored, elevated), None);
+    }
+    for ordinary in [
+        vec![],
+        vec![OsString::from("--unrecognized")],
+        vec![argument, OsString::from("--extra")],
+    ] {
+        for (elevated, action) in [
+            (Some(true), StartupAction::Show),
+            (Some(false), StartupAction::StartHiddenHandoff),
+            (None, StartupAction::ShowWithPrivilegeError),
+        ] {
+            assert_eq!(
+                startup_settings(&ordinary, stored, elevated),
+                Some((stored, action))
+            );
+        }
+    }
+}
+
+// Positive: dispatch a real close message to a hidden dashboard and let
+// WM_DESTROY stop the sampler and end the thread's message loop.
+#[test]
+fn native_message_loop_dispatches_close_and_stops_sampling() {
+    let app = dashboard();
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    // SAFETY: the window is live on this thread and WM_CLOSE has no pointers.
+    assert_ne!(unsafe { PostMessageW(window.0, WM_CLOSE, 0, 0) }, 0);
+    assert_eq!(message_loop(), 0);
+    assert!(!is_window(window.0));
+    assert!(shared.stop.load(Ordering::Relaxed));
+}
+
+// Positive and negative: wait for a verified window, never retry terminal
+// failures, and never sleep once the deadline has expired.
+#[test]
+fn handoff_polling_distinguishes_pending_ready_timeout_and_failure() {
+    let attempts = Cell::new(0);
+    let waits = Cell::new(0);
+    let result = poll_handoff(
+        || {
+            attempts.set(attempts.get() + 1);
+            Ok((attempts.get() == 3).then_some(42))
+        },
+        || false,
+        || waits.set(waits.get() + 1),
+        HandoffError::TimedOut,
+    );
+    assert_eq!(result, Ok(42));
+    assert_eq!(waits.get(), 2);
+    assert_eq!(
+        poll_handoff::<()>(
+            || Ok(None),
+            || true,
+            || panic!("deadline has passed"),
+            HandoffError::CommitTimedOut,
+        ),
+        Err(HandoffError::CommitTimedOut),
+    );
+    assert_eq!(
+        poll_handoff::<()>(
+            || Err(HandoffError::ChildExited),
+            || panic!("terminal error must not be retried"),
+            || panic!("terminal error must not be retried"),
+            HandoffError::TimedOut,
+        ),
+        Err(HandoffError::ChildExited),
+    );
+}
+
+#[test]
+fn handoff_readiness_never_looks_for_an_unverified_child_window() {
+    for (cancelled, running, elevated, expected) in [
+        (true, Ok(true), Some(false), HandoffError::Cancelled),
+        (false, Ok(false), Some(false), HandoffError::ChildExited),
+        (
+            false,
+            Err(5),
+            Some(false),
+            HandoffError::ProcessCheckFailed(5),
+        ),
+        (false, Ok(true), None, HandoffError::PrivilegeMismatch),
+        (false, Ok(true), Some(true), HandoffError::PrivilegeMismatch),
+    ] {
+        assert_eq!(
+            ready_window::<()>(
+                RunAs::StandardUser,
+                || cancelled,
+                || {
+                    assert!(!cancelled);
+                    running
+                },
+                || {
+                    assert_eq!(running, Ok(true));
+                    elevated
+                },
+                || panic!("window discovery requires a verified child"),
+            ),
+            Err(expected),
+        );
+    }
+
+    for window in [None, Some(42)] {
+        assert_eq!(
+            ready_window(
+                RunAs::StandardUser,
+                || false,
+                || Ok(true),
+                || Some(false),
+                || window,
+            ),
+            Ok(window)
+        );
+    }
+}
+
+#[test]
+fn handoff_commit_requires_a_visible_window_from_the_verified_process() {
+    for (owner, expected) in [
+        (None, Ok(None)),
+        (Some(42), Ok(Some(()))),
+        (Some(9), Err(HandoffError::ChildWindowMismatch)),
+    ] {
+        assert_eq!(
+            committed_window(|| Ok(true), || true, || owner, 42),
+            expected
+        );
+    }
+    for (running, exists, expected) in [
+        (Ok(false), true, HandoffError::ChildExitedDuringCommit),
+        (Err(5), true, HandoffError::ProcessCheckFailed(5)),
+        (Ok(true), false, HandoffError::ChildWindowLost),
+    ] {
+        assert_eq!(
+            committed_window(
+                || running,
+                || {
+                    assert_eq!(running, Ok(true));
+                    exists
+                },
+                || panic!("only a live child window can be inspected"),
+                42,
+            ),
+            Err(expected)
+        );
+    }
 }

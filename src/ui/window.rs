@@ -4,6 +4,7 @@
 #![allow(unsafe_code)]
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -355,19 +356,11 @@ pub fn run() -> i32 {
             Err(error) => (None, Some(error)),
         };
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    let handoff_request = (arguments.len() == 1)
-        .then(|| arguments[0].to_str().and_then(handoff::parse_argument))
-        .flatten();
-    let handoff_child = handoff_request.is_some();
-    let settings = handoff_request.map_or(stored_settings, |request| request.settings);
-    if handoff_child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
+    let Some((settings, startup_action)) = startup_settings(&arguments, stored_settings, elevated)
+    else {
         return 1;
-    }
-    let startup_action = StartupAction::from_transition(transition_decision(
-        settings.run_as,
-        elevated,
-        handoff_child,
-    ));
+    };
+    let handoff_child = startup_action == StartupAction::WaitForHiddenCommit;
     if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
     }
@@ -397,7 +390,7 @@ pub fn run() -> i32 {
         handoff_child,
         startup_action,
         handoff_pending: false,
-        handoff_target: handoff_request.map(|request| request.settings.run_as),
+        handoff_target: handoff_child.then_some(settings.run_as),
         handoff_cancelled: Arc::new(AtomicBool::new(false)),
         handoff_committed: Arc::new(AtomicBool::new(false)),
         dark,
@@ -484,17 +477,47 @@ pub fn run() -> i32 {
         }
     }
 
+    message_loop()
+}
+
+fn startup_settings(
+    arguments: &[OsString],
+    stored: Settings,
+    elevated: Option<bool>,
+) -> Option<(Settings, StartupAction)> {
+    let request = match arguments {
+        [argument] => argument.to_str().and_then(handoff::parse_argument),
+        _ => None,
+    };
+    let settings = request.map_or(stored, |request| request.settings);
+    let child = request.is_some();
+    if child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
+        return None;
+    }
+    let action =
+        StartupAction::from_transition(transition_decision(settings.run_as, elevated, child));
+    Some((settings, action))
+}
+
+fn message_loop() -> i32 {
     // SAFETY: MSG is plain data; GetMessageW fills it.
     let mut message: MSG = unsafe { zeroed() };
-    // SAFETY: standard message loop on the thread that created the window.
-    while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
+    loop {
+        // SAFETY: standard message loop on the thread that created the window.
+        match unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } {
+            -1 => {
+                show_startup_error("Windows could not read the Hardware Info message queue.");
+                return 1;
+            }
+            0 => return message.wParam as i32,
+            _ => {}
+        }
         // SAFETY: `message` was just filled by GetMessageW.
         unsafe {
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
     }
-    message.wParam as i32
 }
 
 fn create_dashboard(
@@ -928,6 +951,62 @@ struct WindowsHandoff {
     cancelled: Arc<AtomicBool>,
 }
 
+fn poll_handoff<T>(
+    mut check: impl FnMut() -> Result<Option<T>, HandoffError>,
+    mut expired: impl FnMut() -> bool,
+    mut wait: impl FnMut(),
+    timeout_error: HandoffError,
+) -> Result<T, HandoffError> {
+    loop {
+        if let Some(result) = check()? {
+            return Ok(result);
+        }
+        if expired() {
+            return Err(timeout_error);
+        }
+        wait();
+    }
+}
+
+fn ready_window<T>(
+    target: RunAs,
+    cancelled: impl FnOnce() -> bool,
+    running: impl FnOnce() -> Result<bool, u32>,
+    elevated: impl FnOnce() -> Option<bool>,
+    find: impl FnOnce() -> Option<T>,
+) -> Result<Option<T>, HandoffError> {
+    if cancelled() {
+        return Err(HandoffError::Cancelled);
+    }
+    if !running().map_err(HandoffError::ProcessCheckFailed)? {
+        return Err(HandoffError::ChildExited);
+    }
+    let active = elevated().ok_or(HandoffError::PrivilegeMismatch)?;
+    if !target.is_active(active) {
+        return Err(HandoffError::PrivilegeMismatch);
+    }
+    Ok(find())
+}
+
+fn committed_window(
+    running: impl FnOnce() -> Result<bool, u32>,
+    exists: impl FnOnce() -> bool,
+    visible_owner: impl FnOnce() -> Option<u32>,
+    expected_owner: u32,
+) -> Result<Option<()>, HandoffError> {
+    if !running().map_err(HandoffError::ProcessCheckFailed)? {
+        return Err(HandoffError::ChildExitedDuringCommit);
+    }
+    if !exists() {
+        return Err(HandoffError::ChildWindowLost);
+    }
+    match visible_owner() {
+        None => Ok(None),
+        Some(owner) if owner == expected_owner => Ok(Some(())),
+        Some(_) => Err(HandoffError::ChildWindowMismatch),
+    }
+}
+
 impl HandoffPlatform for WindowsHandoff {
     type Child = elevation::ChildProcess;
 
@@ -960,30 +1039,21 @@ impl HandoffPlatform for WindowsHandoff {
         if !child.is_own_executable() {
             return Err(HandoffError::PrivilegeMismatch);
         }
-        loop {
-            if self.cancelled.load(Ordering::Relaxed) || !is_window(self.owner as HWND) {
-                return Err(HandoffError::Cancelled);
-            }
-            if !child
-                .is_running()
-                .map_err(HandoffError::ProcessCheckFailed)?
-            {
-                return Err(HandoffError::ChildExited);
-            }
-            let active = child.is_elevated().ok_or(HandoffError::PrivilegeMismatch)?;
-            let expected = self.target == RunAs::Administrator;
-            if active != expected {
-                return Err(HandoffError::PrivilegeMismatch);
-            }
-            if let Some(window) = find_window_for_process(child.process_id()) {
-                self.child_window = window;
-                return Ok(());
-            }
-            if started.elapsed() >= timeout {
-                return Err(HandoffError::TimedOut);
-            }
-            thread::sleep(Duration::from_millis(40));
-        }
+        self.child_window = poll_handoff(
+            || {
+                ready_window(
+                    self.target,
+                    || self.cancelled.load(Ordering::Relaxed) || !is_window(self.owner as HWND),
+                    || child.is_running(),
+                    || child.is_elevated(),
+                    || find_window_for_process(child.process_id()),
+                )
+            },
+            || started.elapsed() >= timeout,
+            || thread::sleep(Duration::from_millis(40)),
+            HandoffError::TimedOut,
+        )?;
+        Ok(())
     }
 
     fn commit(
@@ -1018,30 +1088,28 @@ impl HandoffPlatform for WindowsHandoff {
         }
 
         let started = Instant::now();
-        loop {
-            if !child
-                .is_running()
-                .map_err(HandoffError::ProcessCheckFailed)?
-            {
-                return Err(HandoffError::ChildExitedDuringCommit);
-            }
-            if !is_window(self.child_window) {
-                return Err(HandoffError::ChildWindowLost);
-            }
-            // SAFETY: the child window was verified above and is still valid.
-            if unsafe { IsWindowVisible(self.child_window) } != 0 {
-                let mut process_id = 0;
-                // SAFETY: `self.child_window` is still valid.
-                unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
-                return (process_id == child.process_id())
-                    .then_some(())
-                    .ok_or(HandoffError::ChildWindowMismatch);
-            }
-            if started.elapsed() >= handoff::STARTUP_TIMEOUT {
-                return Err(HandoffError::CommitTimedOut);
-            }
-            thread::sleep(Duration::from_millis(40));
-        }
+        poll_handoff(
+            || {
+                committed_window(
+                    || child.is_running(),
+                    || is_window(self.child_window),
+                    || {
+                        // SAFETY: read-only query after checking the child window.
+                        if unsafe { IsWindowVisible(self.child_window) } == 0 {
+                            return None;
+                        }
+                        let mut process_id = 0;
+                        // SAFETY: `process_id` is writable for the call.
+                        unsafe { GetWindowThreadProcessId(self.child_window, &mut process_id) };
+                        Some(process_id)
+                    },
+                    child.process_id(),
+                )
+            },
+            || started.elapsed() >= handoff::STARTUP_TIMEOUT,
+            || thread::sleep(Duration::from_millis(40)),
+            HandoffError::CommitTimedOut,
+        )
     }
 
     fn abort(&mut self, child: Self::Child) -> AbortFailures {
