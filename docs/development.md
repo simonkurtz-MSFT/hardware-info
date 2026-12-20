@@ -38,10 +38,12 @@ tests, not named as test entrypoints or left for runner discovery.
 
 ## Local and CI commands
 
-The Windows x64 CI job runs formatting, Rust lint, Rust tests, and a release
-build. A separate Node.js job runs Markdown lint and the automation test. The
-ARM64 CI job cross-lints and cross-builds; it does not execute tests because a
-hosted ARM64 Windows runner is unavailable.
+CI runs on pull requests and is reused by the release workflow, not on pushes
+to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; its
+Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints
+but does not run tests because a hosted ARM64 Windows runner is unavailable.
+Tests may compile test executables; GitHub builds distributable release
+executables only in the tag-triggered release packaging job.
 
 ```powershell
 cargo fmt --all -- --check
@@ -49,10 +51,13 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 npx --yes markdownlint-cli2@0.24.2 --no-modules
 node --test tests/automation
-cargo build --release --locked
 cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
+cargo build --release --locked
 cargo build --release --locked --target aarch64-pc-windows-msvc
 ```
+
+The release build commands above are local validation; GitHub runs them only
+as part of release packaging.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both
 Node checks. They use mock API responses and local fixtures, without updating
