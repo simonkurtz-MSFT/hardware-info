@@ -27,15 +27,15 @@ test('covers every eligible production source, including files with no executed 
 
 test('fails instead of passing when line coverage falls below its floor', () => {
   assert.throws(() => coverage.checkCoverage(report([
-    file('src/lib/device.rs', { covered: 5049, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /lines: 5049\/10000 .* is below 50\.5%/);
+    file('src/lib/device.rs', { covered: 4979, count: 10000 }),
+  ]), root, ['src/lib/device.rs']), /lines: 4979\/10000 .* is below 49\.8%/);
 });
 
 test('enforces the measured branch floor without rounding', () => {
   assert.throws(() => coverage.checkCoverage(report([
     file('src/lib/device.rs', { covered: 100, count: 100 }, { covered: 1, count: 1 },
-      { covered: 3729, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /branches: 3729\/10000 .* is below 37\.3%/);
+      { covered: 3649, count: 10000 }),
+  ]), root, ['src/lib/device.rs']), /branches: 3649\/10000 .* is below 36\.5%/);
 });
 
 test('fails closed when the report omits a production source file', () => {

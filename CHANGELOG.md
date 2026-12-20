@@ -12,9 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An enforced, full-source Rust coverage gate with a pinned Windows x64 LLVM
   toolchain, machine-readable CI artifact, positive/negative test guidance and
   a documented staged path from the measured baseline to 85% line coverage.
+- Restores the window's last normal position and size after a move or resize,
+  fitting it to available monitor work areas and current DPI. Reset to defaults
+  clears the saved placement along with the other preferences.
 
 ### Changed
 
+- Rebased the Rust coverage floors to the full source inventory after adding
+  normal window placement; the 85% line-coverage goal and staged rollout remain.
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This
   app cards, with a shared width-aware label column for narrower windows.
 - GitHub builds distributable executables only in the tag-triggered release

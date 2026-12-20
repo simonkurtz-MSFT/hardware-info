@@ -170,11 +170,17 @@ You can switch between Settings and About with a single click.
   Fahrenheit), the theme (match Windows, light or dark), whether to run as
   Administrator or a standard user (see the next bullet), and whether minimizing
   goes to the taskbar or the system tray (see the bullet after). **Reset to
-  defaults** puts all five back. The choices are remembered between runs; see
+  defaults** puts all five settings back and clears the saved window placement.
+  The choices are remembered between runs; see
   [what is saved](docs/privacy.md#what-it-writes). The menu bar and its drop-down
   are drawn by the app, not by Windows, so they follow the theme and stay dark
   when the window is dark; with the menu open, Up, Down, Home, End, Enter and
   Escape work in it.
+- After you move or resize the normal window, Hardware Info restores its last
+  position and size on the next launch, fitting it within a currently available
+  monitor's usable area. Maximized and minimized-to-tray states do not replace
+  the saved normal bounds. Reset to defaults clears the placement; if you move
+  or resize afterward, that new placement is saved.
 - **Run as** switches privilege mode immediately. With Administrator (the
   default), Windows asks for consent or administrator credentials; with Standard
   user, an elevated window starts a replacement with the interactive desktop
@@ -269,6 +275,9 @@ tests; a live browser launch has not been exercised.
 For the current revision, formatting, clippy, the full test suite, and x64 and
 ARM64 release builds passed. These checks do not exercise live UAC consent,
 cancellation, alternate-credential elevation or runtime behavior on ARM64.
+Saved-placement geometry and registry behavior are unit-tested, but the live
+restore behavior has not been manually exercised on Windows; no multi-monitor,
+display-resolution or DPI configuration is claimed as tested.
 
 | Area                                         | Status                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -329,6 +338,9 @@ x64 source build; it is not native ARM64 runtime validation.
 | `tests/privacy.rs`        | Fails if a dependency, API feature, source token or imported DLL could enable network access.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tests/cli.rs`            | End-to-end checks of the terminal executable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `tests/automation/`       | Node.js test entrypoints for repository automation, separate from the scripts invoked by workflows.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+
+Saved-window placement geometry is implemented and tested in
+`src/ui/placement.rs` and `src/ui/tests/placement.rs`.
 
 The window and the terminal tool each depend on the library and never on each
 other. Pure logic has `#[cfg(test)]` unit-test modules in the corresponding
