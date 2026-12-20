@@ -43,6 +43,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Check signing failure gates
+        shell: pwsh
+        run: .\tests\automation\signatures.ps1
       - name: Verify executable icons
         shell: pwsh
         run: .\tests\automation\verify-icons.ps1 -Executables target\release\hardware-info.exe,target\release\hardware-info-cli.exe

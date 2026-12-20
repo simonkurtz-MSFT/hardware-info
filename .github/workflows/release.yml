@@ -44,7 +44,7 @@ jobs:
     permissions:
       contents: read
 
-  package:
+  build:
     needs: [validate, ci]
     runs-on: windows-2025
     timeout-minutes: 30
@@ -53,10 +53,119 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
-      - name: Build and verify final packages
+      - name: Build release executables
+        shell: pwsh
+        run: .github\scripts\build-release.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-executables
+          path: ${{ runner.temp }}\signing-input
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: [validate, ci, build]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: release-signing
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      expected-subject: ${{ steps.config.outputs.expected-subject }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned-executables
+          path: ${{ runner.temp }}\signing-input
+      - name: Validate signing configuration
+        id: config
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          SIGNING_ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          SIGNING_ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          SIGNING_PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          SIGNING_CERTIFICATE_SUBJECT: ${{ vars.SIGNING_CERTIFICATE_SUBJECT }}
+        run: |
+          foreach ($name in @('AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID',
+              'SIGNING_ENDPOINT', 'SIGNING_ACCOUNT', 'SIGNING_PROFILE', 'SIGNING_CERTIFICATE_SUBJECT')) {
+              if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+                  throw "Missing signing configuration: $name"
+              }
+          }
+          if ($env:SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
+              throw 'Invalid Artifact Signing endpoint.'
+          }
+          if ($env:SIGNING_CERTIFICATE_SUBJECT -match '[\r\n]') {
+              throw 'Invalid signing certificate subject.'
+          }
+          "expected-subject=$env:SIGNING_CERTIFICATE_SUBJECT" >> $env:GITHUB_OUTPUT
+      - name: Azure login with federated identity
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign release executables
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: |
+            ${{ runner.temp }}\signing-input\x64\hardware-info.exe
+            ${{ runner.temp }}\signing-input\x64\hardware-info-cli.exe
+            ${{ runner.temp }}\signing-input\arm64\hardware-info.exe
+            ${{ runner.temp }}\signing-input\arm64\hardware-info-cli.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+          cache-dependencies: false
+      - name: Verify signed executables
+        shell: pwsh
+        env:
+          SIGNING_CERTIFICATE_SUBJECT: ${{ vars.SIGNING_CERTIFICATE_SUBJECT }}
+        run: |
+          & .\.github\scripts\verify-signatures.ps1 -ExpectedSubject $env:SIGNING_CERTIFICATE_SUBJECT -Executables @(
+              "$env:RUNNER_TEMP\signing-input\x64\hardware-info.exe",
+              "$env:RUNNER_TEMP\signing-input\x64\hardware-info-cli.exe",
+              "$env:RUNNER_TEMP\signing-input\arm64\hardware-info.exe",
+              "$env:RUNNER_TEMP\signing-input\arm64\hardware-info-cli.exe"
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-executables
+          path: ${{ runner.temp }}\signing-input
+          if-no-files-found: error
+          retention-days: 1
+
+  package:
+    needs: [validate, ci, sign]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: signed-executables
+          path: ${{ runner.temp }}\signing-input
+      - name: Verify and package signed executables
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
+          SIGNING_CERTIFICATE_SUBJECT: ${{ needs.sign.outputs.expected-subject }}
         run: .github\scripts\package-release.ps1
       - name: Prepare reviewed release notes
         shell: pwsh

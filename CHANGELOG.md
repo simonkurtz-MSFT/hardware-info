@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Both executables now embed the Hardware Info thermometer icon for Windows
   Explorer, using the same artwork as the window.
+- The release workflow requires Azure Artifact Signing and verifies a trusted,
+  timestamped signature on both executables before packaging and checksums.
+  An owner-configured, validated Public Trust identity is required; local builds
+  remain unsigned and signing does not guarantee SmartScreen reputation.
 
 ## [1.0.0-beta.2] - 2026-12-20
 

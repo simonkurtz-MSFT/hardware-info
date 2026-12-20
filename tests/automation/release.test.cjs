@@ -97,6 +97,31 @@ test('publishing uses the validated designation and never selects Latest', () =>
   assert.match(workflow, PUBLISH_WITHOUT_LATEST_PATTERN);
 });
 
+test('release signing covers both executables and architectures before packaging', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
+  const sign = workflow.split('\n  sign:\n')[1]?.split('\n  package:\n')[0];
+  const build = workflow.split('\n  build:\n')[1]?.split('\n  sign:\n')[0];
+  const pack = workflow.split('\n  package:\n')[1]?.split('\n  publish:\n')[0];
+  assert.ok(build && sign && pack);
+  assert.doesNotMatch(build, /id-token: write/);
+  assert.doesNotMatch(pack, /id-token: write/);
+  assert.match(sign, /id-token: write/);
+  assert.match(sign, /environment: release-signing/);
+  for (const arch of ['x64', 'arm64']) {
+    for (const exe of ['hardware-info.exe', 'hardware-info-cli.exe']) {
+      assert.ok(sign.includes(`signing-input\\${arch}\\${exe}`), `${arch} ${exe}`);
+    }
+  }
+  assert.match(sign, /timestamp-rfc3161:/);
+  assert.ok(sign.indexOf('Sign release executables') < sign.indexOf('Verify signed executables'));
+  assert.ok(sign.indexOf('Verify signed executables') < sign.indexOf('name: signed-executables'));
+  assert.match(pack, /needs: \[validate, ci, sign\]/);
+  assert.match(pack, /needs\.sign\.outputs\.expected-subject/);
+  const packageScript = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-release.ps1'), 'utf8');
+  assert.ok(packageScript.indexOf('verify-signatures.ps1') < packageScript.indexOf('Compress-Archive'));
+  assert.ok(packageScript.lastIndexOf('verify-signatures.ps1') < packageScript.indexOf('release.cjs checksums'));
+});
+
 test('requires exactly the named assets and checks their bytes', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardware-release-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

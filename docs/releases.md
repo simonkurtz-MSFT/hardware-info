@@ -1,9 +1,51 @@
 # Releases
 
 The release workflow publishes Windows x64 and ARM64 archives for an existing,
-approved stable or prerelease tag. It does not create tags, sign binaries or publish packages
-elsewhere. Publishing and creating or pushing a tag require explicit owner
-approval. This process does not change the app's offline behavior.
+approved stable or prerelease tag. It requires Azure Artifact Signing for both
+executables and does not create tags or publish packages elsewhere. Publishing
+and creating or pushing a tag require explicit owner approval. Signing occurs
+in the release infrastructure and does not change the app's offline behavior.
+
+## Signing prerequisites
+
+Before creating a release tag, the owner must separately approve any paid
+resources and configure the following; this repository does not provision them:
+
+1. An Azure Artifact Signing account in a supported region, a successfully
+   validated individual or organization identity, and a **Public Trust**
+   certificate profile. Public Trust Test and private profiles do not establish
+   public Windows trust. See the [Microsoft quickstart](https://learn.microsoft.com/azure/artifact-signing/quickstart).
+   Eligibility and identity validation are Microsoft's decisions.
+2. A GitHub `release-signing` environment configured with required reviewers
+   and release-tag restrictions, plus protected release tags and a protected
+   main branch. Check that the selected GitHub plan supports and enforces these
+   controls; an environment name alone does not provide protection.
+3. An Entra application with a GitHub OIDC federated credential restricted to
+   the exact repository and `release-signing` environment subject, and the
+   **Artifact Signing Certificate Profile Signer** role scoped as narrowly as
+   Azure allows. See [Microsoft's OIDC instructions](https://github.com/Azure/artifact-signing-action/blob/v2.0.0/docs/OIDC.md).
+   Restrict who can change workflows, environment configuration and tag
+   protection: an environment-scoped credential is not inherently limited to
+   this workflow. No client secret or exported private signing key is needed.
+4. In the `release-signing` environment, set GitHub secrets `AZURE_CLIENT_ID`,
+   `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, and variables
+   `ARTIFACT_SIGNING_ENDPOINT`, `ARTIFACT_SIGNING_ACCOUNT`,
+   `ARTIFACT_SIGNING_PROFILE` and `SIGNING_CERTIFICATE_SUBJECT`. The endpoint
+   must be the account's HTTPS `*.codesigning.azure.net` regional endpoint.
+   The expected subject must exactly match Windows' full signer certificate
+   subject string, including ordering and punctuation; obtain and independently
+   review it from the validated Public Trust profile. It is not a certificate
+   thumbprint, because Artifact Signing rotates short-lived certificates.
+
+Microsoft's [pricing page](https://azure.microsoft.com/pricing/details/artifact-signing/)
+lists paid tiers; it does not list a free Artifact Signing tier. Billing starts
+when the account is created, and an eligible Azure free-account credit is
+separate. Check current prices, availability and eligibility before approval.
+No signing identity or live signing run has been configured or verified by this
+change. A missing setting, authentication failure, untrusted signature, missing
+timestamp or unexpected subject blocks packaging and publication. Ordinary
+local builds remain unsigned. A valid signature does not guarantee SmartScreen
+reputation or eliminate Windows warnings.
 
 ## Release preparation agent
 
@@ -59,8 +101,12 @@ no `v` prefix or build metadata; numeric identifiers cannot have leading
 zeroes. Each core component must also fit the Windows version-resource limit of 65535.
 The tag must resolve to the checked-out commit in `main` history and match
 both Cargo version records. The workflow reuses CI for that commit, builds both
-architectures, checks executable architecture and version metadata, and
-smoke-tests the unpacked x64 CLI. The ARM64 archive is inspected but not run.
+architectures, then signs each executable with SHA-256 and an RFC 3161
+timestamp. The signing job alone has OIDC permission; build and packaging
+jobs do not. Windows checks the embedded signature, timestamp, certificate
+subject and trust before and after archiving. The workflow verifies executable
+architecture, version metadata, icon and packaged bytes and smoke-tests the
+unpacked x64 CLI. The ARM64 archive is inspected but not run.
 
 The assets are `hardware-info-<version>-windows-x64.zip`,
 `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive
@@ -69,9 +115,11 @@ contains `hardware-info.exe`, `hardware-info-cli.exe`, `LICENSE`, `README.md`,
 the checksums before use. The release notes are copied from the version's
 reviewed changelog section.
 
-The publishing job verifies the tag and checksums, creates a draft, uploads and
+Checksums cover the archives containing the signed executables. The publishing
+job verifies the tag and checksums, creates a draft, uploads and
 downloads the assets for byte verification, and publishes only after all gates
-succeed. Builds use read-only permissions; only publishing can write releases.
+succeed. Build and packaging jobs use read-only permissions; signing has only
+the additional OIDC permission, and only publishing can write releases.
 Prereleases are marked as GitHub prereleases from draft creation through
 publication. The workflow explicitly opts out of setting GitHub's Latest
 designation for both stable and prerelease versions, so an older maintenance
@@ -105,3 +153,5 @@ The collection's `docs/guides/copilot-customization.md` also informs
 `.github/agents/release-preparer.agent.md`: the local profile adapts its
 task-specific role, approval boundaries and validation guidance to this
 repository's release workflow. No agent template was copied.
+The same collection's `docs/guides/github-workflows.md` informed the pinned
+actions, separated job permissions and OIDC design in the release workflow.
