@@ -78,7 +78,7 @@ use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
     Area, Card, Columns, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
-    format_temperature, heat, hint_area, scroll_limit,
+    format_temperature, heat, hint_area, scroll_limit, shared_label_width,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -1941,6 +1941,22 @@ impl Dashboard<'_> {
         }
     }
 
+    fn row_label_width(&self) -> i32 {
+        let s = |value| scale(value, self.dpi);
+        let content_width = self.columns.width - 2 * s(16);
+        let app_font = if content_width < s(344) {
+            self.resources.small
+        } else {
+            self.resources.body
+        };
+        shared_label_width(
+            content_width,
+            s(124),
+            self.painter.line_size(app_font, MEMORY_LABEL).right + s(6),
+            s(112),
+        )
+    }
+
     fn memory_field(&self, font: HFONT, color: COLORREF, text: &str, mut bounds: RECT) {
         let p = self.painter;
         if bounds.bottom <= 0 || bounds.top >= p.visible_height {
@@ -1949,17 +1965,21 @@ impl Dashboard<'_> {
         let (private, rest, wrapped) = memory_spans(text, |line| {
             p.line_size(font, line).right <= bounds.right - bounds.left
         });
-        // The label column fits its text exactly; values align to the card's right edge.
+        let private_width = p.line_size(font, private).right;
         let mut first = RECT {
-            right: bounds.right - p.line_size(font, rest).right,
+            right: bounds.left + private_width,
             ..bounds
         };
-        let flags = DT_SINGLELINE | DT_RIGHT;
+        let mut remainder = RECT {
+            left: first.right,
+            ..bounds
+        };
+        let flags = DT_SINGLELINE;
         p.text(font, self.palette.accent, private, &mut first, flags);
-        p.text(font, color, rest, &mut bounds, flags);
+        p.text(font, color, rest, &mut remainder, flags);
         if !wrapped.is_empty() {
             bounds.top += p.line_size(font, private).bottom;
-            p.text(font, color, wrapped, &mut bounds, DT_WORDBREAK | DT_RIGHT);
+            p.text(font, color, wrapped, &mut bounds, DT_WORDBREAK);
         }
     }
 
@@ -1968,15 +1988,11 @@ impl Dashboard<'_> {
         let s = |v| scale(v, dpi);
         let p = self.painter;
         let width = self.columns.width - 2 * s(16);
+        let label_width = self.row_label_width();
         let font = if card == Card::App && width < s(344) {
             self.resources.small
         } else {
             self.resources.body
-        };
-        let label_width = match card {
-            Card::System => s(100),
-            Card::App => p.line_size(font, MEMORY_LABEL).right + s(6),
-            _ => s(124),
         };
         let heights: Vec<_> = rows
             .iter()
@@ -2017,8 +2033,7 @@ impl Dashboard<'_> {
             } else {
                 self.palette.text
             };
-            let align = if card == Card::App { DT_RIGHT } else { 0 };
-            p.text(font, color, &row.value, &mut value, DT_WORDBREAK | align);
+            p.text(font, color, &row.value, &mut value, DT_WORDBREAK);
         }
         body
     }
@@ -2103,6 +2118,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         hints,
         columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
     };
+    let row_label_width = board.row_label_width();
     let mut system = system_rows(&app.info);
     let placeholder = system
         .iter()
@@ -2136,7 +2152,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     for fan in fans {
         row.bottom = row.top + row_height;
         let mut label = RECT {
-            right: row.right - s(100),
+            right: row.left + row_label_width - s(6),
             ..row
         };
         painter.text(
@@ -2151,11 +2167,15 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         } else {
             palette.muted
         };
+        let mut value = RECT {
+            left: row.left + row_label_width,
+            ..row
+        };
         painter.text(
             resources.body,
             color,
             &format_rpm(fan.rpm),
-            &mut row,
+            &mut value,
             SINGLE_LINE | DT_RIGHT,
         );
         row.top += row_height;

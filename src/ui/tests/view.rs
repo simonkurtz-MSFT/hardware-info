@@ -78,6 +78,19 @@ fn only_clipped_content_requires_scrolling() {
     }
 }
 
+#[test]
+fn shared_label_width_aligns_values_and_preserves_a_value_column() {
+    let standard = shared_label_width(348, 124, 160, 112);
+    assert_eq!(standard, 160);
+    assert_eq!(348 - standard, 188);
+
+    let narrow = shared_label_width(200, 124, 160, 112);
+    assert_eq!(narrow, 88);
+    assert_eq!(200 - narrow, 112);
+
+    assert_eq!(shared_label_width(96, 124, 160, 112), 1);
+}
+
 fn hints() -> Hints {
     let button = Area {
         left: 20,

@@ -31,6 +31,20 @@ pub fn scroll_limit(bottom: i32, viewport: i32, margin: i32) -> i32 {
     }
 }
 
+/// A shared label column that keeps the longest fixed label readable while
+/// reserving space for values when the card is narrow.
+pub fn shared_label_width(
+    content_width: i32,
+    minimum_label_width: i32,
+    measured_label_width: i32,
+    minimum_value_width: i32,
+) -> i32 {
+    let maximum_label_width = (content_width - minimum_value_width).max(1);
+    minimum_label_width
+        .max(measured_label_width)
+        .min(maximum_label_width)
+}
+
 /// Card stacks share a scrollbar. On narrow screens both stacks use the same cursor.
 pub struct Columns {
     pub width: i32,
