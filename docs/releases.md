@@ -1,15 +1,16 @@
-# Stable releases
+# Releases
 
 The release workflow publishes Windows x64 and ARM64 archives for an existing,
-approved stable tag. It does not create tags, sign binaries or publish packages
+approved stable or prerelease tag. It does not create tags, sign binaries or publish packages
 elsewhere. Publishing and creating or pushing a tag require explicit owner
 approval. This process does not change the app's offline behavior.
 
 ## Prepare
 
 1. Review the changes and release notes. Set `package.version` in `Cargo.toml`
-   to the intended stable `major.minor.patch`, update `Cargo.lock` using Cargo,
-   and add exactly one dated `## [major.minor.patch] - YYYY-MM-DD` section to
+   to the intended `major.minor.patch` or prerelease such as
+   `major.minor.patch-beta.1`, update `Cargo.lock` using Cargo,
+   and add exactly one dated `## [<version>] - YYYY-MM-DD` section to
    `CHANGELOG.md`. Use Keep a Changelog categories with nonempty entries.
    Include applicable fixes, limitations and upgrade guidance; automation cannot
    decide whether those notes are complete.
@@ -26,6 +27,11 @@ approval. This process does not change the app's offline behavior.
    git push origin refs/tags/1.2.3
    ```
 
+For a prerelease, use the complete version in the manifest, lockfile, changelog
+heading and tag, for example `1.2.3-beta.1`. To promote it, review and merge a
+new preparation commit for `1.2.3`, then create a new stable tag after approval;
+never rename or move the prerelease tag.
+
 Never move or reuse a published tag. Tags pushed by `GITHUB_TOKEN` ordinarily
 do not trigger another push workflow. An automated tag producer needs an
 explicitly supported trigger and appropriately scoped authorization; none is
@@ -33,8 +39,10 @@ configured here.
 
 ## Workflow and outputs
 
-Every pushed tag is checked; only stable numeric tags with no leading zeroes
-pass. Each component must also fit the Windows version-resource limit of 65535.
+Every pushed tag is checked; stable `major.minor.patch` and SemVer prerelease
+tags (such as `1.2.3-alpha`, `1.2.3-beta.1` and `1.2.3-rc.1`) pass. Tags have
+no `v` prefix or build metadata; numeric identifiers cannot have leading
+zeroes. Each core component must also fit the Windows version-resource limit of 65535.
 The tag must resolve to the checked-out commit in `main` history and match
 both Cargo version records. The workflow reuses CI for that commit, builds both
 architectures, checks executable architecture and version metadata, and
@@ -50,9 +58,11 @@ reviewed changelog section.
 The publishing job verifies the tag and checksums, creates a draft, uploads and
 downloads the assets for byte verification, and publishes only after all gates
 succeed. Builds use read-only permissions; only publishing can write releases.
-The workflow explicitly opts out of setting GitHub's Latest designation,
-including for new releases, so an older maintenance release cannot displace a
-newer release. Any Latest change requires a separate deliberate decision.
+Prereleases are marked as GitHub prereleases from draft creation through
+publication. The workflow explicitly opts out of setting GitHub's Latest
+designation for both stable and prerelease versions, so an older maintenance
+release cannot displace a newer release. Any Latest change requires a separate
+deliberate decision.
 
 ## Failure and retry
 
@@ -74,4 +84,6 @@ and `docs/guides/validation-and-releases.md` were reviewed at full commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. Their release and validation
 guidance is adapted here and in `.github/workflows/release.yml`; no template
 code was copied. This project uses Cargo as its version authority and Windows
-archives rather than the collection's example packaging.
+archives rather than the collection's example packaging. The prerelease
+extension adapts the same guidance in `.github/scripts/release.cjs`,
+`.github/workflows/release.yml` and `tests/automation/release.test.cjs`.

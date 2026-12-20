@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SemVer prerelease tags such as `1.2.3-beta.1` use the release workflow and
+  publish as GitHub prereleases without selecting Latest.
 - A stable-tag release workflow that reuses CI, validates version-specific
   changelog notes and main-branch ancestry, builds and checks x64 and ARM64
   archives, and publishes verified assets and checksums from a draft. ARM64 is

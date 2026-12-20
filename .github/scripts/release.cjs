@@ -4,26 +4,62 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+// Tags use SemVer without a v prefix or build metadata; Windows limits the core separately.
+// Examples: 1.2.3 and 1.2.3-beta.1 (numeric prerelease identifiers are checked below).
+const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+// Examples: 0 and 01; the latter is rejected as a prerelease identifier below.
+const NUMERIC_IDENTIFIER_PATTERN = /^\d+$/;
+
+// These patterns target the repository's Cargo and Keep a Changelog formats, not arbitrary TOML or Markdown.
+// Example section: [package]\nname = "hardware-info"\nversion = "1.2.3"\n
+const MANIFEST_PACKAGE_PATTERN = /^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m;
+// Example: version = "1.2.3-beta.1"
+const MANIFEST_VERSION_PATTERN = /^version\s*=\s*"([^"]+)"\s*$/m;
+// Example section: [[package]]\nname = "hardware-info"\nversion = "1.2.3"\n
+const LOCK_PACKAGES_PATTERN = /^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm;
+// Example: name = "hardware-info"
+const LOCK_PACKAGE_NAME_PATTERN = /^name = "hardware-info"\s*$/m;
+// Example: version = "1.2.3-beta.1"
+const LOCK_PACKAGE_VERSION_PATTERN = /^version = "([^"]+)"\s*$/m;
+// Examples: ## [1.2.3] - 2026-01-01 and ## [Unreleased]
+const CHANGELOG_HEADING_PATTERN = /^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm;
+// Example matched prefix: ##  in ## [1.2.3] - 2026-01-01
+const NEXT_VERSION_HEADING_PATTERN = /^## /m;
+// Example matched prefix: ###  in ### Fixed
+const CHANGE_CATEGORY_HEADING_PATTERN = /^### /m;
+// Example: Fixed\n, after splitting at the category heading prefix.
+const RELEASE_CATEGORY_PATTERN = /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/;
+// Example matched prefix: - F in - Fixed a problem.
+const CHANGE_ENTRY_PATTERN = /^- \S/m;
+
 function assertVersion(version) {
-  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
-    throw new Error('Tag must be exactly three stable SemVer components without leading zeroes');
+  const match = typeof version === 'string' && VERSION_PATTERN.exec(version);
+  // JavaScript's $ can match before a trailing newline; a tag must match in full.
+  if (!match || match[0] !== version ||
+      match[4]?.split('.').some((part) => NUMERIC_IDENTIFIER_PATTERN.test(part) && part.length > 1 && part.startsWith('0'))) {
+    throw new Error('Tag must be a stable or prerelease SemVer without a prefix or build metadata');
   }
-  if (version.split('.').some((part) => BigInt(part) > 65535n)) {
+  if (match.slice(1, 4).some((part) => BigInt(part) > 65535n)) {
     throw new Error('Windows executable version components must not exceed 65535');
   }
 }
 
+function isPrerelease(version) {
+  assertVersion(version);
+  return version.includes('-');
+}
+
 function validateInputs(version, manifest, lock, changelog) {
   assertVersion(version);
-  const packageSection = manifest.match(/^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
-  const manifestVersion = packageSection?.[1].match(/^version\s*=\s*"([^"]+)"\s*$/m)?.[1];
-  const packages = [...lock.matchAll(/^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm)];
-  const ownPackages = packages.filter((entry) => /^name = "hardware-info"\s*$/m.test(entry[1]));
-  const lockVersion = ownPackages[0]?.[1].match(/^version = "([^"]+)"\s*$/m)?.[1];
+  const packageSection = manifest.match(MANIFEST_PACKAGE_PATTERN);
+  const manifestVersion = packageSection?.[1].match(MANIFEST_VERSION_PATTERN)?.[1];
+  const packages = [...lock.matchAll(LOCK_PACKAGES_PATTERN)];
+  const ownPackages = packages.filter((entry) => LOCK_PACKAGE_NAME_PATTERN.test(entry[1]));
+  const lockVersion = ownPackages[0]?.[1].match(LOCK_PACKAGE_VERSION_PATTERN)?.[1];
   if (manifestVersion !== version || ownPackages.length !== 1 || lockVersion !== version) {
     throw new Error('Tag, Cargo.toml package version and Cargo.lock package version must match');
   }
-  const headings = [...changelog.matchAll(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm)];
+  const headings = [...changelog.matchAll(CHANGELOG_HEADING_PATTERN)];
   const matches = headings.filter((heading) => heading[1] === version);
   if (matches.length !== 1 || !matches[0][2]) {
     throw new Error('Changelog must contain exactly one dated heading for the tag');
@@ -31,11 +67,10 @@ function validateInputs(version, manifest, lock, changelog) {
   const heading = matches[0];
   const start = heading.index + heading[0].length;
   const rest = changelog.slice(start);
-  const next = rest.search(/^## /m);
+  const next = rest.search(NEXT_VERSION_HEADING_PATTERN);
   const body = (next < 0 ? rest : rest.slice(0, next)).trim();
-  const hasEntry = body.split(/^### /m).slice(1).some((section) =>
-    /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/.test(section) &&
-    /^- \S/m.test(section));
+  const hasEntry = body.split(CHANGE_CATEGORY_HEADING_PATTERN).slice(1).some((section) =>
+    RELEASE_CATEGORY_PATTERN.test(section) && CHANGE_ENTRY_PATTERN.test(section));
   if (!hasEntry) {
     throw new Error('Version-specific changelog notes must contain a change category and entry');
   }
@@ -56,6 +91,7 @@ function checksums(directory, version) {
 }
 
 function verify(directory, version) {
+  // Reject extra or missing assets as well as altered bytes before publication.
   const expected = [...assetNames(version), 'SHA256SUMS.txt'];
   const actual = fs.readdirSync(directory).sort();
   if (actual.join('\n') !== expected.sort().join('\n')) {
@@ -73,13 +109,15 @@ if (require.main === module) {
       const read = (file) => fs.readFileSync(file, 'utf8');
       const notes = validateInputs(version, read('Cargo.toml'), read('Cargo.lock'), read('CHANGELOG.md'));
       fs.writeFileSync(directory, notes);
+    } else if (command === 'prerelease') {
+      console.log(isPrerelease(version));
     } else if (command === 'checksums') {
       fs.writeFileSync(path.join(directory, 'SHA256SUMS.txt'), checksums(directory, version));
       verify(directory, version);
     } else if (command === 'verify') {
       verify(directory, version);
     } else {
-      throw new Error('Expected prepare, checksums or verify');
+      throw new Error('Expected prepare, prerelease, checksums or verify');
     }
   } catch (error) {
     console.error(error.message);
@@ -87,4 +125,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assertVersion, validateInputs, assetNames, checksums, verify };
+module.exports = { assertVersion, isPrerelease, validateInputs, assetNames, checksums, verify };
