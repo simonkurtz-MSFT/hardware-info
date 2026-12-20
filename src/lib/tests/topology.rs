@@ -23,6 +23,7 @@ fn cache_record(level: u8, kind: u32, size: u32) -> Vec<u8> {
     bytes
 }
 
+// Positive tests
 #[test]
 fn counts_cores_threads_and_efficiency_classes() {
     let buffer = [
@@ -96,6 +97,7 @@ fn skips_other_relationships_and_reads_past_them() {
     assert_eq!(topology.cores(), 1);
 }
 
+// Negative tests
 #[test]
 fn malformed_buffers_yield_what_was_readable() {
     assert_eq!(parse(&[]), Topology::default());

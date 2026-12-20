@@ -1,3 +1,4 @@
+// Positive tests
 #[test]
 fn menus_keep_both_bar_items_reachable_near_the_bottom_or_on_a_short_screen() {
     let work = Area {
@@ -121,6 +122,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
     );
 }
 
+// Negative tests
 #[test]
 fn ids_outside_every_group_are_ignored() {
     let current = Settings::default();

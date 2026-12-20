@@ -11,6 +11,7 @@ fn only_known_elevated_tokens_may_query_the_hub() {
     assert!(check_privileges(None).unwrap_err().contains("not queried"));
 }
 
+// Positive tests
 #[test]
 fn queries_only_reported_instances_and_replaces_unmapped_acpi_rows() {
     let mut snapshot = Snapshot::default();
@@ -50,6 +51,7 @@ fn queries_only_reported_instances_and_replaces_unmapped_acpi_rows() {
     assert_eq!(snapshot.fan_note, Some(INVALID));
 }
 
+// Negative tests
 #[test]
 fn a_transport_failure_preserves_acpi_and_stops_further_queries() {
     let mut snapshot = Snapshot::default();
@@ -66,6 +68,7 @@ fn a_transport_failure_preserves_acpi_and_stops_further_queries() {
     assert!(!snapshot.has_fan_speed());
 }
 
+// Negative tests
 #[test]
 fn rejects_malformed_or_unsupported_replies() {
     assert_eq!(Query::Count.decode(&[0]), Some(0));

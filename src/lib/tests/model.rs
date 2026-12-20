@@ -2,6 +2,7 @@ use super::*;
 
 const GB: u64 = 1024 * 1024 * 1024;
 
+// Positive tests
 #[test]
 fn memory_use_rounds_to_a_hundred_megabytes() {
     let reading = MemoryUse::from_bytes(16 * GB, 16 * GB - 9_437_000_000).unwrap();
@@ -44,6 +45,7 @@ fn live_readings_alone_are_not_a_structural_change() {
     assert!(base.differs_beyond_live(&warned));
 }
 
+// Negative tests
 #[test]
 fn memory_use_rejects_impossible_counts() {
     assert_eq!(MemoryUse::from_bytes(0, 0), None);

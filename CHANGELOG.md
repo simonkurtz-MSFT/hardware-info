@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- An enforced, full-source Rust coverage gate with a pinned Windows x64 LLVM
+  toolchain, machine-readable CI artifact, positive/negative test guidance and
+  a documented staged path from the measured baseline to 85% line coverage.
+
 ### Changed
 
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This

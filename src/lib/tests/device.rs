@@ -1,5 +1,6 @@
 use super::*;
 
+// Positive tests
 #[test]
 fn cleans_whitespace_and_control_characters() {
     assert_eq!(
@@ -10,6 +11,7 @@ fn cleans_whitespace_and_control_characters() {
     assert_eq!(clean_text(""), None);
 }
 
+// Negative tests
 #[test]
 fn recognises_firmware_placeholders() {
     for text in [
@@ -32,6 +34,7 @@ fn recognises_firmware_placeholders() {
     }
 }
 
+// Positive tests
 #[test]
 fn joins_make_and_model() {
     let device = DeviceInfo::from_firmware(
@@ -77,6 +80,7 @@ fn adds_the_family_only_when_it_says_something_new() {
     );
 }
 
+// Negative tests
 #[test]
 fn flags_a_template_model_instead_of_hiding_or_inventing_one() {
     let device = DeviceInfo::from_firmware(

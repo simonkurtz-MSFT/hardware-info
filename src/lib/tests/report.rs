@@ -46,6 +46,7 @@ fn grouped_snapshot() -> Snapshot {
     }
 }
 
+// Positive tests
 #[test]
 fn formats_fan_speeds_and_missing_readings() {
     assert_eq!(format_rpm(Some(3200)), "3200 RPM");
@@ -92,6 +93,7 @@ fn system_rows_name_every_component() {
     assert!(rows.iter().all(|row| !row.missing));
 }
 
+// Negative tests
 #[test]
 fn system_rows_say_so_when_a_component_is_absent() {
     let mut machine = info();

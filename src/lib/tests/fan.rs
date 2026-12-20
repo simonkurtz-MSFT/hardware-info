@@ -28,6 +28,7 @@ fn output(package_type: u16, elements: &[Vec<u8>]) -> Vec<u8> {
     buf
 }
 
+// Positive tests
 #[test]
 fn parses_a_reported_speed() {
     let buf = output(
@@ -44,6 +45,7 @@ fn parses_a_reported_speed() {
     );
 }
 
+// Negative tests
 #[test]
 fn treats_the_unknown_sentinel_as_no_speed() {
     let buf = output(
@@ -53,6 +55,7 @@ fn treats_the_unknown_sentinel_as_no_speed() {
     assert_eq!(parse_fst(&buf).map(|s| s.rpm), Some(None));
 }
 
+// Positive tests
 #[test]
 fn accepts_wide_integers_and_extended_packages() {
     let buf = output(
@@ -68,6 +71,7 @@ fn accepts_wide_integers_and_extended_packages() {
     assert_eq!(parse_fst(&buf).and_then(|s| s.rpm), Some(1500));
 }
 
+// Negative tests
 #[test]
 fn rejects_empty_truncated_and_misshapen_buffers() {
     assert_eq!(parse_fst(&[]), None);

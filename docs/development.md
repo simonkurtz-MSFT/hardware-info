@@ -31,6 +31,10 @@ tests, not named as test entrypoints or left for runner discovery.
 
 - Rust source and module filenames, module names, and test functions use
   `snake_case`; test names describe the behavior or component under test.
+- In applicable Rust test files, group and label positive success-path cases and
+  negative failure, invalid-input and boundary cases. Assert observable results
+  and preservation of unrelated behavior. Do not invent a category where the
+  behavior has no meaningful opposite path.
 - JavaScript test entrypoints use `<behavior>.test.cjs`. Keep the `.cjs`
   extension consistent with the CommonJS automation implementation they test.
 - Fixture and helper filenames identify their test owner and do not use the
@@ -39,16 +43,18 @@ tests, not named as test entrypoints or left for runner discovery.
 ## Local and CI commands
 
 CI runs on pull requests and is reused by the release workflow, not on pushes
-to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; its
-Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints
-but does not run tests because a hosted ARM64 Windows runner is unavailable.
-Tests may compile test executables; GitHub builds distributable release
-executables only in the tag-triggered release packaging job.
+to `main`. Its Windows x64 job runs formatting, Rust lint, Rust tests and
+coverage collection. Its Node.js job runs Markdown lint and automation tests.
+Its ARM64 job cross-lints but does not run tests because a hosted ARM64 Windows
+runner is unavailable. Tests may compile test executables; GitHub builds
+distributable release executables only in the tag-triggered release packaging
+job.
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+node .github/scripts/rust-coverage.cjs
 npx --yes markdownlint-cli2@0.24.2 --no-modules
 node --test tests/automation
 cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
@@ -58,6 +64,80 @@ cargo build --release --locked --target aarch64-pc-windows-msvc
 
 The release build commands above are local validation; GitHub runs them only
 as part of release packaging.
+
+Coverage prerequisites on Windows x64 are Rust 1.91.0 from
+`rust-toolchain.toml`, the separately pinned `nightly-2026-12-20` compiler with
+`llvm-tools-preview`, and `cargo-llvm-cov` 0.9.4. Install the coverage-only
+tools with:
+
+```powershell
+rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview --target x86_64-pc-windows-msvc
+cargo install cargo-llvm-cov --version 0.9.4 --locked
+```
+
+`node .github/scripts/rust-coverage.cjs` runs every Rust test target under LLVM
+coverage, rejects an empty test run or incomplete/malformed report, verifies the
+production-source inventory, and enforces the current line and branch floors.
+The fresh machine-readable LLVM JSON report is written to
+`target/llvm-cov/rust-coverage.json`; CI retains it as the `rust-coverage-report`
+artifact. The gate's Node tests prove that below-floor coverage, missing source
+files, malformed or missing reports, and no discovered Rust tests fail closed.
+No application dependency or runtime network access is added by this tooling.
+
+Positive and negative scenarios should use deterministic fixtures and isolate
+Windows boundaries behind safe test seams. Cover invalid data, missing readings,
+unavailable sensors, denied permissions, OS/FFI failures, partial setup,
+cancellation and recovery where those paths exist. Tests should assert user-
+observable outcomes and that an unrelated successful operation remains usable.
+Do not read real hardware or make network requests in test code.
+
+Some suites intentionally have only one category: `tests/privacy.rs` is a
+negative-only policy guard; `src/ui/tests/icon.rs` and `glyph.rs` verify
+deterministic raster output with no invalid-input API; and
+`src/ui/tests/elevation.rs` covers safe native helper behavior while live UAC
+denial requires an elevated interactive desktop. The handoff coordinator's
+permission, OS-error, cancellation and recovery outcomes are tested with
+deterministic fakes in `src/ui/tests/handoff.rs`. These are documented limits,
+not reasons to add contrived tests.
+
+### Rust coverage scope and rollout
+
+The eligible production universe is every `.rs` file recursively under
+`src/lib/`, `src/ui/` and `src/cli/`, except their `tests/` subdirectories.
+The gate discovers that set from disk and requires a report entry for every
+file with executable code, including files with zero covered lines. The 32-file
+source universe currently includes 31 instrumented files; `src/lib/lib.rs`
+contains only module declarations and a compile-time version constant, so LLVM
+has no executable records for it. The gate reports that file as not
+instrumentable and fails if it later contains a function without a report entry.
+Rust unit-test modules under `src/*/tests/` and
+integration tests under `tests/` execute in the coverage run but are not part
+of production percentages. `build.rs` is excluded because it is build
+configuration, not shared-library, CLI or window production code. No generated
+or vendored Rust source is in the eligible set. Windows x64 coverage includes
+the platform-gated source compiled for that target; zero-coverage Win32 FFI
+files remain visible and are not excluded. Coverage is not native ARM64 runtime
+validation.
+
+The reproducible baseline, measured 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
+`nightly-2026-12-20`, is 2,753/5,451 lines (50.5045%), 381/561 functions
+(67.9144%), and 376/1,008 branches (37.3016%) across all instrumentable
+production files.
+The current enforced floors are 50.5% lines and 37.3% branches; the line target
+is 85%, leaving a 34.4955 percentage-point gap. Functions are reported but not
+gated. Exact integer comparisons prevent a below-floor result from passing due
+to display rounding.
+
+The 85% line target is staged rather than claimed as met. The initial result
+leaves substantial Win32 entrypoint and drawing code unexecuted; excluding it
+or adding superficial tests would misrepresent confidence. Proposed
+maintainer-owned milestones are 60% by 2027-02-28, 70% by 2027-04-30, 77.5% by
+2027-06-30, and 85% by 2027-08-31. Maintainers should review this schedule
+before merging and raise the enforced floor as each milestone is reached.
+Branch coverage is available only through LLVM's unstable nightly option; the
+compiler date is pinned, and its 37.3% baseline floor is an evidence-based
+regression guard rather than an invented quality claim. Coverage remains a
+diagnostic floor, not proof of correctness.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both
 Node checks. They use mock API responses and local fixtures, without updating
@@ -83,6 +163,14 @@ diagnostics and boundary tests in `src/ui/handoff.rs`,
 `src/ui/tests/handoff.rs` and `src/ui/tests/settings_store.rs`. The tests use
 Rust's existing runner, deterministic platform fakes and an isolated registry
 key; live UAC and cross-integrity behavior require separate Windows validation.
+
+The collection's
+[`templates/automation/testing/check-coverage.mjs`](https://github.com/simonkurtz-MSFT/best-practices/blob/dd47d8962eeb21d6b3e151dcebfafcad4b5712cc/templates/automation/testing/check-coverage.mjs)
+also informs fail-closed report validation and exact threshold checks. No
+template code was copied: its JavaScript/Istanbul input was adapted to LLVM's
+Rust coverage JSON in `.github/scripts/rust-coverage.cjs`, with focused gate
+tests in `tests/automation/rust-coverage.test.cjs` and the complete Rust source
+inventory above.
 
 This repository adapts those practices to Cargo's privacy model: unit tests
 remain private child modules under `#[cfg(test)]` rather than becoming

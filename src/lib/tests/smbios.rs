@@ -65,6 +65,7 @@ fn table(parts: &[Vec<u8>]) -> Vec<u8> {
     all
 }
 
+// Positive tests
 #[test]
 fn reads_a_memory_module() {
     let parsed = parse(&table(&[module(16384, &[])]));
@@ -84,6 +85,7 @@ fn reads_a_memory_module() {
     );
 }
 
+// Negative tests
 #[test]
 fn identifying_strings_never_reach_the_output() {
     let parsed = parse(&table(&[module(16384, &[])]));
@@ -93,6 +95,7 @@ fn identifying_strings_never_reach_the_output() {
     }
 }
 
+// Positive tests
 #[test]
 fn reads_sizes_in_every_encoding() {
     let size = |raw: u16, extra: &[(usize, &[u8])]| {
@@ -112,6 +115,7 @@ fn reads_sizes_in_every_encoding() {
     assert_eq!(unknown.size_mb, None);
 }
 
+// Negative tests
 #[test]
 fn unknown_speeds_read_as_absent() {
     let parsed = parse(&table(&[module(
@@ -190,6 +194,7 @@ fn ignores_other_structures_and_stops_at_the_end_marker() {
     assert_eq!(parsed.processor, None);
 }
 
+// Negative tests
 #[test]
 fn malformed_tables_do_not_panic() {
     assert_eq!(parse(&[]), Smbios::default());

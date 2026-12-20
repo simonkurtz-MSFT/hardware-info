@@ -60,6 +60,7 @@ fn request(target: RunAs, reset: bool) -> HandoffRequest {
     }
 }
 
+// Positive tests
 #[test]
 fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
     for refresh in RefreshInterval::ALL {
@@ -87,6 +88,7 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
     }
 }
 
+// Negative tests
 #[test]
 fn malformed_handoff_arguments_are_rejected() {
     for argument in [
@@ -109,6 +111,7 @@ fn malformed_handoff_arguments_are_rejected() {
     }
 }
 
+// Positive tests
 #[test]
 fn successful_transitions_finish_only_after_ready_and_commit() {
     for target in RunAs::ALL {
@@ -129,6 +132,7 @@ fn successful_transitions_finish_only_after_ready_and_commit() {
     }
 }
 
+// Negative tests
 #[test]
 fn launch_failures_do_not_wait_commit_abort_or_finish() {
     for target in RunAs::ALL {

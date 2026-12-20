@@ -1,5 +1,6 @@
 use super::*;
 
+// Positive tests
 #[test]
 fn board_reads_every_field_and_tidies_the_text() {
     let board = Board::from_firmware(|name| {
@@ -21,6 +22,7 @@ fn board_reads_every_field_and_tidies_the_text() {
     assert_eq!(board.bios_date.as_deref(), Some("01/02/2026"));
 }
 
+// Negative tests
 #[test]
 fn board_drops_empty_values_and_factory_templates() {
     let board = Board::from_firmware(|name| match name {

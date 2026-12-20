@@ -118,6 +118,21 @@ and disclose GitHub's visibility of the public IP and request metadata.
 
 ## Engineering rules for this project
 
+- New or changed Rust behavior needs meaningful positive tests for supported
+  operation and negative tests for realistic invalid input, missing data,
+  unavailable sensors, denied permissions, OS/FFI errors, partial
+  initialization, cancellation or recovery where applicable. Keep test names
+  behavior-focused and group applicable cases under clear `Positive tests` and
+  `Negative tests` labels in their Rust test files. Use deterministic fixtures
+  and safe seams around Windows boundaries; do not make tests contact the
+  network or read identifying hardware data. Explain in contributor guidance
+  when a category genuinely does not apply.
+- Rust changes must pass the complete-source coverage gate in
+  `docs/development.md`. Coverage is a diagnostic floor, not proof of
+  correctness; do not narrow the eligible source set or add low-value tests to
+  improve a percentage. No repository skill applies to this testing standard,
+  so keep its focused requirements here and in the contributor guidance rather
+  than inventing a skill file.
 - Target Windows 11 on x64 and ARM64, built natively for each. Keep the binaries
   small, the memory footprint low and idle CPU near zero. The only runtime
   dependency is `windows-sys`; do not add crates without approval.
@@ -148,6 +163,7 @@ and disclose GitHub's visibility of the public IP and request metadata.
   cargo fmt --all -- --check
   cargo clippy --locked --all-targets -- -D warnings
   cargo test --locked
+  node .github/scripts/rust-coverage.cjs
   cargo build --release --locked --target aarch64-pc-windows-msvc
   ```
 

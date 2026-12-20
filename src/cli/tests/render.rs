@@ -92,6 +92,7 @@ fn grouped_snapshot() -> Snapshot {
     }
 }
 
+// Positive tests
 #[test]
 fn formats_celsius_and_missing_readings() {
     assert_eq!(format_celsius(Some(54.7)), "54.7 \u{b0}C");
@@ -155,6 +156,7 @@ fn json_escapes_special_characters() {
     assert_eq!(json_string("a\"b\\c\n\u{1}"), "\"a\\\"b\\\\c\\n\\u0001\"");
 }
 
+// Negative tests
 #[test]
 fn json_report_uses_null_for_missing_values() {
     let snapshot = Snapshot {

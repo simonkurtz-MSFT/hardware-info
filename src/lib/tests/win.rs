@@ -1,5 +1,6 @@
 use super::*;
 
+// Positive tests
 #[test]
 fn wide_round_trips_through_a_pointer() {
     let encoded = wide("Thermal °C");
@@ -8,6 +9,7 @@ fn wide_round_trips_through_a_pointer() {
     assert_eq!(decoded, "Thermal °C");
 }
 
+// Negative tests
 #[test]
 fn null_pointer_reads_as_empty() {
     // SAFETY: null is explicitly allowed.

@@ -1,6 +1,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Positive tests; glyph rendering has no invalid-input path.
 #[test]
 fn dashboard_art_keeps_color_and_smooth_transparent_edges_at_display_scales() {
     for size in [24, 30, 36, 48] {

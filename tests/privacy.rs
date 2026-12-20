@@ -77,6 +77,7 @@ fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+// Negative tests: each guard fails when a privacy boundary is violated.
 #[test]
 fn dependency_graph_contains_only_allowed_crates() {
     let lock = read(&manifest_dir().join("Cargo.lock"));

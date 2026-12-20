@@ -7,6 +7,7 @@ fn test_key(name: &str) -> String {
     format!("Software\\Hardware Info Test {} {name}", std::process::id())
 }
 
+// Positive tests
 #[test]
 fn saved_settings_load_back() {
     let key = test_key("roundtrip");
@@ -22,6 +23,7 @@ fn saved_settings_load_back() {
     assert!(clear_at(&key));
 }
 
+// Negative tests
 #[test]
 fn nothing_saved_loads_the_defaults_and_clear_is_idempotent() {
     let key = test_key("missing");

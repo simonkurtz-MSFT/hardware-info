@@ -9,6 +9,7 @@ fn values(rows: &[Row], label: &str) -> Vec<String> {
         .collect()
 }
 
+// Positive tests
 #[test]
 fn cpu_is_a_share_of_the_whole_machine() {
     // One fully busy logical processor out of 8 for a second: 12.5%.
@@ -18,6 +19,7 @@ fn cpu_is_a_share_of_the_whole_machine() {
     assert_eq!(cpu_tenths(0, SECOND, 8), Some(0));
 }
 
+// Negative tests
 #[test]
 fn cpu_is_unknown_without_elapsed_time_and_never_exceeds_the_machine() {
     assert_eq!(cpu_tenths(5, 0, 4), None);
