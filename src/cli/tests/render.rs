@@ -12,6 +12,8 @@ fn info() -> SystemInfo {
         logical_processors: 8,
         gpus: vec!["Test GPU".into()],
         npus: vec!["Test NPU".into()],
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -175,12 +177,28 @@ fn json_report_uses_null_for_missing_values() {
 
 #[test]
 fn json_report_describes_the_device_and_accelerators() {
-    let json = render_json(&info(), &Snapshot::default(), "1.0.0");
+    let mut machine = info();
+    machine.gpu_details = vec![hardware_info::model::AcceleratorInfo {
+        name: "Test GPU".into(),
+        description: Some("Graphics model".into()),
+        manufacturer: Some("Contoso".into()),
+        driver_provider: Some("Contoso drivers".into()),
+        driver_version: Some("31.0.1".into()),
+    }];
+    machine.npu_details = vec![hardware_info::model::AcceleratorInfo {
+        name: "Test NPU".into(),
+        ..Default::default()
+    }];
+    let json = render_json(&machine, &Snapshot::default(), "1.0.0");
     assert!(json.contains(
         "\"device\":{\"manufacturer\":\"Contoso\",\"model\":\"Laptop 7\",\"family\":null,\"placeholder\":false}"
     ));
     assert!(json.contains("\"gpus\":[\"Test GPU\"]"));
     assert!(json.contains("\"npus\":[\"Test NPU\"]"));
+    assert!(json.contains("\"gpuDetails\":[{\"name\":\"Test GPU\",\"description\":\"Graphics model\",\"manufacturer\":\"Contoso\",\"driverProvider\":\"Contoso drivers\",\"driverVersion\":\"31.0.1\"}]"));
+    assert!(json.contains(
+        "\"npuDetails\":[{\"name\":\"Test NPU\",\"description\":null,\"manufacturer\":null,\"driverProvider\":null,\"driverVersion\":null}]"
+    ));
 
     let mut bare = info();
     bare.device = DeviceInfo::default();
@@ -201,7 +219,9 @@ fn text_report_lists_the_detail_sections_after_the_fans() {
     let text = render_text(&detailed_info(), &snapshot, "1.0.0");
     let order: Vec<usize> = [
         "\nFans\n",
-        "\nProcessor\n",
+        "\nCentral Processing Unit (CPU)\n",
+        "\nGraphics Processing Unit (GPU)\n",
+        "\nNeural Processing Unit (NPU)\n",
         "\nMemory\n",
         "\nMainboard and BIOS\n",
     ]
@@ -226,9 +246,44 @@ fn text_report_lists_the_detail_sections_after_the_fans() {
 }
 
 #[test]
+fn accelerator_sections_do_not_attribute_firmware_zones_or_fans_to_a_device() {
+    let snapshot = Snapshot {
+        temperatures: vec![
+            Temperature {
+                id: "GFXZ".into(),
+                label: "GFXZ".into(),
+                group: Group::Gpu,
+                celsius: Some(50.0),
+            },
+            Temperature {
+                id: "TZ01".into(),
+                label: "TZ01".into(),
+                group: Group::System,
+                celsius: Some(42.0),
+            },
+        ],
+        ..Snapshot::default()
+    };
+    let text = render_text(&info(), &snapshot, "1.0.0");
+    let gpu = text
+        .split("\nGraphics Processing Unit (GPU)\n")
+        .nth(1)
+        .unwrap()
+        .split("\nNeural Processing Unit (NPU)\n")
+        .next()
+        .unwrap();
+    assert!(gpu.contains("GFXZ: 50.0 \u{b0}C (not per-device)"));
+    assert!(!gpu.contains("TZ01"));
+    assert!(gpu.contains("not attributed"));
+    assert!(gpu.contains("not collected"));
+    assert!(text.contains("Compute accelerator; NPU not confirmed"));
+}
+
+#[test]
 fn text_report_omits_sections_it_has_nothing_for() {
     let text = render_text(&info(), &Snapshot::default(), "1.0.0");
-    for heading in ["\nProcessor\n", "\nMemory\n", "\nMainboard and BIOS\n"] {
+    assert!(text.contains("\nCentral Processing Unit (CPU)\n"));
+    for heading in ["\nMemory\n", "\nMainboard and BIOS\n"] {
         assert!(!text.contains(heading), "{text}");
     }
 }

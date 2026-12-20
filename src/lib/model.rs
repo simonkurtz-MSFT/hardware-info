@@ -53,6 +53,19 @@ pub struct Temperature {
     pub group: Group,
 }
 
+/// Stable information Windows provides for a present display adapter or
+/// compute accelerator. These fields describe the device and driver; they are
+/// not live readings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcceleratorInfo {
+    pub name: String,
+    /// Windows device description, which can differ from the friendly name.
+    pub description: Option<String>,
+    pub manufacturer: Option<String>,
+    pub driver_provider: Option<String>,
+    pub driver_version: Option<String>,
+}
+
 /// One fan. `rpm` is `None` when the fan exists but did not report a speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fan {
@@ -68,8 +81,12 @@ pub struct SystemInfo {
     pub logical_processors: u32,
     /// Display adapters (GPUs). Empty when Windows lists none.
     pub gpus: Vec<String>,
-    /// Neural processing units. Empty when Windows lists none.
+    /// Compute accelerators, which are not necessarily NPUs.
     pub npus: Vec<String>,
+    /// Additional stable details for present display adapters.
+    pub gpu_details: Vec<AcceleratorInfo>,
+    /// Additional stable details for present compute accelerators.
+    pub npu_details: Vec<AcceleratorInfo>,
     /// Architecture this program was compiled for.
     pub build_arch: Arch,
     /// Architecture of the machine; differs from `build_arch` under emulation.

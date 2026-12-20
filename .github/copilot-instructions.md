@@ -1,5 +1,10 @@
 # Repository instructions
 
+Always adhere to every applicable repository style and lint rule. Run the
+repository's formatting, lint, test and build checks before committing or
+opening a pull request, fix any failures, and do not bypass or suppress a rule
+without explicit approval.
+
 ## Project documentation
 
 Keep the README and primary documentation landing page in this order:
@@ -100,6 +105,11 @@ These files may contain thin FFI layers under the safety rules below. Keep the
 CLI import allowlist unchanged. Test that disabled, reset and invalid settings
 make zero requests, that a relaunch cannot check twice, and that untrusted tags
 cannot change the link destination.
+
+The owner permits the window to import the Windows `dxgi.dll` and `dxcore.dll`
+for GPU and NPU information. This does not permit dynamic loading, network
+access, reading identifying data, widening the CLI allowlist, or enabling
+additional APIs or dependencies without the applicable review.
 
 Never loosen an allowlist to make a change pass. Any widening requires explicit
 owner approval and a note in [docs/privacy.md](../docs/privacy.md) and the

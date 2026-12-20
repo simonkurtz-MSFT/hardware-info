@@ -27,10 +27,10 @@ The window and both terminal formats list zones in groups, and `--json` gives
 each zone a `group` of `system`, `cpu`, `gpu` or `npu`. A group with no zones is
 left out rather than shown empty.
 
-Windows does not say which component a zone measures, and no unprivileged Windows
-interface reports a CPU, GPU or NPU temperature separately (the only temperature
-counter set is `Thermal Zone Information`, and the GPU driver interface in
-`gdi32.dll` returned no usable temperature when tried). So the app assigns a
+Windows does not say which component a thermal zone measures. The GPU driver
+interface in `gdi32.dll` returned no usable temperature on the hardware tried.
+Other Windows or vendor interfaces may expose additional readings, but they
+are not used here. The app assigns a
 zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 
 | Group  | A zone is placed here when its name, or the name of a parent scope, contains                      |
@@ -127,6 +127,47 @@ CPU model.
 GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
 multi-GPU machines have not been observed.
 
+### Graphics and neural-processing details
+
+**GPU source:** present devices in the Windows `Display` setup class. The
+window and terminal add the device description, manufacturer, driver provider
+and driver version that Windows stores for each adapter, when available. Names
+and details are read within the same present-device enumeration. SetupAPI
+supplies the friendly name, description and manufacturer; only `ProviderName`
+and `DriverVersion` are read from the device's driver key. No device instance
+ID or other machine-part identifier is read.
+
+**NPU source:** present devices in the Windows `ComputeAccelerator` setup
+class. Windows calls this a compute accelerator, not every member is known to
+be a neural processing unit. The app shows the name, manufacturer and driver
+version and provider only when Windows reports them. It does not infer TOPS or capabilities
+from a marketing name or CPU model.
+
+These setup properties do not include live clocks, fan speed, power,
+utilization or memory usage. Windows provides GPU performance counters and
+[DXGI memory information](https://learn.microsoft.com/windows-hardware/drivers/display/retrieving-graphics-memory-numbers)
+on supported systems. Their per-adapter use needs further privacy review: DXGI
+adds a DLL outside the current allowlist and its descriptor includes adapter
+identifiers. The app does not use either source to infer NPU activity or
+per-device results. Other GPU/NPU clocks and sensors can depend on vendor
+interfaces and drivers; availability varies by hardware and Windows version.
+
+The cards and terminal show clock, utilization, memory and power as unavailable
+from supported sources and fan speed as not attributable. The separately
+sampled firmware-name-grouped zones are shown under the relevant card too, but
+**are not guaranteed GPU/NPU temperatures or mapped to an individual device**.
+Generic zones and system fans are never substituted. When no adapter or
+accelerator is listed, the app says `not detected`; unavailable driver versions
+are marked unavailable. Multiple adapters are listed in Windows enumeration
+order. Multi-GPU systems, NPU vendors, named zones, and the new card layout have
+not been verified on all hardware or on ARM64.
+
+The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and
+`npuDetails` arrays have one object per enumerated device, with `name`,
+`description`, `manufacturer`, `driverProvider` and `driverVersion`; missing
+optional values are `null`. Firmware zones remain in the separate `temperatures`
+array and are not linked to an individual device.
+
 ## Processor, memory and mainboard details
 
 The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and
@@ -169,7 +210,7 @@ fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read
 
 **What this does not show**, compared with tools such as CPU-Z: core voltage and
 per-core clocks, the memory timings (CAS latency and so on), the SPD contents,
-graphics memory and driver details, and benchmarks. Voltage and timings need a
+graphics memory and benchmarks. Voltage and timings need a
 kernel driver or vendor library; per-core clocks and the others are simply not
 implemented. None of that is faked or estimated.
 

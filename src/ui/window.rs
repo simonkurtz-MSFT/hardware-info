@@ -48,10 +48,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
-use hardware_info::model::{Snapshot, SystemInfo};
+use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, fan_explanation, format_rpm, group_explanation, mainboard_rows,
-    memory_rows, processor_rows, system_rows, visible_groups,
+    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, cpu_rows, fan_explanation, format_rpm,
+    gpu_rows, group_explanation, mainboard_rows, memory_rows, npu_rows, system_rows,
+    visible_groups,
 };
 use hardware_info::sampler::Sampler;
 use hardware_info::system;
@@ -1882,18 +1883,25 @@ impl Dashboard<'_> {
     fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
         let s = |v| scale(v, self.dpi);
         let (p, r, colors) = (self.painter, self.resources, self.palette);
-        let bounds = rect(self.columns.place(card, s(42) + height + s(10)));
+        let title_width =
+            (self.columns.width - s(64) - if note.is_some() { s(32) } else { 0 }).max(1);
+        let header_height = p
+            .wrapped_height(r.heading, card.title(), title_width)
+            .max(s(30));
+        let body_offset = s(12) + header_height;
+        let bounds = rect(self.columns.place(card, body_offset + height + s(10)));
         let header = RECT {
             left: bounds.left + s(16),
             right: bounds.right - s(16),
             top: bounds.top + s(8),
-            bottom: bounds.top + s(38),
+            bottom: bounds.top + s(8) + header_height,
         };
         if bounds.bottom > 0 && bounds.top < p.visible_height {
             p.card(&bounds, r, s(16));
             r.icons.card(p.dc, card, header.left, header.top + s(3));
             let mut title = RECT {
                 left: header.left + s(32),
+                right: header.right - if note.is_some() { s(32) } else { 0 },
                 ..header
             };
             p.text(
@@ -1901,7 +1909,7 @@ impl Dashboard<'_> {
                 colors.text,
                 card.title(),
                 &mut title,
-                SINGLE_LINE,
+                DT_WORDBREAK,
             );
         }
         if let Some(text) = note {
@@ -1927,7 +1935,7 @@ impl Dashboard<'_> {
             }
         }
         RECT {
-            top: bounds.top + s(42),
+            top: bounds.top + body_offset,
             bottom: bounds.bottom - s(10),
             ..header
         }
@@ -2104,6 +2112,10 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         PLACEHOLDER_NOTE
     });
     board.rows(Card::System, &system, note);
+    let mainboard = mainboard_rows(&app.info);
+    if !mainboard.is_empty() {
+        board.rows(Card::Mainboard, &mainboard, None);
+    }
 
     let row_height = s(26);
     let fans = &app.snapshot.fans;
@@ -2245,15 +2257,47 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         }
     }
 
+    let mut graphics = gpu_rows(&app.info);
+    if !app.info.gpus.is_empty() || !app.info.gpu_details.is_empty() {
+        graphics.extend(accelerator_monitor_rows(
+            &app.snapshot,
+            Group::Gpu,
+            |value| format_temperature(value, app.settings.unit),
+        ));
+    }
+    let mut neural = npu_rows(&app.info);
+    if !app.info.npus.is_empty() || !app.info.npu_details.is_empty() {
+        neural.extend(accelerator_monitor_rows(
+            &app.snapshot,
+            Group::Npu,
+            |value| format_temperature(value, app.settings.unit),
+        ));
+    }
     let mut live_span = (i32::MAX, i32::MIN);
-    for (card, rows) in [
-        (Card::Processor, processor_rows(&app.info, &app.snapshot)),
-        (Card::Memory, memory_rows(&app.info, &app.snapshot)),
-        (Card::Mainboard, mainboard_rows(&app.info)),
+    for (card, rows, note) in [
+        (Card::Processor, cpu_rows(&app.info, &app.snapshot), None),
+        (
+            Card::Graphics,
+            graphics,
+            Some(
+                "Firmware zone names are not proof of a GPU temperature and cannot be matched to an adapter. Fan speeds and clocks are not attributed.",
+            ),
+        ),
+        (
+            Card::NeuralProcessing,
+            neural,
+            Some(
+                "Windows lists compute accelerators, which are not necessarily NPUs. Firmware zones are not per-device readings; fan speeds and clocks are not attributed.",
+            ),
+        ),
+        (Card::Memory, memory_rows(&app.info, &app.snapshot), None),
     ] {
         if !rows.is_empty() {
-            let body = board.rows(card, &rows, None);
-            if matches!(card, Card::Processor | Card::Memory) {
+            let body = board.rows(card, &rows, note);
+            if matches!(
+                card,
+                Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory
+            ) {
                 live_span.0 = live_span.0.min(body.top + app.scroll);
                 live_span.1 = live_span.1.max(body.bottom + app.scroll);
             }

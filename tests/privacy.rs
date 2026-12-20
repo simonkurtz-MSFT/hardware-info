@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// Crates allowed in the dependency graph.
 const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"];
 
-/// DLLs the executables may import. Anything else, in particular any
+/// DLLs both executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
 /// `shell32.dll` is used by the privilege handoff, tray and fixed author link.
 /// `ole32.dll` is used only to initialize COM before the UAC shell call.
@@ -25,6 +25,8 @@ const ALLOWED_DLLS: &[&str] = &[
     "shell32.dll",
     "ole32.dll",
 ];
+/// Additional owner-approved Windows graphics DLLs for the window only.
+const ALLOWED_WINDOW_DLLS: &[&str] = &["dxgi.dll", "dxcore.dll"];
 const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
 
 /// `windows-sys` feature prefixes that would expose network APIs.
@@ -684,6 +686,17 @@ fn the_settings_store_writes_only_its_own_key() {
     assert!(!code.contains("std::fs"));
 }
 
+#[test]
+fn accelerator_driver_registry_reads_are_limited_to_descriptive_values() {
+    let system = read(&manifest_dir().join("src").join("lib").join("system.rs"));
+    let code = code_only(&system);
+    assert_eq!(code.matches("SetupDiOpenDevRegKey(").count(), 1);
+    assert_eq!(code.matches("registry_sz(key,").count(), 2);
+    assert!(code.contains("registry_sz(key, \"ProviderName\")"));
+    assert!(code.contains("registry_sz(key, \"DriverVersion\")"));
+    assert!(code.contains("DIREG_DRV, KEY_READ"));
+}
+
 /// Words that name data identifying a machine, its parts or its user. The
 /// program shows hardware specifications, never identity, so no source may
 /// read, hold or print any of these. Matched case-insensitively against code;
@@ -886,7 +899,15 @@ fn imported_dlls(image: &[u8]) -> Vec<String> {
     names
 }
 
-fn assert_imports_allowed(binary: &str) {
+fn is_allowed_dll(name: &str, window: bool) -> bool {
+    ALLOWED_DLLS.contains(&name)
+        || (window && ALLOWED_WINDOW_DLLS.contains(&name))
+        || ALLOWED_DLL_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+}
+
+fn assert_imports_allowed(binary: &str, window: bool) {
     let image = fs::read(binary).unwrap_or_else(|e| panic!("cannot read {binary}: {e}"));
     let dlls = imported_dlls(&image);
     assert!(
@@ -896,12 +917,7 @@ fn assert_imports_allowed(binary: &str) {
 
     let unexpected: Vec<&String> = dlls
         .iter()
-        .filter(|name| {
-            !ALLOWED_DLLS.contains(&name.as_str())
-                && !ALLOWED_DLL_PREFIXES
-                    .iter()
-                    .any(|prefix| name.starts_with(prefix))
-        })
+        .filter(|name| !is_allowed_dll(name, window))
         .collect();
     assert!(
         unexpected.is_empty(),
@@ -911,12 +927,26 @@ fn assert_imports_allowed(binary: &str) {
 
 #[test]
 fn window_executable_imports_no_network_libraries() {
-    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info"));
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info"), true);
 }
 
 #[test]
 fn console_executable_imports_no_network_libraries() {
-    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"));
+    assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"), false);
+}
+
+#[test]
+fn graphics_dlls_are_allowed_only_for_the_window() {
+    for dll in ["dxgi.dll", "dxcore.dll"] {
+        let names = imported_dlls(&build_pe_importing(dll));
+        assert_eq!(names, [dll]);
+        assert!(is_allowed_dll(&names[0], true));
+        assert!(!is_allowed_dll(&names[0], false));
+    }
+    for dll in ["ws2_32.dll", "winhttp.dll", "wininet.dll"] {
+        assert!(!is_allowed_dll(dll, true));
+        assert!(!is_allowed_dll(dll, false));
+    }
 }
 
 #[test]

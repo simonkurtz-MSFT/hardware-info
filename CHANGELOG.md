@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Graphics and neural-processing cards, with multiple display/compute
+  accelerators, Windows-reported manufacturer and driver version, and honest
+  not-detected or unavailable states. The existing `gpus` and `npus` JSON name
+  arrays remain unchanged; new `gpuDetails` and `npuDetails` objects add stable
+  information without live vendor metrics or device-instance identifiers.
 - SemVer prerelease tags such as `1.2.3-beta.1` use the release workflow and
   publish as GitHub prereleases without selecting Latest.
 - A stable-tag release workflow that reuses CI, validates version-specific
@@ -143,6 +148,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Approved `dxgi.dll` and `dxcore.dll` in the window's import allowlist for
+  future GPU and NPU information; neither is used yet. The CLI allowlist and
+  the restrictions on networking, dynamic loading and identifying data remain
+  unchanged. See [Privacy](docs/privacy.md).
+- Moved the Mainboard and BIOS card directly below System when details are
+  available.
+- Grouped the CPU, GPU and NPU cards together, spelling out their full names
+  and using concise labels for unavailable readings. Show firmware-name-grouped
+  GPU/NPU thermal zones as non-device-specific readings, and explicitly mark clocks, utilization,
+  memory, power and per-device fans as unavailable from supported sources.
+  Windows-reported device descriptions and driver providers are now included
+  in the cards and additional JSON detail fields. Adapter names and details
+  come from one enumeration; no privacy allowlist is widened.
 - Separated Rust unit-test modules from production source files, moved the
   automation test suite under `tests/automation/`, and documented test discovery
   and naming conventions.

@@ -7,13 +7,15 @@ macro_rules! art {
     };
 }
 
-pub const CARDS: [(Card, &[u8]); 7] = [
+pub const CARDS: [(Card, &[u8]); 9] = [
     (Card::System, art!("system")),
     (Card::Temperatures, art!("temperatures")),
     (Card::Fans, art!("fans")),
     (Card::Processor, art!("processor")),
     (Card::Memory, art!("memory")),
     (Card::Mainboard, art!("mainboard")),
+    (Card::Graphics, art!("processor")),
+    (Card::NeuralProcessing, art!("processor")),
     (Card::App, art!("app")),
 ];
 pub const INFO: &[u8] = art!("info");

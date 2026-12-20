@@ -11,6 +11,8 @@ fn info() -> SystemInfo {
         logical_processors: 8,
         gpus: vec!["Test GPU".into()],
         npus: vec!["Test NPU".into()],
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -121,6 +123,39 @@ fn system_rows_list_each_adapter_and_flag_a_placeholder_model() {
 }
 
 #[test]
+fn accelerator_rows_separate_adapters_and_missing_details() {
+    let mut machine = info();
+    machine.gpus = vec!["GPU A".into(), "GPU B".into()];
+    machine.gpu_details = vec![
+        crate::model::AcceleratorInfo {
+            name: "GPU A".into(),
+            description: Some("Adapter model".into()),
+            manufacturer: Some("Contoso".into()),
+            driver_provider: Some("Driver maker".into()),
+            driver_version: Some("31.0.1".into()),
+        },
+        crate::model::AcceleratorInfo {
+            name: "GPU B".into(),
+            ..Default::default()
+        },
+    ];
+    let rows = gpu_rows(&machine);
+    assert_eq!(rows[0].value, "GPU A");
+    assert_eq!(rows[1].value, "Description: Adapter model");
+    assert_eq!(rows[2].value, "Manufacturer: Contoso");
+    assert_eq!(rows[3].value, "Driver provider: Driver maker");
+    assert_eq!(rows[4].value, "Driver version: 31.0.1");
+    assert_eq!(rows[5].value, "GPU B");
+    assert_eq!(rows[6].value, "Driver version: unavailable");
+
+    machine.gpus.clear();
+    machine.gpu_details.clear();
+    let missing = gpu_rows(&machine);
+    assert_eq!(missing[0].value, NOT_DETECTED);
+    assert!(missing[0].missing);
+}
+
+#[test]
 fn only_groups_with_sensors_are_visible() {
     assert_eq!(visible_groups(&Snapshot::default()), []);
     assert_eq!(
@@ -188,8 +223,16 @@ fn rows_text(rows: &[Row]) -> Vec<String> {
 }
 
 #[test]
-fn a_machine_that_reports_nothing_has_no_detail_sections() {
-    assert_eq!(detail_sections(&info(), &Snapshot::default()), []);
+fn missing_accelerators_do_not_create_detail_sections() {
+    let mut machine = info();
+    machine.gpus.clear();
+    machine.npus.clear();
+    machine.gpu_details.clear();
+    machine.npu_details.clear();
+    machine.hardware = Hardware::default();
+    let sections = detail_sections(&machine, &Snapshot::default());
+    assert_eq!(sections.len(), 1);
+    assert_eq!(sections[0].heading, CPU_HEADING);
 }
 
 #[test]
@@ -384,9 +427,55 @@ fn sections_come_in_a_fixed_order_and_skip_empty_ones() {
     machine.hardware.processor.vendor = Some("GenuineContoso".into());
     let sections = detail_sections(&machine, &Snapshot::default());
     let headings: Vec<_> = sections.iter().map(|section| section.heading).collect();
-    assert_eq!(headings, ["Processor", "Mainboard and BIOS"]);
+    assert_eq!(
+        headings,
+        [CPU_HEADING, GPU_HEADING, NPU_HEADING, "Mainboard and BIOS"]
+    );
     let live: Vec<_> = sections.iter().map(|section| section.live).collect();
-    assert_eq!(live, [true, false], "only the processor shows live values");
+    assert_eq!(
+        live,
+        [true, true, true, false],
+        "only processor and accelerator sections show live values"
+    );
+}
+
+#[test]
+fn accelerator_monitor_shows_only_firmware_named_zones_without_assigning_devices() {
+    let snapshot = Snapshot {
+        temperatures: vec![
+            grouped("a", "GFXZ", Some(42.0), Group::Gpu),
+            grouped("b", "NPUZ", None, Group::Npu),
+            grouped("c", "TZ01", Some(70.0), Group::System),
+        ],
+        ..Snapshot::default()
+    };
+    let gpu = accelerator_monitor_rows(&snapshot, Group::Gpu, |t| {
+        t.map_or_else(|| "n/a".to_string(), |v| format!("{v:.1} C"))
+    });
+    assert_eq!(
+        values(&gpu, "Firmware zone"),
+        ["GFXZ: 42.0 C (not per-device)"]
+    );
+    assert!(
+        gpu.iter()
+            .any(|row| row.label == "Fan speed" && row.missing && row.value == "not attributed")
+    );
+    for label in ["Clock", "Utilization", "Memory", "Power"] {
+        assert_eq!(values(&gpu, label), ["not collected"]);
+    }
+    let npu = accelerator_monitor_rows(&snapshot, Group::Npu, |_| "n/a".into());
+    assert_eq!(
+        values(&npu, "Firmware zone"),
+        ["NPUZ: n/a (not per-device)"]
+    );
+    assert!(
+        npu.iter()
+            .find(|row| row.label == "Firmware zone")
+            .unwrap()
+            .missing
+    );
+    let empty = accelerator_monitor_rows(&Snapshot::default(), Group::Gpu, |_| unreachable!());
+    assert_eq!(values(&empty, "Firmware zone"), ["not found"]);
 }
 
 #[test]

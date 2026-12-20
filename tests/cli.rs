@@ -22,7 +22,7 @@ fn text_report_has_the_expected_sections() {
         "Architecture:",
         "Temperatures",
         "Fans",
-        "Processor",
+        "Central Processing Unit (CPU)",
         "Memory",
     ] {
         assert!(text.contains(heading), "missing `{heading}` in:\n{text}");
