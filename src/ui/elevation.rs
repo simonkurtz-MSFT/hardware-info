@@ -31,7 +31,6 @@ use hardware_info::win::wide;
 use crate::handoff::{self, ChildCleanup, HandoffError};
 
 const MAX_PATH_UNITS: usize = 32_768;
-const ERROR_CANCELLED: u32 = 1223;
 
 struct OwnedHandle(HANDLE);
 
@@ -283,6 +282,14 @@ fn token_elevated(token: HANDLE) -> Option<bool> {
 /// Starts this executable with the UAC `runas` verb and safe, generated
 /// settings arguments. Windows still owns the consent or credential prompt.
 pub fn start_elevated(owner: usize, arguments: &str) -> Result<ChildProcess, u32> {
+    start_elevated_with(owner, arguments, launch_elevated)
+}
+
+fn start_elevated_with(
+    owner: usize,
+    arguments: &str,
+    launch: fn(SHELLEXECUTEINFOW) -> Result<HANDLE, u32>,
+) -> Result<ChildProcess, u32> {
     let Some(path) = own_path() else {
         // SAFETY: own_path returns None after a failed GetModuleFileNameW call.
         return Err(unsafe { GetLastError() });
@@ -299,32 +306,7 @@ pub fn start_elevated(owner: usize, arguments: &str) -> Result<ChildProcess, u32
     info.lpParameters = parameters.as_ptr();
     info.nShow = SW_SHOWNORMAL;
 
-    // ShellExecuteEx may use COM shell extensions, so initialize COM on this
-    // worker thread before asking the shell to display UAC.
-    // SAFETY: this thread has no prior COM initialization; null selects defaults.
-    let com_result = unsafe { CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as u32) };
-    if com_result < 0 {
-        return Err(com_result as u32);
-    }
-    // SAFETY: all string pointers remain live through the call; ShellExecuteEx
-    // receives only this executable, the fixed `runas` verb and generated args.
-    let ok = unsafe { ShellExecuteExW(&mut info) };
-    let error = if ok == 0 {
-        // SAFETY: read the ShellExecuteEx error before uninitializing COM.
-        unsafe { GetLastError() }
-    } else {
-        0
-    };
-    // SAFETY: CoInitializeEx succeeded above and is balanced once.
-    unsafe { CoUninitialize() };
-    if ok == 0 {
-        return if error == ERROR_CANCELLED {
-            Err(ERROR_CANCELLED)
-        } else {
-            Err(error)
-        };
-    }
-    let Some(process) = OwnedHandle::new(info.hProcess) else {
+    let Some(process) = OwnedHandle::new(launch(info)?) else {
         return Err(6);
     };
     // SAFETY: `process` is the valid process handle returned by ShellExecuteExW.
@@ -339,6 +321,39 @@ pub fn start_elevated(owner: usize, arguments: &str) -> Result<ChildProcess, u32
     })
 }
 
+fn launch_elevated(info: SHELLEXECUTEINFOW) -> Result<HANDLE, u32> {
+    with_elevation_apartment(info, launch_via_shell)
+}
+
+fn with_elevation_apartment(
+    info: SHELLEXECUTEINFOW,
+    launch: fn(SHELLEXECUTEINFOW) -> Result<HANDLE, u32>,
+) -> Result<HANDLE, u32> {
+    // ShellExecuteEx may use COM shell extensions, so initialize COM on this
+    // worker thread before asking the shell to display UAC.
+    // SAFETY: this thread has no prior COM initialization; null selects defaults.
+    let com_result = unsafe { CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED as u32) };
+    if com_result < 0 {
+        return Err(com_result as u32);
+    }
+    let result = launch(info);
+    // SAFETY: CoInitializeEx succeeded above and is balanced once.
+    unsafe { CoUninitialize() };
+    result
+}
+
+fn launch_via_shell(mut info: SHELLEXECUTEINFOW) -> Result<HANDLE, u32> {
+    // SAFETY: all string pointers remain live through the call; ShellExecuteEx
+    // receives only this executable, the fixed `runas` verb and generated args.
+    let ok = unsafe { ShellExecuteExW(&mut info) };
+    if ok == 0 {
+        // SAFETY: read the ShellExecuteEx error before uninitializing COM.
+        Err(unsafe { GetLastError() })
+    } else {
+        Ok(info.hProcess)
+    }
+}
+
 /// Starts this executable with the interactive shell token, which is not
 /// elevated. The command line is built from this executable's path and
 /// validated numeric settings only.
@@ -347,6 +362,39 @@ pub fn start_standard_user(
     arguments: &str,
 ) -> Result<ChildProcess, HandoffError> {
     handoff::validate_standard_token(profile.is_elevated())?;
+    start_standard_user_with(arguments, &|path, command_line, startup, process_info| {
+        // SAFETY: the primary token is the interactive shell's, the executable
+        // path is this program's own path, and the writable command line contains
+        // only quoted path text plus generated numeric settings.
+        let ok = unsafe {
+            CreateProcessWithTokenW(
+                profile.primary_handle(),
+                0,
+                path.as_ptr(),
+                command_line.as_mut_ptr(),
+                0,
+                null(),
+                null(),
+                startup,
+                process_info,
+            )
+        };
+        if ok == 0 {
+            // SAFETY: CreateProcessWithTokenW just failed on this thread.
+            Err(unsafe { GetLastError() })
+        } else {
+            Ok(())
+        }
+    })
+}
+
+type StandardLaunch<'a> =
+    dyn Fn(&[u16], &mut [u16], &STARTUPINFOW, &mut PROCESS_INFORMATION) -> Result<(), u32> + 'a;
+
+fn start_standard_user_with(
+    arguments: &str,
+    launch: &StandardLaunch<'_>,
+) -> Result<ChildProcess, HandoffError> {
     let Some(path) = own_path() else {
         // SAFETY: own_path returns None after a failed GetModuleFileNameW call.
         return Err(HandoffError::LaunchFailed(unsafe { GetLastError() }));
@@ -356,28 +404,8 @@ pub fn start_standard_user(
     let startup = standard_startup_info();
     // SAFETY: this Windows structure is plain data and the API fills its handles.
     let mut process_info: PROCESS_INFORMATION = unsafe { zeroed() };
-    // SAFETY: the primary token is the interactive shell's, the executable
-    // path is this program's own path, and the writable command line contains
-    // only quoted path text plus generated numeric settings.
-    let ok = unsafe {
-        CreateProcessWithTokenW(
-            profile.primary_handle(),
-            0,
-            path.as_ptr(),
-            command_line.as_mut_ptr(),
-            0,
-            null(),
-            null(),
-            &startup,
-            &mut process_info,
-        )
-    };
-    if ok == 0 {
-        // SAFETY: CreateProcessWithTokenW just failed on this thread.
-        return Err(HandoffError::StandardLaunchFailed(unsafe {
-            GetLastError()
-        }));
-    }
+    launch(&path, &mut command_line, &startup, &mut process_info)
+        .map_err(HandoffError::StandardLaunchFailed)?;
     // SAFETY: CreateProcessWithTokenW returned this owned thread handle.
     unsafe { CloseHandle(process_info.hThread) };
     let Some(process) = OwnedHandle::new(process_info.hProcess) else {

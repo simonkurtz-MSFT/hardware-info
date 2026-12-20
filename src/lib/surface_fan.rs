@@ -192,6 +192,36 @@ mod platform {
         output: [u8; 2],
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    pub(super) enum TransferState {
+        Ready,
+        Failed,
+        TimedOut,
+        StillInFlight,
+    }
+
+    pub(super) fn finish_submission(
+        submission: Result<(), u32>,
+        wait: &dyn Fn(u32) -> bool,
+        cancel: &dyn Fn(),
+    ) -> TransferState {
+        match submission {
+            Ok(()) => TransferState::Ready,
+            Err(ERROR_IO_PENDING) => {
+                if wait(1000) {
+                    return TransferState::Ready;
+                }
+                cancel();
+                if wait(250) {
+                    TransferState::TimedOut
+                } else {
+                    TransferState::StillInFlight
+                }
+            }
+            Err(_) => TransferState::Failed,
+        }
+    }
+
     fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
         let handle = device.as_raw_handle();
         // SAFETY: unnamed, manual-reset event with default security and no initial signal.
@@ -224,23 +254,32 @@ mod platform {
                 overlapped,
             )
         };
-        if ok == 0 {
+        let submission = if ok == 0 {
             // SAFETY: read the calling thread's error immediately after the failed call.
-            if unsafe { GetLastError() } != ERROR_IO_PENDING {
-                return Err(FAILED);
-            }
+            Err(unsafe { GetLastError() })
+        } else {
+            Ok(())
+        };
+        match finish_submission(
+            submission,
             // SAFETY: this request exclusively owns the event and OVERLAPPED.
-            if unsafe { WaitForSingleObject(event.as_raw_handle(), 1000) } != WAIT_OBJECT_0 {
-                // SAFETY: cancellation can race completion; in either case wait for the
-                // event before releasing anything the driver might still reference.
+            &|timeout| unsafe {
+                WaitForSingleObject(event.as_raw_handle(), timeout) == WAIT_OBJECT_0
+            },
+            &|| {
+                // SAFETY: the device and pending request remain live; the
+                // post-cancel wait controls whether the buffers can be freed.
                 unsafe { CancelIoEx(handle, overlapped) };
-                // SAFETY: the event remains live even if cancellation failed.
-                if unsafe { WaitForSingleObject(event.as_raw_handle(), 250) } != WAIT_OBJECT_0 {
-                    // A stuck driver still owns these addresses. Keep this one transfer
-                    // alive until process exit; the caller disables the hub on error.
-                    std::mem::forget(io);
-                    std::mem::forget(event);
-                }
+            },
+        ) {
+            TransferState::Ready => {}
+            TransferState::Failed => return Err(FAILED),
+            TransferState::TimedOut => return Err(TIMEOUT),
+            TransferState::StillInFlight => {
+                // A stuck driver still owns these addresses. Keep this one transfer
+                // alive until process exit; the caller disables the hub on error.
+                std::mem::forget(io);
+                std::mem::forget(event);
                 return Err(TIMEOUT);
             }
         }

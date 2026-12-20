@@ -411,6 +411,52 @@ fn minimize_posts_a_tray_hide_only_in_tray_mode_and_skips_a_restored_window() {
 }
 
 #[test]
+fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let scroll = app_from_window(window.0).unwrap().scroll;
+
+    toggle_menu_with(window.0, BarMenu::Settings, false, open);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.open_menu, Some(BarMenu::Settings));
+    let settings_popup = app.menu_popup;
+    assert!(!settings_popup.is_null());
+    toggle_menu_with(window.0, BarMenu::Settings, false, |_, _, _, _, _, _, _| {
+        panic!("toggling the open menu must not create another window")
+    });
+    assert!(!is_window(settings_popup));
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+    assert!(window.take_message(WM_MENU_CLOSED).is_some());
+
+    toggle_menu_with(window.0, BarMenu::Settings, true, open);
+    let old_popup = app_from_window(window.0).unwrap().menu_popup;
+    toggle_menu_with(window.0, BarMenu::About, true, open);
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.open_menu, Some(BarMenu::About));
+    let about_popup = app.menu_popup;
+    assert_ne!(old_popup, about_popup);
+    assert!(!is_window(old_popup));
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, about_popup);
+
+    window.send(WM_KEYDOWN, VK_DOWN.into(), 0);
+    window.send(WM_KEYDOWN, VK_TAB.into(), 0);
+    window.send(WM_MOUSEWHEEL, 120 << 16, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, scroll);
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    assert!(window.take_message(WM_COMMAND).is_none());
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    toggle_menu_with(window.0, BarMenu::About, false, |_, _, _, _, _, _, _| {
+        null_mut()
+    });
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+}
+
+#[test]
 fn tray_event_routing_ignores_unrelated_events_and_only_exit_posts_close() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONUP};
 

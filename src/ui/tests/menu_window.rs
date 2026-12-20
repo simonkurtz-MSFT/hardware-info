@@ -57,7 +57,7 @@ impl Drop for HiddenWindow {
 }
 
 fn popup(owner: &HiddenWindow, entries: Vec<Entry>, keyboard: bool) -> HiddenWindow {
-    let (x, y, menu) = prepare(
+    let hwnd = open_hidden(
         owner.0,
         (10, 36),
         entries,
@@ -72,16 +72,29 @@ fn popup(owner: &HiddenWindow, entries: Vec<Entry>, keyboard: bool) -> HiddenWin
         96,
         keyboard,
     );
-    let hwnd = create(x, y, menu);
     assert!(!hwnd.is_null(), "could not create hidden menu");
     HiddenWindow(hwnd)
+}
+
+pub(crate) fn open_hidden(
+    owner: HWND,
+    anchor: (i32, i32),
+    entries: Vec<Entry>,
+    width: i32,
+    colors: Colors,
+    dpi: u32,
+    keyboard: bool,
+) -> HWND {
+    static REGISTERED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    assert!(*REGISTERED.get_or_init(register));
+    let (x, y, menu) = prepare(owner, anchor, entries, width, colors, dpi, keyboard);
+    create(x, y, menu)
 }
 
 // Positive and negative: the real popup procedure paints both menus and posts
 // choices to a hidden owner, which never dispatches them to settings or the browser.
 #[test]
 fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks() {
-    assert!(register());
     let owner = HiddenWindow::owner();
     let settings = popup(&owner, menu::settings_entries(&Settings::default()), false);
     send_key(settings.0, VK_RETURN);

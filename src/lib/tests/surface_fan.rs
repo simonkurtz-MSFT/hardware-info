@@ -84,10 +84,12 @@ fn rejects_malformed_or_unsupported_replies() {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::surface_fan::platform::{TransferState, finish_submission};
     use crate::win::wide;
     use std::cell::Cell;
     use std::fs::File;
     use std::os::windows::io::OwnedHandle;
+    use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
 
     const PATH: &str = r"\\?\acpi#mshw0084#fixture";
     const QUERY_ERROR: &str = "Fixture hub transaction failed";
@@ -202,5 +204,52 @@ mod windows {
         assert_eq!(snapshot.fans, before);
         hub.read_with(&mut snapshot, &|_, _| panic!("the hub is disabled"));
         assert_eq!(snapshot.fan_note, Some(QUERY_ERROR));
+    }
+
+    #[test]
+    fn surface_transfer_keeps_pending_buffers_alive_until_the_event_is_signaled() {
+        use std::cell::RefCell;
+
+        enum Call {
+            Wait(u32),
+            Cancel,
+        }
+        for (submission, waits, expected) in [
+            (Ok(()), &[][..], TransferState::Ready),
+            (Err(5), &[], TransferState::Failed),
+            (Err(ERROR_IO_PENDING), &[true], TransferState::Ready),
+            (
+                Err(ERROR_IO_PENDING),
+                &[false, true],
+                TransferState::TimedOut,
+            ),
+            (
+                Err(ERROR_IO_PENDING),
+                &[false, false],
+                TransferState::StillInFlight,
+            ),
+        ] {
+            let calls = RefCell::new(Vec::new());
+            let next = Cell::new(0);
+            let result = finish_submission(
+                submission,
+                &|timeout| {
+                    calls.borrow_mut().push(Call::Wait(timeout));
+                    let index = next.get();
+                    next.set(index + 1);
+                    waits[index]
+                },
+                &|| calls.borrow_mut().push(Call::Cancel),
+            );
+            assert_eq!(result, expected);
+            match waits {
+                [] => assert!(calls.borrow().is_empty()),
+                [true] => assert!(matches!(calls.borrow().as_slice(), [Call::Wait(1000)])),
+                _ => assert!(matches!(
+                    calls.borrow().as_slice(),
+                    [Call::Wait(1000), Call::Cancel, Call::Wait(250)]
+                )),
+            }
+        }
     }
 }

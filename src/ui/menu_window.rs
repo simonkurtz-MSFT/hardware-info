@@ -671,3 +671,6 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
 #[cfg(test)]
 #[path = "tests/menu_window.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) use tests::open_hidden;

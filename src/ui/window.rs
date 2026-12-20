@@ -729,6 +729,13 @@ fn menu_colors(palette: &Palette) -> menu_window::Colors {
 /// itself, in steps, because opening the drop-down changes the mouse capture,
 /// which re-enters the window procedure.
 fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
+    toggle_menu_with(hwnd, menu, from_keyboard, menu_window::open);
+}
+
+type OpenPopup =
+    fn(HWND, (i32, i32), Vec<menu::Entry>, i32, menu_window::Colors, u32, bool) -> HWND;
+
+fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPopup) {
     let Some(app) = app_from_window(hwnd) else {
         return;
     };
@@ -762,7 +769,7 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
     );
     // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
     unsafe { ClientToScreen(hwnd, &mut anchor) };
-    let popup = menu_window::open(
+    let popup = open(
         hwnd,
         (anchor.x, anchor.y),
         entries,
