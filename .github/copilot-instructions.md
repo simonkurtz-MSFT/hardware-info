@@ -1,5 +1,10 @@
 # Repository instructions
 
+Always adhere to every applicable repository style and lint rule. Run the
+repository's formatting, lint, test and build checks before committing or
+opening a pull request, fix any failures, and do not bypass or suppress a rule
+without explicit approval.
+
 ## Project documentation
 
 Keep the README and primary documentation landing page in this order:
