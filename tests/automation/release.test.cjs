@@ -12,14 +12,23 @@ const manifest = '[package]\nname = "hardware-info"\nversion = "1.2.3"\n\n[depen
 const lock = 'version = 4\n\n[[package]]\nname = "hardware-info"\nversion = "1.2.3"\n';
 const notes = '# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### Fixed\n\n- Fixed a problem.\n';
 
+// Example: Fixed a problem
 const CHANGE_NOTE_PATTERN = /Fixed a problem/;
+// Example: prerelease: ${{ steps.validate.outputs.prerelease }}
 const VALIDATED_OUTPUT_PATTERN = /prerelease: \$\{\{ steps\.validate\.outputs\.prerelease \}\}/;
+// Example: prerelease=$(node .github/scripts/release.cjs prerelease "$VERSION")
 const CLASSIFICATION_COMMAND_PATTERN = /prerelease=\$\(node \.github\/scripts\/release\.cjs prerelease "\$VERSION"\)/;
+// Example: PRERELEASE: ${{ needs.validate.outputs.prerelease }}
 const PUBLISH_INPUT_PATTERN = /PRERELEASE: \$\{\{ needs\.validate\.outputs\.prerelease \}\}/;
+// Example: the indented release_flags=() through gh release create lines, before gh release upload.
 const CREATE_RELEASE_BLOCK_PATTERN = /          release_flags=\(\)\n[\s\S]*?(?=          gh release upload)/;
+// Example: Invalid prerelease designation
 const INVALID_DESIGNATION_PATTERN = /Invalid prerelease designation/;
+// Example: gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest=false
 const PUBLISH_WITHOUT_LATEST_PATTERN = /gh release edit "\$VERSION" [^\n]*--draft=false --latest=false/;
+// Example: Release asset checksums do not match
 const CHECKSUM_ERROR_PATTERN = /checksums/;
+// Example: Expected exactly these release assets
 const ASSET_SET_ERROR_PATTERN = /exactly/;
 
 test('accepts stable and prerelease SemVer tags with Windows-compatible core versions', () => {

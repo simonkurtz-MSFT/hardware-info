@@ -5,19 +5,31 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 
 // Tags use SemVer without a v prefix or build metadata; Windows limits the core separately.
+// Examples: 1.2.3 and 1.2.3-beta.1 (numeric prerelease identifiers are checked below).
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+// Examples: 0 and 01; the latter is rejected as a prerelease identifier below.
 const NUMERIC_IDENTIFIER_PATTERN = /^\d+$/;
 
 // These patterns target the repository's Cargo and Keep a Changelog formats, not arbitrary TOML or Markdown.
+// Example section: [package]\nname = "hardware-info"\nversion = "1.2.3"\n
 const MANIFEST_PACKAGE_PATTERN = /^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m;
+// Example: version = "1.2.3-beta.1"
 const MANIFEST_VERSION_PATTERN = /^version\s*=\s*"([^"]+)"\s*$/m;
+// Example section: [[package]]\nname = "hardware-info"\nversion = "1.2.3"\n
 const LOCK_PACKAGES_PATTERN = /^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm;
+// Example: name = "hardware-info"
 const LOCK_PACKAGE_NAME_PATTERN = /^name = "hardware-info"\s*$/m;
+// Example: version = "1.2.3-beta.1"
 const LOCK_PACKAGE_VERSION_PATTERN = /^version = "([^"]+)"\s*$/m;
+// Examples: ## [1.2.3] - 2026-01-01 and ## [Unreleased]
 const CHANGELOG_HEADING_PATTERN = /^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm;
+// Example matched prefix: ##  in ## [1.2.3] - 2026-01-01
 const NEXT_VERSION_HEADING_PATTERN = /^## /m;
+// Example matched prefix: ###  in ### Fixed
 const CHANGE_CATEGORY_HEADING_PATTERN = /^### /m;
+// Example: Fixed\n, after splitting at the category heading prefix.
 const RELEASE_CATEGORY_PATTERN = /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/;
+// Example matched prefix: - F in - Fixed a problem.
 const CHANGE_ENTRY_PATTERN = /^- \S/m;
 
 function assertVersion(version) {
