@@ -72,10 +72,10 @@ To try it, select **Settings > Run as > Administrator** and approve UAC.
 The terminal tool never asks; run it from an elevated terminal to try the same query.
 
 **Expected result:** the window opens tall enough to show most of its content,
-with a System card (device, CPU, GPU, NPU, architecture), a Temperatures card
+with a System card (device, CPU, GPU, NPU, architecture), a Mainboard and BIOS
+card beneath it when details are available, a Fans section, a Temperatures card
 that groups each thermal zone under System, CPU, GPU or NPU with a colored bar
-and a value in °C, a Fans section, CPU, GPU and NPU cards, Memory and Mainboard
-cards, and a
+and a value in °C, CPU, GPU and NPU cards, a Memory card, and a
 "This app" card with Hardware Info's own CPU and memory use. A group with no
 identified sensor is left out, a row whose value Windows or the firmware does not
 supply is left out, and a component Windows does not list shows as "not

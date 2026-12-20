@@ -61,12 +61,8 @@ impl Columns {
 
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
-            Card::System | Card::Temperatures | Card::Fans => false,
-            Card::Processor
-            | Card::Memory
-            | Card::Mainboard
-            | Card::Graphics
-            | Card::NeuralProcessing => true,
+            Card::System | Card::Mainboard | Card::Temperatures | Card::Fans => false,
+            Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
         let index = usize::from(self.split && right);

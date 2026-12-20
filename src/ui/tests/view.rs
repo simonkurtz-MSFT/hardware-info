@@ -25,6 +25,26 @@ fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
 }
 
 #[test]
+fn mainboard_follows_system_before_other_left_column_cards() {
+    for width in [400, 900] {
+        let mut columns = Columns::new(width, 10, |v| v);
+        let system = columns.place(Card::System, 100);
+        let mainboard = columns.place(Card::Mainboard, 80);
+        let fans = columns.place(Card::Fans, 60);
+        let cpu = columns.place(Card::Processor, 100);
+        assert_eq!(mainboard.left, system.left);
+        assert_eq!(mainboard.top, system.bottom + 12);
+        assert_eq!(fans.top, mainboard.bottom + 12);
+        if width == 900 {
+            assert!(cpu.left > system.right);
+        } else {
+            assert_eq!(cpu.left, system.left);
+            assert!(cpu.top > fans.bottom);
+        }
+    }
+}
+
+#[test]
 fn processor_cards_stay_in_order_before_memory() {
     for width in [400, 900] {
         let mut columns = Columns::new(width, 0, |v| v);

@@ -2112,6 +2112,10 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         PLACEHOLDER_NOTE
     });
     board.rows(Card::System, &system, note);
+    let mainboard = mainboard_rows(&app.info);
+    if !mainboard.is_empty() {
+        board.rows(Card::Mainboard, &mainboard, None);
+    }
 
     let row_height = s(26);
     let fans = &app.snapshot.fans;
@@ -2287,7 +2291,6 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             ),
         ),
         (Card::Memory, memory_rows(&app.info, &app.snapshot), None),
-        (Card::Mainboard, mainboard_rows(&app.info), None),
     ] {
         if !rows.is_empty() {
             let body = board.rows(card, &rows, note);
