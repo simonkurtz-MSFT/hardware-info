@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This
-  app cards, with a shared width-aware label column for narrower windows.
+  app cards, with left-aligned fan values, a little extra value inset, and a
+  shared width-aware label column for narrower windows.
 - GitHub builds distributable executables only in the tag-triggered release
   workflow, not on pull requests or merges to `main`.
 
