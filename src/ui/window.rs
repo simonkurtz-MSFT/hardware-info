@@ -1269,10 +1269,20 @@ fn restore_from_tray(hwnd: HWND) {
 /// `App`: the icon's menu runs a nested message loop that re-enters the
 /// window procedure.
 fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
+    on_tray_event_with(hwnd, wparam, lparam, &tray::show_menu, &restore_from_tray);
+}
+
+fn on_tray_event_with(
+    hwnd: HWND,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    show_menu: &dyn Fn(HWND, i32, i32) -> Option<TrayCommand>,
+    restore: &dyn Fn(HWND),
+) {
     match tray::decode(wparam, lparam) {
-        tray::Event::Restore => restore_from_tray(hwnd),
-        tray::Event::Menu { x, y } => match tray::show_menu(hwnd, x, y) {
-            Some(TrayCommand::Show) => restore_from_tray(hwnd),
+        tray::Event::Restore => restore(hwnd),
+        tray::Event::Menu { x, y } => match show_menu(hwnd, x, y) {
+            Some(TrayCommand::Show) => restore(hwnd),
             // SAFETY: posting to a live window; closing it ends the program.
             Some(TrayCommand::Exit) => unsafe {
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);

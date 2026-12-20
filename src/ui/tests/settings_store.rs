@@ -156,3 +156,34 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
     }
     assert!(clear_at(&key));
 }
+
+#[test]
+fn a_profile_token_reads_the_isolated_key_and_propagates_operation_failure() {
+    let key = test_key("impersonated-read");
+    let settings = Settings {
+        theme: Theme::Dark,
+        ..Settings::default()
+    };
+    assert!(save_to(&key, &settings));
+    let profile = crate::elevation::UserProfile::current().expect("duplicate the test token");
+    let opened = with_current_user(profile.impersonation_handle(), KEY_READ, |root| {
+        Ok(load_at(root, &key))
+    });
+    let failed = with_current_user(profile.impersonation_handle(), KEY_READ, |_| {
+        Err::<(), _>(ERROR_INVALID_DATA)
+    });
+    assert!(clear_at(&key));
+    assert_eq!(opened, Ok(settings));
+    assert_eq!(failed, Err(ERROR_INVALID_DATA));
+}
+
+#[test]
+fn an_unusable_profile_token_never_falls_back_to_the_current_hive() {
+    use std::os::windows::io::AsRawHandle;
+
+    let file = std::fs::File::open("NUL").expect("open the Windows null device");
+    let result = with_current_user(file.as_raw_handle() as usize, KEY_READ, |_| {
+        panic!("an unusable profile token must prevent registry access")
+    });
+    assert!(Result::<(), _>::is_err(&result));
+}

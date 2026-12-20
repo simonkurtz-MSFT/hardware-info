@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   toolchain, machine-readable CI artifact, positive/negative test guidance and
   a staged target of at least 90% line and branch coverage. Native tests for
   the window, menu, process meter and settings bring the initial floors to
-  77% lines and 57% branches. Deterministic tests also cover tray registration
-  rollback and thermal counter fallback and buffer errors.
+  79% lines and 60% branches. Deterministic tests also cover tray registration
+  rollback and menu routing, thermal counter errors, and Surface hub discovery
+  and read failures.
 - Restores the window's last normal position and size after a move or resize,
   fitting it to available monitor work areas and current DPI. Reset to defaults
   clears the saved placement along with the other preferences.

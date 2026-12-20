@@ -83,3 +83,36 @@ fn other_events_are_ignored() {
     assert_eq!(decode(wparam, lparam), Event::Ignore);
     assert_eq!(decode(0, 0), Event::Ignore);
 }
+
+#[test]
+fn native_tray_menu_offers_only_show_and_exit_and_releases_its_handle() {
+    use std::cell::Cell;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMenuItemCount, GetMenuItemID, IsMenu};
+
+    for (choice, expected) in [
+        (ID_SHOW, Some(TrayCommand::Show)),
+        (ID_EXIT, Some(TrayCommand::Exit)),
+        (0, None),
+        (99, None),
+    ] {
+        let observed = Cell::new(None);
+        let result = show_menu_with(null_mut(), -200, 50, &|menu, _, x, y| {
+            // SAFETY: the menu exists until the callback returns.
+            let (count, show, exit) = unsafe {
+                (
+                    GetMenuItemCount(menu),
+                    GetMenuItemID(menu, 0),
+                    GetMenuItemID(menu, 1),
+                )
+            };
+            observed.set(Some((menu, count, show, exit, x, y)));
+            choice as i32
+        });
+        let (menu, count, show, exit, x, y) = observed.get().expect("native menu was created");
+        assert_eq!((count, show as usize, exit as usize), (2, ID_SHOW, ID_EXIT));
+        assert_eq!((x, y), (-200, 50));
+        assert_eq!(result, expected);
+        // SAFETY: IsMenu accepts an expired handle to check whether it is live.
+        assert_eq!(unsafe { IsMenu(menu) }, 0);
+    }
+}

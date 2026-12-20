@@ -411,6 +411,52 @@ fn minimize_posts_a_tray_hide_only_in_tray_mode_and_skips_a_restored_window() {
 }
 
 #[test]
+fn tray_event_routing_ignores_unrelated_events_and_only_exit_posts_close() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONUP};
+
+    let window = HiddenWindow::new(dashboard());
+    let restored = Cell::new(0);
+    let restore = |hwnd| {
+        assert_eq!(hwnd, window.0);
+        restored.set(restored.get() + 1);
+    };
+    let no_menu = |_, _, _| panic!("not an event that opens a menu");
+    let icon = 1 << 16;
+    on_tray_event_with(window.0, 0, WM_LBUTTONUP as LPARAM, &no_menu, &restore);
+    assert_eq!(restored.get(), 0);
+    on_tray_event_with(
+        window.0,
+        0,
+        icon | WM_LBUTTONUP as LPARAM,
+        &no_menu,
+        &restore,
+    );
+    assert_eq!(restored.get(), 1);
+    let position = usize::from((-10_i16) as u16) | (20 << 16);
+    for (choice, count) in [
+        (None, 1),
+        (Some(TrayCommand::Show), 2),
+        (Some(TrayCommand::Exit), 2),
+    ] {
+        on_tray_event_with(
+            window.0,
+            position,
+            icon | WM_CONTEXTMENU as LPARAM,
+            &|hwnd, x, y| {
+                assert_eq!((hwnd, x, y), (window.0, -10, 20));
+                choice
+            },
+            &restore,
+        );
+        assert_eq!(restored.get(), count);
+        assert_eq!(
+            window.take_message(WM_CLOSE).is_some(),
+            choice == Some(TrayCommand::Exit)
+        );
+    }
+}
+
+#[test]
 fn a_system_setting_change_preserves_the_explicit_theme() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();
