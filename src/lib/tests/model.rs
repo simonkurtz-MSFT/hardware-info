@@ -53,3 +53,32 @@ fn memory_use_rejects_impossible_counts() {
     let all_used = MemoryUse::from_bytes(GB, 0).unwrap();
     assert_eq!(all_used.percent(), 100);
 }
+
+#[test]
+fn memory_use_handles_rounding_to_zero_and_unrepresentable_totals() {
+    const MB: u64 = 1024 * 1024;
+    let small = MemoryUse::from_bytes(49 * MB, 0).unwrap();
+    assert_eq!(small.total_mb, 0);
+    assert_eq!(small.percent(), 0);
+    assert_eq!(MemoryUse::from_bytes(u64::MAX, u64::MAX), None);
+}
+
+#[test]
+fn sensor_changes_invalidate_the_view_even_when_clock_and_memory_stay_fixed() {
+    let base = Snapshot::default();
+    let with_note = Snapshot {
+        fan_note: Some("Fan unavailable"),
+        ..base.clone()
+    };
+    let with_temperature = Snapshot {
+        temperatures: vec![Temperature {
+            id: "zone".into(),
+            label: "Zone".into(),
+            celsius: Some(42.0),
+            group: Group::System,
+        }],
+        ..base.clone()
+    };
+    assert!(base.differs_beyond_live(&with_note));
+    assert!(base.differs_beyond_live(&with_temperature));
+}

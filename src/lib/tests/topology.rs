@@ -112,8 +112,11 @@ fn malformed_buffers_yield_what_was_readable() {
 
 #[test]
 fn skips_invalid_record_bodies_without_losing_later_records() {
+    let mut incomplete_group = core_record(7, 1);
+    incomplete_group[CORE_GROUP_COUNT..CORE_GROUP_COUNT + 2].copy_from_slice(&2u16.to_le_bytes());
     let buffer = [
         record(RELATION_PROCESSOR_CORE, CORE_GROUP_COUNT),
+        incomplete_group,
         record(RELATION_CACHE, CACHE_KIND),
         cache_record(0, 0, 1024),
         cache_record(1, 2, 0),

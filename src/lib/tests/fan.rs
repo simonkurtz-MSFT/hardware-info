@@ -99,6 +99,26 @@ fn rejects_a_package_length_that_overruns_the_buffer() {
     assert_eq!(parse_fst(&buf), None);
 }
 
+#[test]
+fn rejects_invalid_integer_encodings_and_values_that_do_not_fit() {
+    let mut wrong_type = integer(1200);
+    wrong_type[..2].copy_from_slice(&ARGUMENT_PACKAGE.to_le_bytes());
+    let wrong_width = [0, 0, 2, 0, 0, 0].to_vec();
+    let out_of_range = integer64(u64::from(u32::MAX) + 1);
+    for speed in [wrong_type, wrong_width, out_of_range.clone()] {
+        assert_eq!(
+            parse_fst(&output(ARGUMENT_PACKAGE, &[integer(0), integer(0), speed])),
+            None
+        );
+    }
+    for fields in [
+        [out_of_range.clone(), integer(0), integer(1200)],
+        [integer(0), out_of_range, integer(1200)],
+    ] {
+        assert_eq!(parse_fst(&output(ARGUMENT_PACKAGE, &fields)), None);
+    }
+}
+
 #[cfg(windows)]
 #[test]
 fn acpi_fans_keep_unavailable_rows_for_devices_that_cannot_return_a_reading() {
