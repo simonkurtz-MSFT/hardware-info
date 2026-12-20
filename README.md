@@ -3,7 +3,8 @@
 ## What it is
 
 A tiny, native Windows 11 app that shows your computer's **temperatures and fan
-speeds**, the **device make and model and the CPU, GPU and NPU names**, and the
+speeds**, the **device make and model and the CPU, GPU and NPU names and stable
+adapter details**, and the
 kind of detail a system-information tool shows: the processor's cores, caches,
 clock speeds and instruction sets, the installed memory and the mainboard and
 BIOS. It appears in a small window or as text/JSON in a terminal. It is built for

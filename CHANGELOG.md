@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Graphics and neural-processing cards, with multiple display/compute
+  accelerators, Windows-reported manufacturer and driver version, and honest
+  not-detected or unavailable states. The existing `gpus` and `npus` JSON name
+  arrays remain unchanged; new `gpuDetails` and `npuDetails` objects add stable
+  information without live vendor metrics or device-instance identifiers.
 - A stable-tag release workflow that reuses CI, validates version-specific
   changelog notes and main-branch ancestry, builds and checks x64 and ARM64
   archives, and publishes verified assets and checksums from a draft. ARM64 is

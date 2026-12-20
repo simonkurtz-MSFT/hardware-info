@@ -115,9 +115,17 @@ pub fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
         ("Processor", processor_rows(info, snapshot), true),
         ("Memory", memory_rows(info, snapshot), true),
         ("Mainboard and BIOS", mainboard_rows(info), false),
+        ("Graphics", gpu_rows(info), false),
+        ("Neural processing", npu_rows(info), false),
     ]
     .into_iter()
-    .filter(|(_, rows, _)| !rows.is_empty())
+    .filter(|(heading, rows, _)| {
+        let graphics_missing =
+            *heading == "Graphics" && info.gpus.is_empty() && info.gpu_details.is_empty();
+        let npu_missing =
+            *heading == "Neural processing" && info.npus.is_empty() && info.npu_details.is_empty();
+        !rows.is_empty() && !graphics_missing && !npu_missing
+    })
     .map(|(heading, rows, live)| Section {
         heading,
         rows,
@@ -430,6 +438,50 @@ pub fn mainboard_rows(info: &SystemInfo) -> Vec<Row> {
     .into_iter()
     .filter_map(|(label, value)| value.as_deref().map(|text| Row::found(label, text)))
     .collect()
+}
+
+fn accelerator_rows(
+    label: &'static str,
+    names: &[String],
+    details: &[crate::model::AcceleratorInfo],
+) -> Vec<Row> {
+    if names.is_empty() && details.is_empty() {
+        return vec![Row::missing(label, NOT_DETECTED)];
+    }
+    let count = names.len().max(details.len());
+    let mut rows = Vec::new();
+    for i in 0..count {
+        let name = details
+            .get(i)
+            .map(|detail| detail.name.as_str())
+            .or_else(|| names.get(i).map(String::as_str));
+        let Some(name) = name else {
+            continue;
+        };
+        rows.push(Row::found(if i == 0 { label } else { "" }, name));
+        if let Some(detail) = details.get(i) {
+            if let Some(manufacturer) = &detail.manufacturer {
+                rows.push(Row::found("", format!("Manufacturer: {manufacturer}")));
+            }
+            if let Some(driver) = &detail.driver_version {
+                rows.push(Row::found("", format!("Driver version: {driver}")));
+            }
+        }
+    }
+    rows
+}
+
+/// Graphics-adapter details, with live utilization intentionally omitted
+/// because Windows does not expose a reliable unprivileged per-adapter metric.
+pub fn gpu_rows(info: &SystemInfo) -> Vec<Row> {
+    accelerator_rows("Adapter", &info.gpus, &info.gpu_details)
+}
+
+/// Compute-accelerator details for devices Windows lists as NPUs. Without
+/// confirmed NPU identification or a vendor-neutral reading, capabilities and
+/// live metrics are left out rather than inferred.
+pub fn npu_rows(info: &SystemInfo) -> Vec<Row> {
+    accelerator_rows("Accelerator", &info.npus, &info.npu_details)
 }
 
 /// Explains a missing speed or a limitation of the source that reported it.

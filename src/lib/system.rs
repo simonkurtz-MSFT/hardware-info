@@ -22,9 +22,12 @@ mod platform {
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        DIGCF_PRESENT, SP_DEVINFO_DATA, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME,
+        DIGCF_PRESENT, DIREG_DRV, SP_DEVINFO_DATA, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SPDRP_MFG,
         SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
-        SetupDiGetDeviceRegistryPropertyW,
+        SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey,
+    };
+    use windows_sys::Win32::System::Registry::{
+        HKEY, KEY_READ, REG_SZ, RegCloseKey, RegQueryValueExW,
     };
     use windows_sys::Win32::System::SystemInformation::{GetNativeSystemInfo, SYSTEM_INFO};
     use windows_sys::Win32::System::Threading::GetActiveProcessorCount;
@@ -32,7 +35,7 @@ mod platform {
 
     use super::arch_from_code;
     use crate::device::{DeviceInfo, clean_adapter_names, clean_text};
-    use crate::model::{Arch, SystemInfo};
+    use crate::model::{AcceleratorInfo, Arch, SystemInfo};
     use crate::win::{local_machine_string, string_from_wide_buf};
 
     const ALL_PROCESSOR_GROUPS: u16 = 0xFFFF;
@@ -57,12 +60,16 @@ mod platform {
     const FIRMWARE_KEY: &str = "HARDWARE\\DESCRIPTION\\System\\BIOS";
 
     pub fn detect() -> SystemInfo {
+        let gpus = clean_adapter_names(device_names(&CLASS_DISPLAY));
+        let npus = clean_adapter_names(device_names(&CLASS_COMPUTE_ACCELERATOR));
         SystemInfo {
             device: device(),
             cpu_name: cpu_name().unwrap_or_else(|| "Unknown processor".to_string()),
             logical_processors: logical_processors(),
-            gpus: clean_adapter_names(device_names(&CLASS_DISPLAY)),
-            npus: clean_adapter_names(device_names(&CLASS_COMPUTE_ACCELERATOR)),
+            gpu_details: accelerator_details(&CLASS_DISPLAY),
+            npu_details: accelerator_details(&CLASS_COMPUTE_ACCELERATOR),
+            gpus,
+            npus,
             build_arch: Arch::current_build(),
             native_arch: native_arch(),
             hardware: crate::hardware::detect(),
@@ -117,6 +124,86 @@ mod platform {
         // SAFETY: `set` came from SetupDiGetClassDevsW and is destroyed once.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
         names
+    }
+
+    /// Stable display or compute-accelerator details from SetupAPI and the
+    /// device driver's registry key. No instance ID or identifying value is
+    /// retained.
+    fn accelerator_details(class: &GUID) -> Vec<AcceleratorInfo> {
+        // SAFETY: the GUID outlives the call; a null enumerator and parent
+        // window are allowed.
+        let set = unsafe { SetupDiGetClassDevsW(class, null(), null_mut(), DIGCF_PRESENT) };
+        if set == -1 {
+            return Vec::new();
+        }
+        let mut details = Vec::new();
+        let mut index = 0;
+        loop {
+            // SAFETY: SP_DEVINFO_DATA is plain data; zero is a valid initial value.
+            let mut data: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
+            data.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
+            // SAFETY: `set` is a valid device information set and `data` is a
+            // correctly sized out-parameter.
+            if unsafe { SetupDiEnumDeviceInfo(set, index, &mut data) } == 0 {
+                break;
+            }
+            index += 1;
+            let Some(name) = device_property(set, &data, SPDRP_FRIENDLYNAME)
+                .or_else(|| device_property(set, &data, SPDRP_DEVICEDESC))
+            else {
+                continue;
+            };
+            if crate::device::is_virtual_display(&name) {
+                continue;
+            }
+            let manufacturer = device_property(set, &data, SPDRP_MFG);
+            let driver_version = driver_version(set, &data);
+            details.push(AcceleratorInfo {
+                name,
+                manufacturer,
+                driver_version,
+            });
+        }
+        // SAFETY: `set` came from SetupDiGetClassDevsW and is destroyed once.
+        unsafe { SetupDiDestroyDeviceInfoList(set) };
+        details
+    }
+
+    fn driver_version(set: isize, data: &SP_DEVINFO_DATA) -> Option<String> {
+        const DICS_FLAG_GLOBAL: u32 = 1;
+        // SAFETY: `set` and `data` identify an existing present device.
+        let key =
+            unsafe { SetupDiOpenDevRegKey(set, data, DICS_FLAG_GLOBAL, 0, DIREG_DRV, KEY_READ) };
+        if key.is_null() {
+            return None;
+        }
+        let result = registry_sz(key, "DriverVersion");
+        // SAFETY: `key` is a valid HKEY returned by SetupDiOpenDevRegKey.
+        unsafe { RegCloseKey(key) };
+        result.and_then(|text| clean_text(&text))
+    }
+
+    fn registry_sz(key: HKEY, value_name: &str) -> Option<String> {
+        let value = crate::win::wide(value_name);
+        let mut buf = [0u16; 256];
+        let mut size = std::mem::size_of_val(&buf) as u32;
+        let mut kind = 0u32;
+        // SAFETY: `key` is valid, `value` is NUL-terminated, and `buf`/`size`
+        // describe the same writable buffer.
+        let status = unsafe {
+            RegQueryValueExW(
+                key,
+                value.as_ptr(),
+                null_mut(),
+                &mut kind,
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if status != 0 || kind != REG_SZ {
+            return None;
+        }
+        Some(string_from_wide_buf(&buf))
     }
 
     fn device_property(set: isize, data: &SP_DEVINFO_DATA, property: u32) -> Option<String> {

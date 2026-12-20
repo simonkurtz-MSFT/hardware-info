@@ -127,6 +127,28 @@ CPU model.
 GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
 multi-GPU machines have not been observed.
 
+### Graphics and neural-processing details
+
+**GPU source:** present devices in the Windows `Display` setup class. The
+window and terminal can add the manufacturer and driver version that Windows
+stores for each adapter. Names and details are matched only within the same
+present-device enumeration; no device instance ID or other machine-part
+identifier is retained.
+
+**NPU source:** present devices in the Windows `ComputeAccelerator` setup
+class. Windows calls this a compute accelerator, not every member is known to
+be a neural processing unit. The app shows the name, manufacturer and driver
+version only when SetupAPI reports them. It does not infer TOPS or capabilities
+from a marketing name or CPU model.
+
+Neither setup path provides a vendor-neutral, reliably per-device live
+utilization or memory reading to this app. Temperature remains the separate,
+firmware-name-attributed thermal-zone reading described above. When no
+adapter or accelerator is listed, or when a driver/manufacturer detail is
+missing, the app reports `not detected` or leaves that detail out. Multiple
+adapters are listed in Windows enumeration order. Vendor, driver, live metric
+and architecture coverage has not been observed for every machine.
+
 ## Processor, memory and mainboard details
 
 The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and

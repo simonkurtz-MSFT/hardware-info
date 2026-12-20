@@ -50,8 +50,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use hardware_info::model::{Snapshot, SystemInfo};
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, fan_explanation, format_rpm, group_explanation, mainboard_rows,
-    memory_rows, processor_rows, system_rows, visible_groups,
+    PLACEHOLDER_NOTE, Row, fan_explanation, format_rpm, gpu_rows, group_explanation,
+    mainboard_rows, memory_rows, npu_rows, processor_rows, system_rows, visible_groups,
 };
 use hardware_info::sampler::Sampler;
 use hardware_info::system;
@@ -2250,6 +2250,8 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         (Card::Processor, processor_rows(&app.info, &app.snapshot)),
         (Card::Memory, memory_rows(&app.info, &app.snapshot)),
         (Card::Mainboard, mainboard_rows(&app.info)),
+        (Card::Graphics, gpu_rows(&app.info)),
+        (Card::NeuralProcessing, npu_rows(&app.info)),
     ] {
         if !rows.is_empty() {
             let body = board.rows(card, &rows, None);

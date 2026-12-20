@@ -12,6 +12,8 @@ fn info() -> SystemInfo {
         logical_processors: 8,
         gpus: vec!["Test GPU".into()],
         npus: vec!["Test NPU".into()],
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -175,12 +177,27 @@ fn json_report_uses_null_for_missing_values() {
 
 #[test]
 fn json_report_describes_the_device_and_accelerators() {
-    let json = render_json(&info(), &Snapshot::default(), "1.0.0");
+    let mut machine = info();
+    machine.gpu_details = vec![hardware_info::model::AcceleratorInfo {
+        name: "Test GPU".into(),
+        manufacturer: Some("Contoso".into()),
+        driver_version: Some("31.0.1".into()),
+    }];
+    machine.npu_details = vec![hardware_info::model::AcceleratorInfo {
+        name: "Test NPU".into(),
+        manufacturer: None,
+        driver_version: None,
+    }];
+    let json = render_json(&machine, &Snapshot::default(), "1.0.0");
     assert!(json.contains(
         "\"device\":{\"manufacturer\":\"Contoso\",\"model\":\"Laptop 7\",\"family\":null,\"placeholder\":false}"
     ));
     assert!(json.contains("\"gpus\":[\"Test GPU\"]"));
     assert!(json.contains("\"npus\":[\"Test NPU\"]"));
+    assert!(json.contains("\"gpuDetails\":[{\"name\":\"Test GPU\",\"manufacturer\":\"Contoso\",\"driverVersion\":\"31.0.1\"}]"));
+    assert!(json.contains(
+        "\"npuDetails\":[{\"name\":\"Test NPU\",\"manufacturer\":null,\"driverVersion\":null}]"
+    ));
 
     let mut bare = info();
     bare.device = DeviceInfo::default();

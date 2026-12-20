@@ -11,6 +11,8 @@ fn info() -> SystemInfo {
         logical_processors: 8,
         gpus: vec!["Test GPU".into()],
         npus: vec!["Test NPU".into()],
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -121,6 +123,35 @@ fn system_rows_list_each_adapter_and_flag_a_placeholder_model() {
 }
 
 #[test]
+fn accelerator_rows_separate_adapters_and_missing_details() {
+    let mut machine = info();
+    machine.gpus = vec!["GPU A".into(), "GPU B".into()];
+    machine.gpu_details = vec![
+        crate::model::AcceleratorInfo {
+            name: "GPU A".into(),
+            manufacturer: Some("Contoso".into()),
+            driver_version: Some("31.0.1".into()),
+        },
+        crate::model::AcceleratorInfo {
+            name: "GPU B".into(),
+            manufacturer: None,
+            driver_version: None,
+        },
+    ];
+    let rows = gpu_rows(&machine);
+    assert_eq!(rows[0].value, "GPU A");
+    assert_eq!(rows[1].value, "Manufacturer: Contoso");
+    assert_eq!(rows[2].value, "Driver version: 31.0.1");
+    assert_eq!(rows[3].value, "GPU B");
+
+    machine.gpus.clear();
+    machine.gpu_details.clear();
+    let missing = gpu_rows(&machine);
+    assert_eq!(missing[0].value, NOT_DETECTED);
+    assert!(missing[0].missing);
+}
+
+#[test]
 fn only_groups_with_sensors_are_visible() {
     assert_eq!(visible_groups(&Snapshot::default()), []);
     assert_eq!(
@@ -189,7 +220,13 @@ fn rows_text(rows: &[Row]) -> Vec<String> {
 
 #[test]
 fn a_machine_that_reports_nothing_has_no_detail_sections() {
-    assert_eq!(detail_sections(&info(), &Snapshot::default()), []);
+    let mut machine = info();
+    machine.gpus.clear();
+    machine.npus.clear();
+    machine.gpu_details.clear();
+    machine.npu_details.clear();
+    machine.hardware = Hardware::default();
+    assert_eq!(detail_sections(&machine, &Snapshot::default()), []);
 }
 
 #[test]
@@ -384,9 +421,21 @@ fn sections_come_in_a_fixed_order_and_skip_empty_ones() {
     machine.hardware.processor.vendor = Some("GenuineContoso".into());
     let sections = detail_sections(&machine, &Snapshot::default());
     let headings: Vec<_> = sections.iter().map(|section| section.heading).collect();
-    assert_eq!(headings, ["Processor", "Mainboard and BIOS"]);
+    assert_eq!(
+        headings,
+        [
+            "Processor",
+            "Mainboard and BIOS",
+            "Graphics",
+            "Neural processing"
+        ]
+    );
     let live: Vec<_> = sections.iter().map(|section| section.live).collect();
-    assert_eq!(live, [true, false], "only the processor shows live values");
+    assert_eq!(
+        live,
+        [true, false, false, false],
+        "only processor and memory show live values"
+    );
 }
 
 #[test]

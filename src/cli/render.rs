@@ -226,6 +226,21 @@ fn json_mainboard(info: &SystemInfo) -> String {
     )
 }
 
+fn json_accelerators(values: &[hardware_info::model::AcceleratorInfo]) -> String {
+    let items: Vec<String> = values
+        .iter()
+        .map(|value| {
+            format!(
+                "{{\"name\":{},\"manufacturer\":{},\"driverVersion\":{}}}",
+                json_string(&value.name),
+                json_option(&value.manufacturer),
+                json_option(&value.driver_version),
+            )
+        })
+        .collect();
+    format!("[{}]", items.join(","))
+}
+
 /// Machine-readable report on a single line.
 pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
     let temperatures: Vec<String> = snapshot
@@ -258,7 +273,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -270,6 +285,8 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         json_string(info.native_arch.name()),
         json_list(&info.gpus),
         json_list(&info.npus),
+        json_accelerators(&info.gpu_details),
+        json_accelerators(&info.npu_details),
         json_processor(info, snapshot),
         json_memory(info, snapshot),
         json_mainboard(info),
