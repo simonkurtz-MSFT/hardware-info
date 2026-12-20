@@ -687,6 +687,33 @@ fn the_settings_store_writes_only_its_own_key() {
 }
 
 #[test]
+fn window_placement_persists_only_normal_bounds_and_dpi() {
+    let store = read(
+        &manifest_dir()
+            .join("src")
+            .join("ui")
+            .join("settings_store.rs"),
+    );
+    let code = code_only(&store);
+    for (constant, value) in [
+        ("WINDOW_LEFT_VALUE", "WindowLeft"),
+        ("WINDOW_TOP_VALUE", "WindowTop"),
+        ("WINDOW_WIDTH_VALUE", "WindowWidth"),
+        ("WINDOW_HEIGHT_VALUE", "WindowHeight"),
+        ("WINDOW_DPI_VALUE", "WindowDpi"),
+    ] {
+        assert!(
+            code.contains(&format!("const {constant}: &str = \"{value}\";")),
+            "missing pinned placement value {value}"
+        );
+    }
+    assert!(code.contains("pub fn load_placement("));
+    assert!(code.contains("pub fn save_placement("));
+    assert!(code.contains("RegOpenCurrentUser(access, &mut root)"));
+    assert!(code.contains("const KEY: &str = \"Software\\\\Hardware Info\";"));
+}
+
+#[test]
 fn accelerator_driver_registry_reads_are_limited_to_descriptive_values() {
     let system = read(&manifest_dir().join("src").join("lib").join("system.rs"));
     let code = code_only(&system);

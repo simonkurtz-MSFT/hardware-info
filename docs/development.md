@@ -91,3 +91,10 @@ modules in `src/lib/*.rs`, `src/ui/*.rs`, and `src/cli/*.rs` to the correspondin
 `src/*/tests/*.rs` files, and
 `.github/scripts/sync-main.test.cjs` to
 `tests/automation/sync-main.test.cjs`. No reference assets or code were copied.
+
+For saved window placement, CODE-001's separation of pure decisions from
+platform calls maps to `docs/guides/style-and-coding.md` at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`, implemented in
+`src/ui/placement.rs` and `src/ui/tests/placement.rs`, with registry access kept
+in `src/ui/settings_store.rs`. The local adaptation uses deterministic geometry
+tests and existing Windows APIs; no shared code or assets were copied.

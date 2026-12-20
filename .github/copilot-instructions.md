@@ -44,8 +44,10 @@ optionally or "just for diagnostics":
 - persisting or exporting data beyond what the user explicitly prints. Only
   `src/ui/settings_store.rs` may save window settings under
   `HKEY_CURRENT_USER\Software\Hardware Info`: refresh interval, temperature
-  unit, theme, run as, minimize to and the release-check opt-in. Never persist
-  readings, device details, release responses, check history or logs;
+  unit, theme, run as, minimize to, normal window position and size plus its
+  DPI scale, and the release-check opt-in. Placement stores no monitor identity.
+  Never persist readings, device details, release responses, check history or
+  logs;
 - reading data that identifies the machine, its parts or its user: serial
   numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and
   computer, user or domain names. The Processor, Memory and Mainboard details

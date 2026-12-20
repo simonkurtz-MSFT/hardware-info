@@ -215,7 +215,7 @@ request for a minimize-to-tray feature.
 Only the window's settings: normally when you change one in the **Settings**
 menu, and also an attempt to save the active run-as mode after a failed
 privilege restart so the next start uses the mode that actually remained
-active. These are five DWORD values under
+active. These are DWORD values under
 `HKEY_CURRENT_USER\Software\Hardware Info` in the interactive desktop user's
 profile. The process uses the shell token to select that profile when it is
 elevated; when running unelevated without a shell token it uses its own profile.
@@ -227,16 +227,30 @@ elevated; when running unelevated without a shell token it uses its own profile.
 | `Theme`              | 0 to match Windows, 1 for light, 2 for dark                     |
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
+| `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
+| `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |
+| `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
+| `WindowHeight`       | Height of the last normal window rectangle, in screen pixels    |
+| `WindowDpi`          | DPI scale used to interpret the saved window size               |
 
 They hold preferences only, never readings or anything about the machine, and
-only that user's own registry hive is touched. After a failed privilege
+only that user's own registry hive is touched. Window placement stores only the
+normal rectangle and its scale; it does not store monitor names, identifiers or
+display details. It is written after a completed move or resize, not during
+interactive dragging. Minimized, tray-hidden and maximized bounds are not
+saved. On startup, the rectangle is fitted to a currently available monitor's
+work area and scaled uniformly for the current DPI. If the rectangle or display
+information is missing or invalid, the existing centered, content-sized
+placement is used. After a failed privilege
 restart, the app attempts to preserve the other preferences while recording
 the still-active mode.
 **Settings > Reset to
 defaults** deletes the key, and deleting `Software\Hardware Info` yourself does
 the same. An unreadable or unknown value falls back to its default. If the
-registry cannot be written, the settings simply last for that session. The
-terminal tool ignores them and reads and writes nothing.
+registry cannot be written, the window stays open and reports that its
+preferences may not be remembered. Reset clears saved placement too; the next
+launch uses the safe default unless the user moves or resizes the window again.
+The terminal tool ignores these preferences and reads and writes nothing.
 
 ## How it is enforced
 
