@@ -8,6 +8,7 @@
 mod glyph;
 mod icon;
 mod menu;
+mod placement;
 mod settings;
 mod usage;
 mod view;

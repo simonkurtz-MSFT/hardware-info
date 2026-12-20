@@ -16,8 +16,10 @@ use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWin
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DT_CALCRECT,
     DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC,
-    DeleteObject, EndPaint, FW_NORMAL, FW_SEMIBOLD, FillRect, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN,
-    InvalidateRect, PAINTSTRUCT, RoundRect, SRCCOPY, SelectObject, SetBkMode, TRANSPARENT,
+    DeleteObject, EndPaint, EnumDisplayMonitors, FW_NORMAL, FW_SEMIBOLD, FillRect, GetMonitorInfoW,
+    HBRUSH, HDC, HFONT, HGDIOBJ, HMONITOR, HPEN, InvalidateRect, MONITOR_DEFAULTTONEAREST,
+    MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY, SelectObject, SetBkMode,
+    TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -33,19 +35,19 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowThreadProcessId, HICON, IDC_ARROW, IsIconic,
-    IsWindow, IsWindowVisible, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_LINEDOWN,
-    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SB_VERT,
-    SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN, SM_CXSMICON,
-    SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE,
-    SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
+    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HICON, IDC_ARROW,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK,
+    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM,
+    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
+    SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN,
+    SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA,
+    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
+    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR,
+    WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Group, Snapshot, SystemInfo};
@@ -68,6 +70,7 @@ use crate::handoff::{
 };
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
+use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::settings::{
     HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
@@ -88,6 +91,7 @@ const WM_HIDE_TO_TRAY: u32 = WM_APP + 5;
 const WM_RECOVER_TRAY: u32 = WM_APP + 6;
 const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
 const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
+const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
@@ -107,6 +111,24 @@ const MAX_START_HEIGHT_PERCENT: i32 = 90;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+fn show_placement_error(hwnd: HWND, error: u32, reading: bool) {
+    let title = wide("Hardware Info");
+    let message = if reading {
+        format!(
+            "Hardware Info could not read its saved window placement (Windows error {error}). \
+             It will use a safe default placement."
+        )
+    } else {
+        format!(
+            "Hardware Info could not save its window placement (Windows error {error}). \
+             The window remains usable, but its position and size may not be remembered."
+        )
+    };
+    let message = wide(&message);
+    // SAFETY: both strings are NUL-terminated and live through the dialog.
+    unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
 #[derive(Clone, Copy)]
@@ -242,6 +264,8 @@ struct App {
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
+    saved_placement: Option<SavedPlacement>,
+    placement_load_error: Option<u32>,
     /// Whether this process runs as Administrator; `None` if Windows would not say.
     elevated: Option<bool>,
     profile: Option<elevation::UserProfile>,
@@ -325,6 +349,11 @@ pub fn run() -> i32 {
             return 1;
         }
     };
+    let (saved_placement, placement_load_error) =
+        match settings_store::load_placement(profile_token) {
+            Ok(placement) => (placement, None),
+            Err(error) => (None, Some(error)),
+        };
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let handoff_request = (arguments.len() == 1)
         .then(|| arguments[0].to_str().and_then(handoff::parse_argument))
@@ -361,6 +390,8 @@ pub fn run() -> i32 {
         shared: Arc::clone(&shared),
         worker: None,
         settings,
+        saved_placement,
+        placement_load_error,
         elevated,
         profile,
         handoff_child,
@@ -450,6 +481,45 @@ pub fn run() -> i32 {
             SWP_NOZORDER | SWP_NOACTIVATE,
         )
     };
+    // The first pass moves the hidden window to its saved monitor. Windows
+    // reports that monitor's DPI synchronously; the second pass then fits the
+    // saved logical size using the actual target DPI rather than the primary's.
+    // SAFETY: the window procedure is not running yet, so the App is exclusive.
+    if unsafe { (*app_ptr).saved_placement.is_some() } {
+        // SAFETY: the window procedure is not running and the App is exclusive.
+        let (x, y, width, height, content) = initial_placement(unsafe { &*app_ptr });
+        // SAFETY: the App pointer remains exclusively accessible on this thread.
+        unsafe { (*app_ptr).content_height = content };
+        // SAFETY: the hidden window is live and remains owned by this thread.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        };
+    }
+    // The initial SetWindowPos can move the hidden window to a monitor with a
+    // different DPI, causing WM_DPICHANGED to update the App before showing.
+    // Re-measure using the final client width and scale.
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `hwnd` is live and `client` is a valid out-pointer.
+    if unsafe { GetClientRect(hwnd, &mut client) } != 0 {
+        // SAFETY: the window procedure is not running yet, so the App pointer
+        // remains exclusively accessible on this thread.
+        unsafe {
+            (*app_ptr).content_height = measure_content(&*app_ptr, client.right - client.left)
+        };
+    }
     apply_title_bar_theme(hwnd, dark);
 
     let hwnd_value = hwnd as usize;
@@ -1140,7 +1210,11 @@ fn measure_content(app: &App, width: i32) -> i32 {
 /// so the rest scrolls. Returns `(x, y, outer width, outer height, content
 /// height)` in pixels, centered on the screen and kept clear of the taskbar.
 fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
-    let dpi = app.dpi;
+    let dpi = if (48..=768).contains(&app.dpi) {
+        app.dpi
+    } else {
+        96
+    };
     let mut work = RECT {
         left: 0,
         top: 0,
@@ -1153,8 +1227,12 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
     // The primary monitor always starts at the origin; unlike the work area it
     // includes the taskbar, which is what "centered on the screen" means.
     // SAFETY: plain queries with no pointer arguments.
-    let (screen_width, screen_height) =
-        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    let (screen_width, screen_height) = unsafe {
+        (
+            GetSystemMetrics(SM_CXSCREEN).max(1),
+            GetSystemMetrics(SM_CYSCREEN).max(1),
+        )
+    };
     let screen = Area {
         left: 0,
         top: 0,
@@ -1207,8 +1285,154 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
         right: work.right,
         bottom: work.bottom,
     };
-    let (x, y) = centered_origin(screen, work_area, width, height);
-    (x, y, width, height, content)
+    let (x, y) = centered_origin(
+        screen,
+        if work_area.right > work_area.left && work_area.bottom > work_area.top {
+            work_area
+        } else {
+            screen
+        },
+        width,
+        height,
+    );
+    let default = (x, y, width, height, content);
+
+    let Some(saved) = app.saved_placement.filter(|saved| saved.is_valid()) else {
+        return default;
+    };
+    let Some(area) =
+        monitor_work_areas().and_then(|areas| placement::nearest_work_area(saved.bounds, &areas))
+    else {
+        return default;
+    };
+    let Some(bounds) = placement::fit_to_work_area(
+        saved,
+        area,
+        dpi,
+        scale(MIN_WIDTH, dpi),
+        scale(MIN_HEIGHT, dpi),
+    ) else {
+        return default;
+    };
+    let client_width = (bounds.width - extra_width).max(1);
+    let content = measure_content(app, client_width);
+    (bounds.x, bounds.y, bounds.width, bounds.height, content)
+}
+
+fn monitor_work_areas() -> Option<Vec<WorkArea>> {
+    let mut areas = Vec::new();
+    // SAFETY: EnumDisplayMonitors invokes the callback synchronously while
+    // `areas` remains live and passes its pointer back unchanged.
+    let success = unsafe {
+        EnumDisplayMonitors(
+            null_mut(),
+            null(),
+            Some(collect_monitor_work_area),
+            (&mut areas as *mut Vec<WorkArea>) as isize,
+        )
+    };
+    (success != 0 && !areas.is_empty()).then_some(areas)
+}
+
+unsafe extern "system" fn collect_monitor_work_area(
+    monitor: HMONITOR,
+    _dc: HDC,
+    _monitor_rect: *mut RECT,
+    context: isize,
+) -> i32 {
+    // SAFETY: `context` is the mutable Vec passed to EnumDisplayMonitors above;
+    // the callback is synchronous and the caller does not access it meanwhile.
+    let areas = unsafe { &mut *(context as *mut Vec<WorkArea>) };
+    // SAFETY: MONITORINFO is plain data with its size initialized for the API.
+    let mut info: MONITORINFO = unsafe { zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: the monitor handle is supplied by EnumDisplayMonitors and `info`
+    // is a valid output structure.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } != 0 {
+        let rect = info.rcWork;
+        let area = WorkArea {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+        };
+        if area.is_valid() {
+            areas.push(area);
+        }
+    }
+    1
+}
+
+fn window_work_area(hwnd: HWND) -> Option<WorkArea> {
+    // SAFETY: the live window handle is valid for this monitor query.
+    let monitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    if monitor.is_null() {
+        return None;
+    }
+    // SAFETY: MONITORINFO is plain data with its size initialized for the API.
+    let mut info: MONITORINFO = unsafe { zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: `monitor` is the handle returned above and `info` is writable.
+    if unsafe { GetMonitorInfoW(monitor, &mut info) } == 0 {
+        return None;
+    }
+    let rect = info.rcWork;
+    let area = WorkArea {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+    };
+    area.is_valid().then_some(area)
+}
+
+fn save_normal_placement(hwnd: HWND, app: &App) {
+    // Never persist minimized, maximized or tray-hidden window coordinates.
+    // SAFETY: these are read-only queries on the live window.
+    let (visible, minimized, maximized) = unsafe {
+        (
+            IsWindowVisible(hwnd) != 0,
+            IsIconic(hwnd) != 0,
+            IsZoomed(hwnd) != 0,
+        )
+    };
+    if !placement::should_save(visible, minimized, maximized) {
+        return;
+    }
+
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `rect` is a valid out-pointer for a live top-level window.
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return;
+    }
+    let Some(bounds) = Bounds::from_edges(rect.left, rect.top, rect.right, rect.bottom) else {
+        return;
+    };
+    let saved = SavedPlacement {
+        bounds,
+        dpi: if (48..=768).contains(&app.dpi) {
+            app.dpi
+        } else {
+            96
+        },
+    };
+    if let Some(error) = app
+        .profile
+        .as_ref()
+        .map_or_else(
+            || settings_store::save_placement(0, saved),
+            |profile| settings_store::save_placement(profile.impersonation_handle(), saved),
+        )
+        .err()
+    {
+        // SAFETY: queue an error after this window-procedure borrow ends.
+        unsafe { PostMessageW(hwnd, WM_PLACEMENT_ERROR, error as usize, 0) };
+    }
 }
 
 /// The scroll bar state to apply if it differs from what was last applied.
@@ -1313,6 +1537,11 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_PLACEMENT_ERROR {
+        show_placement_error(hwnd, wparam as u32, lparam != 0);
+        return 0;
+    }
+
     if message == WM_NULL && wparam == HANDOFF_COMMIT_MARKER && lparam == 0 {
         let is_child = app_from_window(hwnd).is_some_and(|app| {
             if app.handoff_child {
@@ -1407,6 +1636,17 @@ unsafe extern "system" fn window_proc(
             sync_scrollbar(hwnd);
             0
         }
+        WM_SHOWWINDOW if wparam != 0 => {
+            if let Some(error) = app.placement_load_error.take() {
+                // SAFETY: defer the startup warning until the window is visible.
+                unsafe { PostMessageW(hwnd, WM_PLACEMENT_ERROR, error as usize, 1) };
+            }
+            0
+        }
+        WM_EXITSIZEMOVE => {
+            save_normal_placement(hwnd, app);
+            0
+        }
         WM_ERASEBKGND => 1,
         WM_APP_SAMPLE => {
             let latest = app
@@ -1482,8 +1722,14 @@ unsafe extern "system" fn window_proc(
         WM_GETMINMAXINFO => {
             // SAFETY: for this message, lparam points to a MINMAXINFO.
             let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
-            info.ptMinTrackSize.x = scale(MIN_WIDTH, app.dpi);
-            info.ptMinTrackSize.y = scale(MIN_HEIGHT, app.dpi);
+            let mut minimum_width = scale(MIN_WIDTH, app.dpi);
+            let mut minimum_height = scale(MIN_HEIGHT, app.dpi);
+            if let Some(area) = window_work_area(hwnd) {
+                minimum_width = minimum_width.min(area.right - area.left);
+                minimum_height = minimum_height.min(area.bottom - area.top);
+            }
+            info.ptMinTrackSize.x = minimum_width.max(1);
+            info.ptMinTrackSize.y = minimum_height.max(1);
             0
         }
         WM_DPICHANGED => {
@@ -1504,7 +1750,19 @@ unsafe extern "system" fn window_proc(
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 )
             };
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: `client` is a valid out-pointer for this live window.
+            if unsafe { GetClientRect(hwnd, &mut client) } != 0 {
+                app.content_height = measure_content(app, client.right - client.left);
+            }
+            clamp_scroll(hwnd, app);
             invalidate(hwnd);
+            sync_scrollbar(hwnd);
             0
         }
         WM_SETTINGCHANGE => {

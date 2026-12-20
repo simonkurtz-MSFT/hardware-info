@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Restores the window's last normal position and size after a move or resize,
+  fitting it to available monitor work areas and current DPI. Reset to defaults
+  clears the saved placement along with the other preferences.
+
 ## [1.0.0-beta.2] - 2026-12-20
 
 ### Added

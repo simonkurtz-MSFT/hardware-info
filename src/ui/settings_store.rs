@@ -1,11 +1,11 @@
 //! Saves the window's settings in one small registry key of the interactive
-//! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): five DWORD
-//! values, written only when the user changes a setting and removed by reset.
+//! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): display
+//! preferences and the normal window bounds, updated only after user changes
+//! and removed by reset.
 //!
 //! This is the only code in the program that writes anything, and
 //! `tests/privacy.rs` keeps registry writes confined to this file. Failures are
-//! reported as `false` and never block the window: the settings then simply
-//! last for the session.
+//! reported to the user without preventing the window from opening or closing.
 #![allow(unsafe_code)]
 
 use std::ptr::{null, null_mut};
@@ -18,6 +18,7 @@ use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegOpenCurrentUser, RegSetValueExW,
 };
 
+use crate::placement::{Bounds, SavedPlacement};
 use crate::settings::Settings;
 use hardware_info::win::wide;
 
@@ -27,8 +28,16 @@ const UNIT_VALUE: &str = "TemperatureUnit";
 const THEME_VALUE: &str = "Theme";
 const RUN_AS_VALUE: &str = "RunAsAdministrator";
 const MINIMIZE_VALUE: &str = "MinimizeToTray";
+const WINDOW_LEFT_VALUE: &str = "WindowLeft";
+const WINDOW_TOP_VALUE: &str = "WindowTop";
+const WINDOW_WIDTH_VALUE: &str = "WindowWidth";
+const WINDOW_HEIGHT_VALUE: &str = "WindowHeight";
+const WINDOW_DPI_VALUE: &str = "WindowDpi";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
+const ERROR_PATH_NOT_FOUND: u32 = 3;
+const ERROR_MORE_DATA: u32 = 234;
+const ERROR_UNSUPPORTED_TYPE: u32 = 1630;
 const DELETE_ACCESS: u32 = 0x0001_0000;
 
 /// The saved settings, or the defaults for anything not saved or not valid.
@@ -43,12 +52,50 @@ pub fn save(profile_token: usize, settings: &Settings) -> Result<(), u32> {
     })
 }
 
+/// Loads a valid saved window rectangle, ignoring missing or malformed values.
+pub fn load_placement(profile_token: usize) -> Result<Option<SavedPlacement>, u32> {
+    with_current_user(profile_token, KEY_READ, |root| {
+        let left = read_placement_dword(root, KEY, WINDOW_LEFT_VALUE)?;
+        let top = read_placement_dword(root, KEY, WINDOW_TOP_VALUE)?;
+        let width = read_placement_dword(root, KEY, WINDOW_WIDTH_VALUE)?;
+        let height = read_placement_dword(root, KEY, WINDOW_HEIGHT_VALUE)?;
+        let dpi = read_placement_dword(root, KEY, WINDOW_DPI_VALUE)?;
+        let (Some(left), Some(top), Some(width), Some(height), Some(dpi)) =
+            (left, top, width, height, dpi)
+        else {
+            return Ok(None);
+        };
+        let saved = SavedPlacement {
+            bounds: Bounds {
+                x: left as i32,
+                y: top as i32,
+                width: width as i32,
+                height: height as i32,
+            },
+            dpi,
+        };
+        Ok(saved.is_valid().then_some(saved))
+    })
+}
+
+/// Saves only the normal window bounds and the scale used to interpret them.
+pub fn save_placement(profile_token: usize, placement: SavedPlacement) -> Result<(), u32> {
+    if !placement.is_valid() {
+        return Err(ERROR_INVALID_DATA);
+    }
+    with_current_user(profile_token, KEY_WRITE, |root| {
+        save_placement_at(root, KEY, placement)
+    })
+}
+
 /// Removes everything this program saved from the intended user's profile.
 pub fn clear(profile_token: usize) -> Result<(), u32> {
     with_current_user(profile_token, KEY_WRITE | DELETE_ACCESS, |root| {
         clear_from(root, KEY)
     })
 }
+
+const ERROR_INVALID_DATA: u32 = 13;
 
 fn with_current_user<T>(
     profile_token: usize,
@@ -122,6 +169,32 @@ fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
     (status == 0).then_some(data)
 }
 
+fn read_placement_dword(root: HKEY, key: &str, name: &str) -> Result<Option<u32>, u32> {
+    let subkey = wide(key);
+    let value = wide(name);
+    let mut data: u32 = 0;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the strings are NUL-terminated; `data`/`size` describe one DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut data).cast(),
+            &mut size,
+        )
+    };
+    match status {
+        0 => Ok(Some(data)),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_MORE_DATA | ERROR_UNSUPPORTED_TYPE => {
+            Ok(None)
+        }
+        error => Err(error),
+    }
+}
+
 #[cfg(test)]
 fn save_to(key: &str, settings: &Settings) -> bool {
     save_at(HKEY_CURRENT_USER, key, settings).is_ok()
@@ -157,6 +230,46 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         (RUN_AS_VALUE, run_as),
         (MINIMIZE_VALUE, minimize_to),
     ] {
+        if let Err(error) = set_dword(handle, name, value) {
+            first_error.get_or_insert(error);
+        }
+    }
+    // SAFETY: `handle` was opened above and is closed exactly once.
+    unsafe { RegCloseKey(handle) };
+    first_error.map_or(Ok(()), Err)
+}
+
+fn save_placement_at(root: HKEY, key: &str, placement: SavedPlacement) -> Result<(), u32> {
+    let subkey = wide(key);
+    let mut handle: HKEY = null_mut();
+    // SAFETY: `subkey` is NUL-terminated and `handle` is a valid out-pointer;
+    // the optional class, security and disposition arguments are null.
+    let status = unsafe {
+        RegCreateKeyExW(
+            root,
+            subkey.as_ptr(),
+            0,
+            null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            null(),
+            &mut handle,
+            null_mut(),
+        )
+    };
+    if status != 0 {
+        return Err(status);
+    }
+    let bounds = placement.bounds;
+    let values = [
+        (WINDOW_LEFT_VALUE, bounds.x as u32),
+        (WINDOW_TOP_VALUE, bounds.y as u32),
+        (WINDOW_WIDTH_VALUE, bounds.width as u32),
+        (WINDOW_HEIGHT_VALUE, bounds.height as u32),
+        (WINDOW_DPI_VALUE, placement.dpi),
+    ];
+    let mut first_error = None;
+    for (name, value) in values {
         if let Err(error) = set_dword(handle, name, value) {
             first_error.get_or_insert(error);
         }
