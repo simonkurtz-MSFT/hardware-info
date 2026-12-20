@@ -317,6 +317,15 @@ impl App {
     fn rebuild_resources(&mut self) {
         self.resources = Some(Resources::new(self.dpi, self.palette()));
     }
+
+    fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
+        let structural =
+            sample.snapshot.differs_beyond_live(&self.snapshot) || sample.process != self.process;
+        let live_changed = sample.snapshot != self.snapshot;
+        self.snapshot = sample.snapshot;
+        self.process = sample.process;
+        structural || (live_changed && live_visible(self))
+    }
 }
 
 /// Runs the window until it is closed. Returns the process exit code.
@@ -1740,12 +1749,7 @@ unsafe extern "system" fn window_proc(
                 // Skip repainting when nothing visible changed. The live
                 // readings change on almost every sample, so they count only
                 // while the cards that show them are in view.
-                let structural = sample.snapshot.differs_beyond_live(&app.snapshot)
-                    || sample.process != app.process;
-                let live_changed = sample.snapshot != app.snapshot;
-                app.snapshot = sample.snapshot;
-                app.process = sample.process;
-                if structural || (live_changed && live_cards_visible(hwnd, app)) {
+                if app.accept_sample(sample, |app| live_cards_visible(hwnd, app)) {
                     invalidate(hwnd);
                 }
             }

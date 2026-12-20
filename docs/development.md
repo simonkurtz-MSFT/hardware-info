@@ -120,11 +120,11 @@ files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
 The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` is 4,731/5,947 lines (79.55%), 533/629 functions (84.74%),
-and 653/1,110 branches (58.83%). The previous baseline before native UI
+`nightly-2026-12-20` is 4,760/5,950 lines (80.00%), 537/631 functions (85.10%),
+and 664/1,110 branches (59.82%). The previous baseline before native UI
 tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
-the runner does not have the same hardware. The enforced floors are 75% lines
-and 54% branches; functions are reported but not gated. Exact integer
+the runner does not have the same hardware. The enforced floors are 77% lines
+and 57% branches; functions are reported but not gated. Exact integer
 comparisons prevent a below-floor result from passing due to display rounding.
 Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 

@@ -742,6 +742,7 @@ fn handoff_commit_requires_a_visible_window_from_the_verified_process() {
             expected
         );
     }
+
     for (running, exists, expected) in [
         (Ok(false), true, HandoffError::ChildExitedDuringCommit),
         (Err(5), true, HandoffError::ProcessCheckFailed(5)),
@@ -760,4 +761,73 @@ fn handoff_commit_requires_a_visible_window_from_the_verified_process() {
             Err(expected)
         );
     }
+}
+
+// Positive and negative: focus is dismissed by outside clicks and
+// deactivation, but stale popup notifications must not clear a newer popup.
+#[test]
+fn dashboard_dismisses_hints_and_ignores_stale_menu_notifications() {
+    let window = HiddenWindow::new(dashboard());
+    let focus = |popup| {
+        let app = app_from_window(window.0).unwrap();
+        app.hints.focused = Some(Card::Fans);
+        app.hints.open = Some(Card::Fans);
+        app.hints.popup = popup;
+    };
+    focus(Some(Area {
+        left: 20,
+        top: 90,
+        right: 60,
+        bottom: 130,
+    }));
+    window.send(WM_LBUTTONDOWN, 0, 30 | (110 << 16));
+    assert_eq!(
+        app_from_window(window.0).unwrap().hints.open,
+        Some(Card::Fans)
+    );
+    window.send(WM_LBUTTONDOWN, 0, 80 | (110 << 16));
+    assert_eq!(app_from_window(window.0).unwrap().hints.focused, None);
+    focus(None);
+    window.send(WM_ACTIVATE, WA_INACTIVE as WPARAM, 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+    focus(None);
+    window.send(WM_CANCELMODE, 0, 0);
+    assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
+
+    // The notification compares popup identity without using the popup handle.
+    let app = app_from_window(window.0).unwrap();
+    app.menu_popup = window.0;
+    app.open_menu = Some(BarMenu::About);
+    window.send(WM_MENU_CLOSED, 0, 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::About)
+    );
+    window.send(WM_MENU_CLOSED, 0, window.0 as LPARAM);
+    assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+}
+
+// Positive and negative: identical or offscreen live updates do not schedule
+// a paint, while visible live updates and structural changes do.
+#[test]
+fn sampling_invalidates_only_when_a_change_can_be_seen() {
+    let mut app = dashboard();
+    let mut update = |visible, cpu_mhz, warnings| {
+        app.accept_sample(
+            Sample {
+                snapshot: Snapshot {
+                    cpu_mhz: Some(cpu_mhz),
+                    warnings,
+                    ..Snapshot::default()
+                },
+                process: None,
+            },
+            |_| visible,
+        )
+    };
+    assert!(!update(false, 1000, vec![]));
+    assert!(update(true, 2000, vec![]));
+    assert!(!update(true, 2000, vec![]));
+    assert!(update(false, 2000, vec!["Fixture warning".into()]));
+    assert_eq!(app.snapshot.cpu_mhz, Some(2000));
 }
