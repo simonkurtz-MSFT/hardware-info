@@ -363,6 +363,99 @@ fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
     assert!(shared.stop.load(Ordering::Relaxed));
 }
 
+#[test]
+fn native_scroll_commands_clamp_and_ignore_end_scroll() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SB_ENDSCROLL;
+
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.content_height = 1300;
+    let limit = app.scroll_limit(client_height(window.0));
+    let line = scale(48, app.dpi);
+    assert!(limit > line);
+    window.send(WM_VSCROLL, SB_BOTTOM as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit);
+    window.send(WM_VSCROLL, SB_LINEDOWN as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit);
+    window.send(WM_VSCROLL, SB_LINEUP as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit - line);
+    window.send(WM_VSCROLL, SB_ENDSCROLL as usize, 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, limit - line);
+    window.send(WM_VSCROLL, SB_THUMBPOSITION as usize | (150 << 16), 0);
+    window.send(WM_KEYDOWN, VK_NEXT.into(), 0);
+    assert!(app_from_window(window.0).unwrap().scroll > 150);
+    window.send(WM_KEYDOWN, VK_PRIOR.into(), 0);
+    assert_eq!(app_from_window(window.0).unwrap().scroll, 150);
+}
+
+#[test]
+fn minimize_posts_a_tray_hide_only_in_tray_mode_and_skips_a_restored_window() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SIZE_RESTORED;
+
+    let window = HiddenWindow::new(dashboard());
+    app_from_window(window.0).unwrap().settings.minimize_to = MinimizeTo::Taskbar;
+    window.send(WM_SIZE, SIZE_MINIMIZED as usize, 0);
+    assert!(window.take_message(WM_HIDE_TO_TRAY).is_none());
+
+    app_from_window(window.0).unwrap().settings.minimize_to = MinimizeTo::SystemTray;
+    window.send(WM_SIZE, SIZE_MINIMIZED as usize, 0);
+    let hide = window.take_message(WM_HIDE_TO_TRAY).unwrap();
+    window.send(WM_SIZE, SIZE_RESTORED as usize, 0);
+    window.send(hide.message, hide.wParam, hide.lParam);
+    let app = app_from_window(window.0).unwrap();
+    assert!(!app.shared.paused.load(Ordering::Relaxed));
+    assert!(
+        app.tray_icon.is_null(),
+        "a late hide cannot create a tray icon"
+    );
+}
+
+#[test]
+fn a_system_setting_change_preserves_the_explicit_theme() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.settings.theme = Theme::Dark;
+    assert!(!app.dark);
+
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().dark);
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().dark);
+
+    app_from_window(window.0).unwrap().settings.theme = Theme::Light;
+    window.send(WM_SETTINGCHANGE, 0, 0);
+    assert!(!app_from_window(window.0).unwrap().dark);
+}
+
+#[test]
+fn unknown_privilege_blocks_both_a_retry_and_a_new_run_as_selection() {
+    let window = HiddenWindow::new(dashboard());
+    for change_mode in [false, true] {
+        let app = app_from_window(window.0).unwrap();
+        app.handoff_pending = false;
+        app.handoff_target = None;
+        app.elevated = None;
+        let old = app.settings;
+        let mut new = old;
+        if change_mode {
+            new.run_as = RunAs::StandardUser;
+            assert_ne!(new, old);
+        }
+        apply_settings_with(window.0, app, new, false, |_| {
+            panic!("unverified privilege must not persist settings")
+        });
+        let message = window.take_message(WM_HANDOFF_FINISHED).unwrap();
+        assert_eq!(
+            handoff::decode_failure(message.wParam, message.lParam),
+            HandoffFailure::from(HandoffError::ActivePrivilegeUnknown)
+        );
+        let app = app_from_window(window.0).unwrap();
+        assert_eq!(app.settings, old);
+        assert!(app.handoff_pending);
+        assert_eq!(app.handoff_target, Some(new.run_as));
+    }
+}
+
 // Positive and negative: apply settings without writing the real profile;
 // failures are posted to the window while the in-session choices still apply.
 #[test]

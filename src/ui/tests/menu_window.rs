@@ -160,4 +160,29 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
         owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
         lost_capture.0 as LPARAM
     );
+
+    // A captured click on the owner's bar must be forwarded rather than
+    // consumed as a dismissal; an outside click elsewhere closes the popup.
+    let switched = popup(&owner, menu::about_entries(), false);
+    let bar = menu::bar_item(menu::BarMenu::Settings, |value| value);
+    let mut point = POINT {
+        x: bar.left + 1,
+        y: bar.top + 1,
+    };
+    // SAFETY: both fixtures are live on this thread and point is writable.
+    unsafe {
+        assert_ne!(ClientToScreen(owner.0, &mut point), 0);
+        assert_ne!(ScreenToClient(switched.0, &mut point), 0);
+    }
+    assert!(point.y < 0 || point.x < 0 || point.x >= switched.menu().width);
+    let position = ((point.y as u16 as LPARAM) << 16) | point.x as u16 as LPARAM;
+    switched.send(WM_LBUTTONDOWN, position);
+    let forwarded = owner.take_message(WM_LBUTTONDOWN).unwrap();
+    assert_eq!(client_point(forwarded.lParam), (bar.left + 1, bar.top + 1));
+    assert!(owner.take_message(WM_MENU_CLOSED).is_none());
+    switched.send(WM_LBUTTONDOWN, -1);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        switched.0 as LPARAM
+    );
 }
