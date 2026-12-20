@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A stable-tag release workflow that reuses CI, validates version-specific
+  changelog notes and main-branch ancestry, builds and checks x64 and ARM64
+  archives, and publishes verified assets and checksums from a draft. ARM64 is
+  cross-built, not executed on the hosted runner. See `docs/releases.md` for
+  preparation, deliberate Latest handling and recovery.
+- Windows version metadata on the console executable, matching the package
+  version already embedded in the window executable.
 - Immediate **Run as** switching between Administrator and Standard user using
   a coordinated self-restart. The original window remains open until the
   replacement executable and privilege token are verified and the replacement

@@ -1,0 +1,129 @@
+name: Release
+
+on:
+  push:
+    tags: ['*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.validate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate tag, history, versions and release notes
+        id: validate
+        shell: bash
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/release.cjs prepare "$VERSION" "$RUNNER_TEMP/notes.md"
+          commit="$(git rev-parse "refs/tags/$VERSION^{commit}")"
+          test "$commit" = "$(git rev-parse HEAD)"
+          git merge-base --is-ancestor "$commit" origin/main
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  package:
+    needs: [validate, ci]
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - name: Build and verify final packages
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: .github\scripts\package-release.ps1
+      - name: Prepare reviewed release notes
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ github.ref_name }}
+        run: |
+          node .github\scripts\release.cjs prepare $env:RELEASE_VERSION "$env:RUNNER_TEMP\release-bundle\notes.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-release
+          path: ${{ runner.temp }}\release-bundle
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [validate, ci, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-release
+          path: release-input
+      - name: Verify inputs and publish a complete draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          node .github/scripts/release.cjs verify "$VERSION" release-input/release-assets
+          node .github/scripts/release.cjs prepare "$VERSION" "$RUNNER_TEMP/expected-notes.md"
+          cmp "$RUNNER_TEMP/expected-notes.md" release-input/notes.md
+          check_tag() {
+            local remote tag_commit
+            remote="$(git ls-remote origin "refs/tags/$VERSION" "refs/tags/$VERSION^{}")"
+            tag_commit="$(printf '%s\n' "$remote" | awk -v ref="refs/tags/$VERSION^{}" '$2 == ref {print $1}')"
+            if [ -z "$tag_commit" ]; then
+              tag_commit="$(printf '%s\n' "$remote" | awk -v ref="refs/tags/$VERSION" '$2 == ref {print $1}')"
+            fi
+            test "$tag_commit" = "$COMMIT" || { echo "Tag missing or moved; stop and investigate." >&2; exit 1; }
+          }
+          check_tag
+          status="$(curl --silent --show-error --output "$RUNNER_TEMP/release.json" --write-out '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            "https://api.github.com/repos/$REPOSITORY/releases/tags/$VERSION")"
+          if [ "$status" != 404 ]; then
+            echo "Release lookup returned HTTP $status; do not overwrite an existing or inaccessible release." >&2
+            exit 1
+          fi
+          gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft --latest=false \
+            --title "Hardware Info $VERSION" --notes-file release-input/notes.md
+          gh release upload "$VERSION" release-input/release-assets/* --repo "$REPOSITORY"
+          gh release view "$VERSION" --repo "$REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/uploaded-names"
+          printf '%s\n' "hardware-info-$VERSION-windows-x64.zip" "hardware-info-$VERSION-windows-arm64.zip" 'SHA256SUMS.txt' | LC_ALL=C sort > "$RUNNER_TEMP/expected-names"
+          cmp "$RUNNER_TEMP/expected-names" "$RUNNER_TEMP/uploaded-names"
+          mkdir "$RUNNER_TEMP/downloaded"
+          gh release download "$VERSION" --repo "$REPOSITORY" --dir "$RUNNER_TEMP/downloaded" \
+            --pattern '*.zip' --pattern 'SHA256SUMS.txt'
+          node .github/scripts/release.cjs verify "$VERSION" "$RUNNER_TEMP/downloaded"
+          cmp release-input/release-assets/SHA256SUMS.txt "$RUNNER_TEMP/downloaded/SHA256SUMS.txt"
+          check_tag
+          gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest=false

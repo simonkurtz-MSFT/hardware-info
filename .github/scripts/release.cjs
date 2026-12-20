@@ -1,0 +1,90 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+function assertVersion(version) {
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+    throw new Error('Tag must be exactly three stable SemVer components without leading zeroes');
+  }
+  if (version.split('.').some((part) => BigInt(part) > 65535n)) {
+    throw new Error('Windows executable version components must not exceed 65535');
+  }
+}
+
+function validateInputs(version, manifest, lock, changelog) {
+  assertVersion(version);
+  const packageSection = manifest.match(/^\[package\][^\S\r\n]*\r?\n([\s\S]*?)(?=^\[|(?![\s\S]))/m);
+  const manifestVersion = packageSection?.[1].match(/^version\s*=\s*"([^"]+)"\s*$/m)?.[1];
+  const packages = [...lock.matchAll(/^\[\[package\]\]\s*\r?\n([\s\S]*?)(?=^\[\[package\]\]|$(?![\s\S]))/gm)];
+  const ownPackages = packages.filter((entry) => /^name = "hardware-info"\s*$/m.test(entry[1]));
+  const lockVersion = ownPackages[0]?.[1].match(/^version = "([^"]+)"\s*$/m)?.[1];
+  if (manifestVersion !== version || ownPackages.length !== 1 || lockVersion !== version) {
+    throw new Error('Tag, Cargo.toml package version and Cargo.lock package version must match');
+  }
+  const headings = [...changelog.matchAll(/^## \[([^\]]+)\](?: - (\d{4}-\d{2}-\d{2}))?\s*$/gm)];
+  const matches = headings.filter((heading) => heading[1] === version);
+  if (matches.length !== 1 || !matches[0][2]) {
+    throw new Error('Changelog must contain exactly one dated heading for the tag');
+  }
+  const heading = matches[0];
+  const start = heading.index + heading[0].length;
+  const rest = changelog.slice(start);
+  const next = rest.search(/^## /m);
+  const body = (next < 0 ? rest : rest.slice(0, next)).trim();
+  const hasEntry = body.split(/^### /m).slice(1).some((section) =>
+    /^(Added|Changed|Deprecated|Removed|Fixed|Security)[ \t]*\r?\n/.test(section) &&
+    /^- \S/m.test(section));
+  if (!hasEntry) {
+    throw new Error('Version-specific changelog notes must contain a change category and entry');
+  }
+  return `# Hardware Info ${version}\n\n${body}\n`;
+}
+
+function assetNames(version) {
+  assertVersion(version);
+  return [`hardware-info-${version}-windows-x64.zip`, `hardware-info-${version}-windows-arm64.zip`];
+}
+
+function hash(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+function checksums(directory, version) {
+  return assetNames(version).map((name) => `${hash(path.join(directory, name))}  ${name}`).join('\n') + '\n';
+}
+
+function verify(directory, version) {
+  const expected = [...assetNames(version), 'SHA256SUMS.txt'];
+  const actual = fs.readdirSync(directory).sort();
+  if (actual.join('\n') !== expected.sort().join('\n')) {
+    throw new Error(`Expected exactly these release assets: ${expected.join(', ')}`);
+  }
+  if (fs.readFileSync(path.join(directory, 'SHA256SUMS.txt'), 'utf8') !== checksums(directory, version)) {
+    throw new Error('Release asset checksums do not match');
+  }
+}
+
+if (require.main === module) {
+  try {
+    const [command, version, directory] = process.argv.slice(2);
+    if (command === 'prepare') {
+      const read = (file) => fs.readFileSync(file, 'utf8');
+      const notes = validateInputs(version, read('Cargo.toml'), read('Cargo.lock'), read('CHANGELOG.md'));
+      fs.writeFileSync(directory, notes);
+    } else if (command === 'checksums') {
+      fs.writeFileSync(path.join(directory, 'SHA256SUMS.txt'), checksums(directory, version));
+      verify(directory, version);
+    } else if (command === 'verify') {
+      verify(directory, version);
+    } else {
+      throw new Error('Expected prepare, checksums or verify');
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = { assertVersion, validateInputs, assetNames, checksums, verify };
