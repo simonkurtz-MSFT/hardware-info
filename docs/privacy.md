@@ -26,28 +26,49 @@ one file and pins its destination, arguments and command activation path.
 No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already
 used by elevation and the tray. The source repository address stays plain text.
 
-## Approved exception for a future version
+## Approved GitHub release exception
 
-**Not implemented in the current build.** The [repository instructions](../.github/copilot-instructions.md#github-release-check-and-links)
-permit a window setting to check GitHub releases at startup. It must be off
-by default and after reset. Only an explicit opt-in permits one anonymous
-HTTPS request at startup to this repository's releases API. The CLI stays
-offline. GitHub can see the public IP address, request time and HTTP headers.
-The app must not send readings, hardware details, identifiers, credentials or
-the installed version. It compares versions locally and may notify you of a
-newer release, never download or install it. Only the preference may be saved.
+The [repository instructions](../.github/copilot-instructions.md#github-release-check-and-links)
+allow the window to check GitHub releases only after an explicit opt-in. The
+`CheckForUpdates` DWORD must be exactly `1` to enable the check; missing,
+unreadable or invalid values and **Settings > Reset to defaults** mean off.
+Enabling it takes effect at the next startup. A check is never enabled indirectly
+by opening a link.
 
-Separately, you may choose to open the source repository or a release page in
-your default browser. Opening a link does not enable checks. The browser makes
-its own request and may use its normal cookies or signed-in GitHub session.
+When enabled, the instance that shows the window may make at most one anonymous
+HTTPS `GET` per startup to exactly
+`https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases`. The
+request uses certificate validation, bounded time and response size, and a fixed,
+version-free `User-Agent`. It has no body, query parameters, cookies,
+credentials, redirects, pagination, retries or polling. It must not send the
+installed version, settings, identifiers or sensor data, and it must not block
+startup or sampling. GitHub can see the public IP address, request time and HTTP
+headers.
+
+The window compares published, non-draft tags locally with `CARGO_PKG_VERSION`
+using SemVer precedence, allows only a leading `v`, ignores malformed tags and
+never suggests a prerelease from a stable build. It shows a linked version only
+when it is strictly newer. A failed check is not evidence that the app is up to
+date. The check never fetches assets, downloads or installs an update, or opens
+a browser automatically. It does not save the response, tag, check history or
+release status.
+
+Only a deliberate click or keyboard activation may open the default browser.
+About may open the fixed source repository or its `v<CARGO_PKG_VERSION>` release
+page. A newer-release notice may open only a locally validated tag on the same
+repository. Separately approved, the fixed author website is
+`https://www.simondoescloud.com`. The browser makes its own request and may use
+its normal cookies or signed-in GitHub session.
 
 ## Guarantees
 
 The current build provides the following guarantees:
 
-- **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
-  reporting, accounts or licensing. The program does not even link a networking
-  library.
+- **No network access except explicit opt-in.** The CLI and shared library have
+  no sockets, HTTP, DNS or network libraries. The window is offline by default;
+  it may make only the single opt-in GitHub release request described above,
+  with no telemetry, crash reporting, accounts or licensing. The program does
+  not link a general networking library.
 - **No code loading; narrow launch exceptions.** It never loads libraries at
   run time. The window may start **itself** through the UAC prompt or with the
   interactive shell's standard-user token when switching Run as modes (see
@@ -232,6 +253,7 @@ elevated; when running unelevated without a shell token it uses its own profile.
 | `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
 | `WindowHeight`       | Height of the last normal window rectangle, in screen pixels    |
 | `WindowDpi`          | DPI scale used to interpret the saved window size               |
+| `CheckForUpdates`    | 1 opts in; 0 or invalid/absent means off                        |
 
 They hold preferences only, never readings or anything about the machine, and
 only that user's own registry hive is touched. Window placement stores only the
@@ -266,8 +288,10 @@ The terminal tool ignores these preferences and reads and writes nothing.
    using the interactive shell token and this program's own path. Separate
    checks pin the child image/token verification, query-only shell process
    access, bounded cleanup, and settings-store impersonation plus
-   `RegOpenCurrentUser`. Another pinned `ShellExecuteW` call in
-   `src/ui/github_links.rs` may open only the
+   `RegOpenCurrentUser`. The release-check exception is confined to
+   `src/ui/release_check.rs` for WinHTTP, an exact release-list endpoint,
+   bounded requests and local SemVer/tag handling. The browser handoff is pinned
+   separately: `src/ui/github_links.rs` may open only the
    fixed author website with `open`, no arguments and explicit command activation.
    The only other use of the Shell API allowed is the fixed list of
    names `src/ui/tray.rs` imports (add, set the version of and delete one
@@ -297,6 +321,10 @@ The terminal tool ignores these preferences and reads and writes nothing.
    A new read, for example of the serial number, fails until the owner approves it.
 9. The read-only fan device open, the allowed Surface command frames or their
    `DeviceIoControl` call site change.
+10. The opt-in release guard permits `winhttp.dll` or WinHTTP APIs outside
+    `src/ui/release_check.rs`, permits a response or tag to persist, enables a
+    second startup request, or allows a browser destination from unvalidated
+    response data.
 
 These guards were exercised with a deliberate violation (a UDP socket): both the
 source scan and the import check failed, as intended. The write guard (item 5)

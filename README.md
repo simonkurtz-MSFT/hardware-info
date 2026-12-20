@@ -10,10 +10,12 @@ clock speeds and instruction sets, the installed memory and the mainboard and
 BIOS. It appears in a small window or as text/JSON in a terminal. It is built for
 x64 and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
 
-**It never touches the network.** There is no telemetry, no update check, no
-account and no cloud. Everything is read locally and shown on screen. Selecting
-the author's website in About explicitly opens your browser; the browser makes
-its own request, without any hardware readings or device details from the app.
+**The CLI and shared library never touch the network.** The window is offline
+by default and can make an opt-in, one-request GitHub release check at startup;
+this is not an updater and sends no hardware readings or device details. There
+is no telemetry, account or cloud. Selecting the author's website or a GitHub
+link in About explicitly opens your browser; the browser makes its own request.
+See [Privacy](docs/privacy.md) for the exact opt-in and browser rules.
 
 ## Why use it
 
