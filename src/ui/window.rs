@@ -331,6 +331,21 @@ impl App {
 }
 
 /// Runs the window until it is closed. Returns the process exit code.
+#[derive(Debug, PartialEq, Eq)]
+enum StartupFailure {
+    ProfileUnavailable,
+    SettingsRead(u32),
+    InvalidHandoffPrivilege,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct StartupPlan {
+    settings: Settings,
+    action: StartupAction,
+    saved_placement: Option<SavedPlacement>,
+    placement_load_error: Option<u32>,
+}
+
 pub fn run() -> i32 {
     // SAFETY: called before any window exists, as the API requires.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -341,36 +356,37 @@ pub fn run() -> i32 {
             .then(elevation::UserProfile::current)
             .flatten()
     });
-    if elevated == Some(true) && profile.is_none() {
-        show_startup_error(
-            "Hardware Info could not access the interactive user's profile. \
-             Close the app and start it from the Windows desktop session.",
-        );
-        return 1;
-    }
-    let profile_token = profile
-        .as_ref()
-        .map_or(0, elevation::UserProfile::impersonation_handle);
-    let stored_settings = match settings_store::load(profile_token) {
-        Ok(settings) => settings,
-        Err(error) => {
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let plan = match prepare_startup(
+        elevated,
+        profile.as_ref(),
+        &arguments,
+        settings_store::load,
+        settings_store::load_placement,
+    ) {
+        Ok(plan) => plan,
+        Err(StartupFailure::ProfileUnavailable) => {
+            show_startup_error(
+                "Hardware Info could not access the interactive user's profile. \
+                 Close the app and start it from the Windows desktop session.",
+            );
+            return 1;
+        }
+        Err(StartupFailure::SettingsRead(error)) => {
             show_startup_error(&format!(
                 "Hardware Info could not read its settings (Windows error {error}). \
                  Check access to your Windows user profile, then restart the app."
             ));
             return 1;
         }
+        Err(StartupFailure::InvalidHandoffPrivilege) => return 1,
     };
-    let (saved_placement, placement_load_error) =
-        match settings_store::load_placement(profile_token) {
-            Ok(placement) => (placement, None),
-            Err(error) => (None, Some(error)),
-        };
-    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    let Some((settings, startup_action)) = startup_settings(&arguments, stored_settings, elevated)
-    else {
-        return 1;
-    };
+    let StartupPlan {
+        settings,
+        action: startup_action,
+        saved_placement,
+        placement_load_error,
+    } = plan;
     let handoff_child = startup_action == StartupAction::WaitForHiddenCommit;
     if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
@@ -437,6 +453,32 @@ pub fn run() -> i32 {
         return 1;
     }
     message_loop()
+}
+
+fn prepare_startup(
+    elevated: Option<bool>,
+    profile: Option<&elevation::UserProfile>,
+    arguments: &[OsString],
+    load_settings: fn(usize) -> Result<Settings, u32>,
+    load_placement: fn(usize) -> Result<Option<SavedPlacement>, u32>,
+) -> Result<StartupPlan, StartupFailure> {
+    if elevated == Some(true) && profile.is_none() {
+        return Err(StartupFailure::ProfileUnavailable);
+    }
+    let token = profile.map_or(0, elevation::UserProfile::impersonation_handle);
+    let stored_settings = load_settings(token).map_err(StartupFailure::SettingsRead)?;
+    let (saved_placement, placement_load_error) = match load_placement(token) {
+        Ok(placement) => (placement, None),
+        Err(error) => (None, Some(error)),
+    };
+    let (settings, action) = startup_settings(arguments, stored_settings, elevated)
+        .ok_or(StartupFailure::InvalidHandoffPrivilege)?;
+    Ok(StartupPlan {
+        settings,
+        action,
+        saved_placement,
+        placement_load_error,
+    })
 }
 
 fn register_dashboard(class_name: &[u16], instance: HINSTANCE) -> bool {

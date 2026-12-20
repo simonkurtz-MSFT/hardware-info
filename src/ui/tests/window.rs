@@ -818,6 +818,83 @@ fn startup_uses_handoff_settings_only_for_a_matching_child() {
     }
 }
 
+#[test]
+fn startup_aborts_before_placement_when_profile_or_settings_access_fails() {
+    let no_placement = |_| panic!("an unusable profile must prevent further reads");
+    assert_eq!(
+        prepare_startup(
+            Some(true),
+            None,
+            &[],
+            |_| panic!("do not fall back to the elevated process hive"),
+            no_placement,
+        ),
+        Err(StartupFailure::ProfileUnavailable)
+    );
+    assert_eq!(
+        prepare_startup(
+            Some(false),
+            None,
+            &[],
+            |token| {
+                assert_eq!(token, 0);
+                Err(5)
+            },
+            no_placement,
+        ),
+        Err(StartupFailure::SettingsRead(5))
+    );
+}
+
+#[test]
+fn startup_uses_the_selected_profile_and_defers_only_the_placement_error() {
+    let profile = elevation::UserProfile::current().expect("duplicate the test profile");
+    let stored = Settings {
+        run_as: RunAs::StandardUser,
+        ..Settings::default()
+    };
+    let read_settings = |token| {
+        assert_ne!(token, 0);
+        Ok(Settings {
+            run_as: RunAs::StandardUser,
+            ..Settings::default()
+        })
+    };
+    let read_placement = |token| {
+        assert_ne!(token, 0);
+        Err(5)
+    };
+    assert_eq!(
+        prepare_startup(
+            Some(false),
+            Some(&profile),
+            &[],
+            read_settings,
+            read_placement
+        ),
+        Ok(StartupPlan {
+            settings: stored,
+            action: StartupAction::Show,
+            saved_placement: None,
+            placement_load_error: Some(5),
+        })
+    );
+    let argument = OsString::from(handoff::arguments(HandoffRequest {
+        settings: stored,
+        reset: false,
+    }));
+    assert_eq!(
+        prepare_startup(
+            Some(true),
+            Some(&profile),
+            &[argument],
+            read_settings,
+            |_| Ok(None)
+        ),
+        Err(StartupFailure::InvalidHandoffPrivilege)
+    );
+}
+
 // Positive: dispatch a real close message to a hidden dashboard and let
 // WM_DESTROY stop the sampler and end the thread's message loop.
 #[test]
