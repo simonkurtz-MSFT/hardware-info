@@ -834,7 +834,7 @@ fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
         });
     }
 
-    let class = wide("HardwareInfoHiddenStartupFixture");
+    let class = wide(WINDOW_CLASS);
     // SAFETY: null requests the currently running executable's module.
     let instance = unsafe { GetModuleHandleW(null()) };
     assert!(register_dashboard(&class, instance));
@@ -842,9 +842,36 @@ fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
     app.handoff_child = true;
     let shared = Arc::clone(&app.shared);
     let settings = app.settings;
-    let hwnd = create_dashboard(&class, &wide(""), instance, Box::new(app));
+    let hwnd = create_dashboard(&class, &wide(WINDOW_TITLE), instance, Box::new(app));
     assert!(!hwnd.is_null());
     let window = HiddenWindow(hwnd);
+    assert_eq!(find_window_for_process(std::process::id()), Some(hwnd));
+    assert_eq!(find_window_for_process(u32::MAX), None);
+    let mut child = elevation::current_child_fixture();
+    let profile = elevation::UserProfile::current().expect("duplicate the test profile");
+    let active = profile.is_elevated().expect("determine test privilege");
+    let target = settings.with_active_mode(active).run_as;
+    let mut handoff = WindowsHandoff {
+        owner: hwnd as usize,
+        profile,
+        target,
+        old_settings: settings,
+        child_window: null_mut(),
+        saved_candidate: false,
+        cancelled: Arc::new(AtomicBool::new(false)),
+    };
+    assert_eq!(handoff.wait_until_ready(&mut child, Duration::ZERO), Ok(()));
+    assert_eq!(handoff.child_window, hwnd);
+    handoff.target = settings.with_active_mode(!active).run_as;
+    assert_eq!(
+        handoff.wait_until_ready(&mut child, Duration::ZERO),
+        Err(HandoffError::PrivilegeMismatch)
+    );
+    handoff.cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(
+        handoff.wait_until_ready(&mut child, Duration::ZERO),
+        Err(HandoffError::Cancelled)
+    );
     start_dashboard_worker(hwnd, &shared, 1, sample_fixture);
     assert!(app_from_window(hwnd).unwrap().worker.is_some());
     assert!(activate_dashboard(

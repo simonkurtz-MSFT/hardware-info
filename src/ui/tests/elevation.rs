@@ -73,6 +73,13 @@ fn duplicated_process() -> HANDLE {
         .get()
 }
 
+pub(crate) fn current_child_fixture() -> ChildProcess {
+    ChildProcess {
+        process: OwnedHandle::new(duplicated_process()).expect("the test process is live"),
+        process_id: std::process::id(),
+    }
+}
+
 fn duplicated_thread() -> HANDLE {
     use windows_sys::Win32::System::Threading::GetCurrentThread;
 

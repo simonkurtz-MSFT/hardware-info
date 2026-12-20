@@ -464,3 +464,6 @@ fn own_path_string() -> Option<String> {
 #[cfg(test)]
 #[path = "tests/elevation.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(super) use tests::current_child_fixture;
