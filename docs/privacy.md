@@ -265,9 +265,11 @@ terminal tool ignores them and reads and writes nothing.
 4. Either built executable imports any DLL outside a short allowlist of core
    Windows libraries (which includes `shell32.dll` for the elevation handoff,
    tray icon and explicit author-website handoff, and `ole32.dll` for COM
-   initialization before UAC). A
-   network library such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` is
-   therefore rejected even if the source scan missed it.
+   initialization before UAC). The owner has also approved `dxgi.dll` and
+   `dxcore.dll` for the window only; the CLI's allowlist is unchanged. Neither
+   graphics DLL is used by the current build. Network libraries such as
+   `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the
+   source scan missed them.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or
    file-write API, or `settings_store.rs` changes its key, touches another
    registry hive or uses the file system.
@@ -321,6 +323,9 @@ dumpbin /imports target\release\hardware-info.exe
 Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`,
 `ntdll`, `shell32` (elevation, tray and the author-website handoff), `ole32`
 (COM initialization before UAC) and `api-ms-win-core-*`.
+The window's allowlist also permits `dxgi.dll` and `dxcore.dll` for future use;
+the current build does not use them. This permission does not change the
+prohibitions on dynamically loading libraries or reading identifying data.
 
 See exactly what the program has saved (nothing until you change a setting, and
 nothing at all after **Settings > Reset to defaults**):

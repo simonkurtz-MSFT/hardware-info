@@ -146,6 +146,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Approved `dxgi.dll` and `dxcore.dll` in the window's import allowlist for
+  future GPU and NPU information; neither is used yet. The CLI allowlist and
+  the restrictions on networking, dynamic loading and identifying data remain
+  unchanged. See [Privacy](docs/privacy.md).
 - Moved the Mainboard and BIOS card directly below System when details are
   available.
 - Grouped the CPU, GPU and NPU cards together, spelling out their full names
