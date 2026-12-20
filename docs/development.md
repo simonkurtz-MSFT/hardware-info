@@ -48,14 +48,15 @@ cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 npx --yes markdownlint-cli2@0.24.2 --no-modules
-node --test tests/automation/sync-main.test.cjs
+node --test tests/automation
 cargo build --release --locked
 cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
 cargo build --release --locked --target aarch64-pc-windows-msvc
 ```
 
-The automation test requires Node.js 24 or later; CI uses Node.js 26 for both
-Node checks. The test uses mock API responses and does not update branches.
+The automation tests require Node.js 24 or later; CI uses Node.js 26 for both
+Node checks. They use mock API responses and local fixtures, without updating
+branches or publishing releases.
 `cargo test --locked` discovers the Rust unit tests
 through their `#[cfg(test)]` module declarations and the Rust integration tests
 under `tests/`; it does not discover or execute the Node suite. CI invokes the

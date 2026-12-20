@@ -1,0 +1,77 @@
+# Stable releases
+
+The release workflow publishes Windows x64 and ARM64 archives for an existing,
+approved stable tag. It does not create tags, sign binaries or publish packages
+elsewhere. Publishing and creating or pushing a tag require explicit owner
+approval. This process does not change the app's offline behavior.
+
+## Prepare
+
+1. Review the changes and release notes. Set `package.version` in `Cargo.toml`
+   to the intended stable `major.minor.patch`, update `Cargo.lock` using Cargo,
+   and add exactly one dated `## [major.minor.patch] - YYYY-MM-DD` section to
+   `CHANGELOG.md`. Use Keep a Changelog categories with nonempty entries.
+   Include applicable fixes, limitations and upgrade guidance; automation cannot
+   decide whether those notes are complete.
+2. Merge the reviewed preparation into `main`. Run the checks in
+   [development.md](development.md), and run `cargo test --locked` on native
+   ARM64 hardware before release when available. The hosted ARM64 job only
+   cross-lints and cross-builds.
+3. After approval, identify and verify the exact commit on `main`, confirm that
+   the version tag and release do not already exist, then create and push the
+   tag. For example, substituting the approved commit and version:
+
+   ```powershell
+   git tag 1.2.3 <approved-commit>
+   git push origin refs/tags/1.2.3
+   ```
+
+Never move or reuse a published tag. Tags pushed by `GITHUB_TOKEN` ordinarily
+do not trigger another push workflow. An automated tag producer needs an
+explicitly supported trigger and appropriately scoped authorization; none is
+configured here.
+
+## Workflow and outputs
+
+Every pushed tag is checked; only stable numeric tags with no leading zeroes
+pass. Each component must also fit the Windows version-resource limit of 65535.
+The tag must resolve to the checked-out commit in `main` history and match
+both Cargo version records. The workflow reuses CI for that commit, builds both
+architectures, checks executable architecture and version metadata, and
+smoke-tests the unpacked x64 CLI. The ARM64 archive is inspected but not run.
+
+The assets are `hardware-info-<version>-windows-x64.zip`,
+`hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive
+contains `hardware-info.exe`, `hardware-info-cli.exe`, `LICENSE`, `README.md`,
+`docs/privacy.md`, and `docs/sensors.md`. Verify the downloaded archives against
+the checksums before use. The release notes are copied from the version's
+reviewed changelog section.
+
+The publishing job verifies the tag and checksums, creates a draft, uploads and
+downloads the assets for byte verification, and publishes only after all gates
+succeed. Builds use read-only permissions; only publishing can write releases.
+The workflow explicitly opts out of setting GitHub's Latest designation,
+including for new releases, so an older maintenance release cannot displace a
+newer release. Any Latest change requires a separate deliberate decision.
+
+## Failure and retry
+
+Runs for the same tag are serialized; GitHub may replace a pending run with a
+newer pending run. A failed build never publishes. An upload or verification
+failure can leave a draft with partial assets. Any existing release, including a
+draft, makes a retry stop rather than overwrite it. Inspect the Actions log,
+the exact tag commit, draft notes and assets. After owner approval, an operator
+may delete an unpublished failed draft and rerun the workflow for the unchanged
+tag; never delete or overwrite a published release to retry. If the tag moved,
+stop and investigate instead of moving it back automatically. Tag protection
+and restricting release writes are still necessary: checks cannot make a
+concurrent external tag or draft mutation atomic.
+
+## Shared guidance
+
+The private best-practices collection's `docs/guides/release-management.md`
+and `docs/guides/validation-and-releases.md` were reviewed at full commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. Their release and validation
+guidance is adapted here and in `.github/workflows/release.yml`; no template
+code was copied. This project uses Cargo as its version authority and Windows
+archives rather than the collection's example packaging.

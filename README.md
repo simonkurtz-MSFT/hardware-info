@@ -275,12 +275,12 @@ Node.js is not needed to run Hardware Info. From the repository root, run:
 
 ```powershell
 npx --yes markdownlint-cli2@0.24.2 --no-modules
-node --test tests/automation/sync-main.test.cjs
+node --test tests/automation
 ```
 
 The first command downloads the pinned linter from npm if needed and checks
-repository Markdown, including `.github/`, without modifying files. The second
-uses mocked GitHub responses and does not update branches.
+repository Markdown, including `.github/`, without modifying files. The second uses mocked GitHub responses and local fixtures; it does not update
+branches or publish releases.
 
 CI also cross-builds and lints for Windows ARM64; cross-building does not run
 the ARM64 tests. Run `cargo test --locked` on native ARM64 before release when
@@ -319,6 +319,8 @@ recorded in [CHANGELOG.md](CHANGELOG.md). Engineering practices follow the share
 reference (a private collection; linking to it is permitted).
 See [development layout and test conventions](docs/development.md) for directory
 ownership, naming rules, and the complete local/CI command set.
+See [release preparation and recovery](docs/releases.md) for stable tags and
+distributable assets.
 
 The Markdownlint configuration adapts
 `templates/lint/.markdownlint-cli2.jsonc` from collection commit

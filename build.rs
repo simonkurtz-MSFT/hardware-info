@@ -1,4 +1,4 @@
-//! Compile the dashboard artwork and the window executable's Windows metadata.
+//! Compile the dashboard artwork and the executables' Windows metadata.
 #![forbid(unsafe_code)]
 
 use std::path::{Path, PathBuf};
@@ -35,7 +35,7 @@ fn resource_compiler() -> PathBuf {
         .expect("Windows SDK rc.exe not found; try a Visual Studio Developer shell")
 }
 
-fn window_metadata(out: &Path) {
+fn executable_metadata(out: &Path, bin: &str, description: &str) {
     let version = env!("CARGO_PKG_VERSION");
     let [major, minor, patch] = [
         env!("CARGO_PKG_VERSION_MAJOR"),
@@ -67,10 +67,10 @@ BEGIN
         BLOCK "040904B0"
         BEGIN
             VALUE "CompanyName", "{author}"
-            VALUE "FileDescription", "Hardware Info"
+            VALUE "FileDescription", "{description}"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "hardware-info"
-            VALUE "OriginalFilename", "hardware-info.exe"
+            VALUE "InternalName", "{bin}"
+            VALUE "OriginalFilename", "{bin}.exe"
             VALUE "ProductName", "Hardware Info"
             VALUE "ProductVersion", "{version}"
         END
@@ -82,16 +82,17 @@ BEGIN
 END
 "#
     );
-    fs::write(out.join("window.rc"), source).expect("write window version resource");
+    let resource = format!("{bin}.rc");
+    fs::write(out.join(&resource), source).expect("write version resource");
     let status = Command::new(resource_compiler())
         .current_dir(out)
-        .args(["/nologo", "/c65001", "window.rc"])
+        .args(["/nologo", "/c65001", &resource])
         .status()
         .expect("run Windows SDK resource compiler");
     assert!(status.success(), "rc.exe failed: {status}");
     println!(
-        "cargo:rustc-link-arg-bin=hardware-info={}",
-        out.join("window.res").display()
+        "cargo:rustc-link-arg-bin={bin}={}",
+        out.join(format!("{bin}.res")).display()
     );
 }
 
@@ -135,7 +136,8 @@ fn main() {
         .expect("Cargo target")
         .ends_with("-windows-msvc")
     {
-        window_metadata(&out);
+        executable_metadata(&out, "hardware-info", "Hardware Info");
+        executable_metadata(&out, "hardware-info-cli", "Hardware Info CLI");
     }
     for name in [
         "system",
