@@ -63,21 +63,8 @@ fn save_placement_to(key: &str, placement: SavedPlacement) -> bool {
 }
 
 fn load_placement_from(key: &str) -> Option<SavedPlacement> {
-    let left = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_LEFT_VALUE).ok()??;
-    let top = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_TOP_VALUE).ok()??;
-    let width = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_WIDTH_VALUE).ok()??;
-    let height = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_HEIGHT_VALUE).ok()??;
-    let dpi = read_placement_dword(HKEY_CURRENT_USER, key, WINDOW_DPI_VALUE).ok()??;
-    let saved = SavedPlacement {
-        bounds: Bounds {
-            x: left as i32,
-            y: top as i32,
-            width: width as i32,
-            height: height as i32,
-        },
-        dpi,
-    };
-    saved.is_valid().then_some(saved)
+    with_current_user(0, KEY_READ, |root| load_placement_at(root, key))
+        .expect("read isolated placement fixture")
 }
 
 #[test]
@@ -97,6 +84,18 @@ fn incomplete_or_corrupt_placement_is_ignored() {
     assert!(set_dword_for_test(&key, WINDOW_WIDTH_VALUE, 0));
     assert_eq!(load_placement_from(&key), None);
     assert!(clear_at(&key));
+}
+
+#[test]
+fn invalid_placement_is_rejected_and_registry_errors_are_not_treated_as_missing() {
+    let mut invalid = saved_placement();
+    invalid.dpi = 0;
+    assert_eq!(save_placement(0, invalid), Err(ERROR_INVALID_DATA));
+
+    // A null root cannot name a registry key; this never touches the app key.
+    let key = test_key("invalid-root");
+    assert!(load_placement_at(null_mut(), &key).is_err());
+    assert!(save_placement_at(null_mut(), &key, saved_placement()).is_err());
 }
 
 fn set_dword_for_test(key: &str, name: &str, value: u32) -> bool {

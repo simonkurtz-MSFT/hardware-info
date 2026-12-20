@@ -54,28 +54,30 @@ pub fn save(profile_token: usize, settings: &Settings) -> Result<(), u32> {
 
 /// Loads a valid saved window rectangle, ignoring missing or malformed values.
 pub fn load_placement(profile_token: usize) -> Result<Option<SavedPlacement>, u32> {
-    with_current_user(profile_token, KEY_READ, |root| {
-        let left = read_placement_dword(root, KEY, WINDOW_LEFT_VALUE)?;
-        let top = read_placement_dword(root, KEY, WINDOW_TOP_VALUE)?;
-        let width = read_placement_dword(root, KEY, WINDOW_WIDTH_VALUE)?;
-        let height = read_placement_dword(root, KEY, WINDOW_HEIGHT_VALUE)?;
-        let dpi = read_placement_dword(root, KEY, WINDOW_DPI_VALUE)?;
-        let (Some(left), Some(top), Some(width), Some(height), Some(dpi)) =
-            (left, top, width, height, dpi)
-        else {
-            return Ok(None);
-        };
-        let saved = SavedPlacement {
-            bounds: Bounds {
-                x: left as i32,
-                y: top as i32,
-                width: width as i32,
-                height: height as i32,
-            },
-            dpi,
-        };
-        Ok(saved.is_valid().then_some(saved))
-    })
+    with_current_user(profile_token, KEY_READ, |root| load_placement_at(root, KEY))
+}
+
+fn load_placement_at(root: HKEY, key: &str) -> Result<Option<SavedPlacement>, u32> {
+    let left = read_placement_dword(root, key, WINDOW_LEFT_VALUE)?;
+    let top = read_placement_dword(root, key, WINDOW_TOP_VALUE)?;
+    let width = read_placement_dword(root, key, WINDOW_WIDTH_VALUE)?;
+    let height = read_placement_dword(root, key, WINDOW_HEIGHT_VALUE)?;
+    let dpi = read_placement_dword(root, key, WINDOW_DPI_VALUE)?;
+    let (Some(left), Some(top), Some(width), Some(height), Some(dpi)) =
+        (left, top, width, height, dpi)
+    else {
+        return Ok(None);
+    };
+    let saved = SavedPlacement {
+        bounds: Bounds {
+            x: left as i32,
+            y: top as i32,
+            width: width as i32,
+            height: height as i32,
+        },
+        dpi,
+    };
+    Ok(saved.is_valid().then_some(saved))
 }
 
 /// Saves only the normal window bounds and the scale used to interpret them.

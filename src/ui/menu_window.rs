@@ -191,6 +191,41 @@ pub fn open(
     dpi: u32,
     select_first: bool,
 ) -> HWND {
+    let (x, y, menu) = prepare(owner, anchor, entries, width, colors, dpi, select_first);
+    let hwnd = create(x, y, menu);
+    if hwnd.is_null() {
+        return hwnd;
+    }
+
+    let rounded = DWMWCP_ROUND;
+    // SAFETY: `rounded` is a 4-byte value as this attribute requires. It only
+    // has an effect on Windows 11, which is the only version supported.
+    unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&raw const rounded).cast(),
+            size_of::<i32>() as u32,
+        )
+    };
+    // SAFETY: `hwnd` is a live window owned by this thread. Capturing the mouse
+    // lets the popup see a click anywhere and close itself.
+    unsafe {
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetCapture(hwnd);
+    }
+    hwnd
+}
+
+fn prepare(
+    owner: HWND,
+    anchor: (i32, i32),
+    entries: Vec<Entry>,
+    width: i32,
+    colors: Colors,
+    dpi: u32,
+    select_first: bool,
+) -> (i32, i32, Menu) {
     let s = |value: i32| gdi::scale(value, dpi);
     let work = work_area_near(anchor);
     // On a small screen the rows are squeezed so the whole drop-down fits,
@@ -227,27 +262,32 @@ pub fn open(
     } else {
         None
     };
-    // The window procedure takes this in WM_NCCREATE; if creation fails before
-    // that, it simply drops here with nothing to clean up.
-    let mut state = Some(Menu {
-        owner,
-        entries,
-        tops,
-        colors,
-        dpi,
-        width,
-        height,
-        hot,
-        pressed: false,
-        closing: false,
-        objects: None,
-    });
+    (
+        x,
+        y,
+        Menu {
+            owner,
+            entries,
+            tops,
+            colors,
+            dpi,
+            width,
+            height,
+            hot,
+            pressed: false,
+            closing: false,
+            objects: None,
+        },
+    )
+}
+
+fn create(x: i32, y: i32, menu: Menu) -> HWND {
+    let (width, height, owner) = (menu.width, menu.height, menu.owner);
+    // WM_NCCREATE takes the state, or it drops here if creation fails first.
+    let mut state = Some(menu);
     let class_name = wide(CLASS_NAME);
-    // SAFETY: a null module name returns the handle of this executable.
-    let instance = unsafe { GetModuleHandleW(null()) };
-    // SAFETY: the class is registered, and `state` outlives the call, during
-    // which WM_NCCREATE moves it into the window.
-    let hwnd = unsafe {
+    // SAFETY: the class name is terminated and state outlives WM_NCCREATE.
+    unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
@@ -259,32 +299,10 @@ pub fn open(
             height,
             owner,
             null_mut(),
-            instance,
+            GetModuleHandleW(null()),
             (&raw mut state).cast(),
         )
-    };
-    if hwnd.is_null() {
-        return hwnd;
     }
-
-    let rounded = DWMWCP_ROUND;
-    // SAFETY: `rounded` is a 4-byte value as this attribute requires. It only
-    // has an effect on Windows 11, which is the only version supported.
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-            (&raw const rounded).cast(),
-            size_of::<i32>() as u32,
-        )
-    };
-    // SAFETY: `hwnd` is a live window owned by this thread. Capturing the mouse
-    // lets the popup see a click anywhere and close itself.
-    unsafe {
-        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetCapture(hwnd);
-    }
-    hwnd
 }
 
 /// Closes the drop-down. Harmless for a null or already closed handle.
@@ -381,9 +399,9 @@ unsafe extern "system" fn menu_proc(
         WM_MOUSEACTIVATE => return MA_NOACTIVATE as LRESULT,
         WM_NCCREATE => {
             // SAFETY: for WM_NCCREATE, lparam points to a CREATESTRUCTW whose
-            // parameter is the `Option<Menu>` that `open` passed.
+            // parameter is the `Option<Menu>` that `create` passed.
             let create = unsafe { &*(lparam as *const CREATESTRUCTW) };
-            // SAFETY: as above; `open` keeps the slot alive for the call.
+            // SAFETY: as above; `create` keeps the slot alive for the call.
             let slot = unsafe { &mut *create.lpCreateParams.cast::<Option<Menu>>() };
             if let Some(menu) = slot.take() {
                 // SAFETY: stores the Box, reclaimed in WM_NCDESTROY.
@@ -649,3 +667,7 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
     // SAFETY: `client` and the brush are valid for the call.
     unsafe { FrameRect(dc, client, objects.border) };
 }
+
+#[cfg(test)]
+#[path = "tests/menu_window.rs"]
+mod tests;

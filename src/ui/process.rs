@@ -104,3 +104,7 @@ impl ProcessMeter {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "tests/process.rs"]
+mod tests;

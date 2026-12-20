@@ -307,7 +307,7 @@ node .github/scripts/rust-coverage.cjs
 
 The Rust coverage command requires `cargo-llvm-cov` 0.9.4 and the pinned
 `nightly-2026-12-20` toolchain with `llvm-tools-preview`; setup and the measured
-coverage scope and staged 85% target are documented in
+coverage scope and staged 90% line and branch targets are documented in
 [Development layout and tests](docs/development.md#rust-coverage-scope-and-rollout).
 
 For contributor checks, install a supported LTS release compatible with the

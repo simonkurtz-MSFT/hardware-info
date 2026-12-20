@@ -119,27 +119,22 @@ the platform-gated source compiled for that target; zero-coverage Win32 FFI
 files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
-The reproducible baseline, measured 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` on the merged source tree, is 2,900/5,819 lines (49.8367%),
-398/592 functions (67.2297%), and 400/1,094 branches (36.5631%) across all
-instrumentable production files. The added normal-window-placement code is
-included in full; its platform-specific window and registry paths remain
-visible even where tests cannot execute them.
-The current enforced floors are 49.8% lines and 36.5% branches; the line target
-is 85%, leaving a 35.1633 percentage-point gap. Functions are reported but not
-gated. Exact integer comparisons prevent a below-floor result from passing due
-to display rounding.
+The Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
+`nightly-2026-12-20` is 4,484/5,850 lines (76.65%), 510/597 functions (85.43%),
+and 611/1,094 branches (55.85%). The previous baseline before native UI
+tests was 49.84% lines and 36.56% branches. The current floors are 76% lines
+and 55% branches; functions are reported but not gated. Exact integer
+comparisons prevent a below-floor result from passing due to display rounding.
+Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 
-The 85% line target is staged rather than claimed as met. The initial result
-leaves substantial Win32 entrypoint and drawing code unexecuted; excluding it
-or adding superficial tests would misrepresent confidence. Proposed
-maintainer-owned milestones are 60% by 2027-02-28, 70% by 2027-04-30, 77.5% by
-2027-06-30, and 85% by 2027-08-31. Maintainers should review this schedule
-before merging and raise the enforced floor as each milestone is reached.
-Branch coverage is available only through LLVM's unstable nightly option; the
-compiler date is pinned, and its 36.5% baseline floor is an evidence-based
-regression guard rather than an invented quality claim. Coverage remains a
-diagnostic floor, not proof of correctness.
+The target is at least 90% for both lines and branches, with no production
+exclusions. The default suite exercises native window and menu procedures in
+hidden windows, rendering with synthetic readings, isolated settings, and
+the meter for the test process. Most remaining uncovered branches are in
+`src/ui/window.rs`. Prioritize fixture-driven startup and Win32 failure paths
+there, then test Explorer tray integration, elevated handoff, and device
+failures in controlled Windows environments. Raise each floor after measuring
+it over the full source inventory. Coverage is not proof of correctness.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both
 Node checks. They use mock API responses and local fixtures, without updating

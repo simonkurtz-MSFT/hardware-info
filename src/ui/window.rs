@@ -696,6 +696,22 @@ fn toggle_menu(hwnd: HWND, menu: BarMenu, from_keyboard: bool) {
 /// Puts `new` into effect and saves it. `reset` removes the saved settings
 /// instead of writing the defaults.
 fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
+    apply_settings_with(hwnd, app, new, reset, |profile_token| {
+        if reset {
+            settings_store::clear(profile_token)
+        } else {
+            settings_store::save(profile_token, &new)
+        }
+    });
+}
+
+fn apply_settings_with(
+    hwnd: HWND,
+    app: &mut App,
+    new: Settings,
+    reset: bool,
+    persist: impl FnOnce(usize) -> Result<(), u32>,
+) {
     let old = app.settings;
     if app.handoff_pending {
         return;
@@ -736,12 +752,7 @@ fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
         .profile
         .as_ref()
         .map_or(0, elevation::UserProfile::impersonation_handle);
-    let saved = if reset {
-        settings_store::clear(profile_token)
-    } else {
-        settings_store::save(profile_token, &new)
-    };
-    if let Err(error) = saved {
+    if let Err(error) = persist(profile_token) {
         // SAFETY: the error is an integer and the message is processed after
         // this settings borrow has ended.
         unsafe { PostMessageW(hwnd, WM_SETTINGS_ERROR, error as usize, 0) };
@@ -2666,3 +2677,7 @@ fn draw_menu_bar(
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tests/window.rs"]
+mod tests;
