@@ -271,6 +271,47 @@ fn clicks_find_the_bar_item_under_them() {
     assert_eq!(bar_menu_at(settings.left, BAR_HEIGHT, identity), None);
 }
 
+// Positive tests
+#[test]
+fn pointer_crosses_headings_and_popup_without_leaving_the_connected_surfaces() {
+    let popup = Area {
+        left: 12,
+        top: BAR_HEIGHT,
+        right: 260,
+        bottom: 500,
+    };
+    for (x, y, expected) in [
+        (20, 10, PointerTarget::Heading(BarMenu::Settings)),
+        (110, 10, PointerTarget::Heading(BarMenu::About)),
+        (96, 20, PointerTarget::Connected),
+        (20, 33, PointerTarget::Connected),
+        (20, 36, PointerTarget::Connected),
+        (20, 200, PointerTarget::Connected),
+    ] {
+        assert_eq!(pointer_target(x, y, popup, identity), expected);
+    }
+    assert_eq!(BarMenu::Settings.adjacent(true), BarMenu::About);
+    assert_eq!(BarMenu::Settings.adjacent(false), BarMenu::About);
+    assert_eq!(BarMenu::About.adjacent(true), BarMenu::Settings);
+}
+
+// Negative tests
+#[test]
+fn pointer_outside_the_bar_and_popup_is_not_connected() {
+    let popup = Area {
+        left: 12,
+        top: BAR_HEIGHT,
+        right: 260,
+        bottom: 500,
+    };
+    for (x, y) in [(11, 33), (180, 10), (11, 36), (260, 100), (20, 500)] {
+        assert_eq!(
+            pointer_target(x, y, popup, identity),
+            PointerTarget::Outside
+        );
+    }
+}
+
 fn texts(entries: &[Entry]) -> Vec<&'static str> {
     entries
         .iter()

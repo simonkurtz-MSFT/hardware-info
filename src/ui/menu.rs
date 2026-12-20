@@ -43,6 +43,12 @@ impl BarMenu {
         }
     }
 
+    pub fn adjacent(self, forward: bool) -> Self {
+        let index = Self::ALL.iter().position(|&menu| menu == self).unwrap();
+        let offset = if forward { 1 } else { Self::ALL.len() - 1 };
+        Self::ALL[(index + offset) % Self::ALL.len()]
+    }
+
     /// Width of the bar item, in 96-DPI pixels.
     fn item_width(self) -> i32 {
         match self {
@@ -262,6 +268,35 @@ pub fn bar_menu_at(x: i32, y: i32, scale: impl Fn(i32) -> i32 + Copy) -> Option<
     BarMenu::ALL
         .into_iter()
         .find(|&menu| bar_item(menu, scale).contains(x, y))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PointerTarget {
+    Heading(BarMenu),
+    Connected,
+    Outside,
+}
+
+/// Classifies a captured pointer in owner-client coordinates. The strip around
+/// the headings joins them to an adjacent popup and bridges their small gaps.
+pub fn pointer_target(
+    x: i32,
+    y: i32,
+    popup: Area,
+    scale: impl Fn(i32) -> i32 + Copy,
+) -> PointerTarget {
+    if let Some(menu) = bar_menu_at(x, y, scale) {
+        return PointerTarget::Heading(menu);
+    }
+    let first = bar_item(BarMenu::ALL[0], scale);
+    let last = bar_item(BarMenu::ALL[BarMenu::ALL.len() - 1], scale);
+    if popup.contains(x, y)
+        || (x >= first.left && x < last.right && y >= 0 && y < scale(BAR_HEIGHT))
+    {
+        PointerTarget::Connected
+    } else {
+        PointerTarget::Outside
+    }
 }
 
 /// Top edge of every row plus the bottom edge of the last, so row `i` spans

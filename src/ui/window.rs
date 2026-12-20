@@ -33,7 +33,8 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
-    VK_F10, VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -72,7 +73,7 @@ use crate::handoff::{
     HandoffRequest,
 };
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
-use crate::menu_window::{self, WM_MENU_CLOSED};
+use crate::menu_window::{self, WM_MENU_CLOSED, WM_MENU_HOVER};
 use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::settings::{
@@ -2038,6 +2039,15 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
+        WM_MENU_HOVER => {
+            if app.menu_popup == lparam as HWND
+                && let Some(&target) = BarMenu::ALL.get(wparam)
+                && app.open_menu != Some(target)
+            {
+                toggle_menu(hwnd, target, false);
+            }
+            0
+        }
         WM_ACTIVATE => {
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
                 if app.hints.dismiss() {
@@ -2115,7 +2125,11 @@ unsafe extern "system" fn window_proc(
             // While a drop-down is open it owns the keyboard.
             if !app.menu_popup.is_null() {
                 let key = wparam as u16;
-                if menu_window::handles_key(key) {
+                if matches!(key, VK_LEFT | VK_RIGHT) {
+                    if let Some(current) = app.open_menu {
+                        toggle_menu(hwnd, current.adjacent(key == VK_RIGHT), true);
+                    }
+                } else if menu_window::handles_key(key) {
                     menu_window::send_key(app.menu_popup, key);
                 }
                 return 0;
