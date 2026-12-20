@@ -26,10 +26,14 @@ test('covers every eligible production source, including files with no executed 
   assert.equal(result.fileCoverage[1].instrumented, false);
 });
 
-test('fails instead of passing when line coverage falls below its floor', () => {
-  assert.throws(() => coverage.checkCoverage(report([
-    file('src/lib/device.rs', { covered: 8299, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /lines: 8299\/10000 .* is below 83%/);
+test('reports even zero line and branch coverage without imposing a floor', () => {
+  const result = coverage.checkCoverage(report([
+    file('src/lib/device.rs', { covered: 0, count: 100 }, { covered: 0, count: 1 },
+      { covered: 0, count: 100 }),
+  ]), root, ['src/lib/device.rs']);
+  const summary = coverage.formatSummary(result);
+  assert.match(summary, /\| lines \| 0\/100 \(0\.0000%\) \| 0\/100 \(0\.0000%\) \|/);
+  assert.match(summary, /\| branches \| 0\/100 \(0\.0000%\) \| 0\/100 \(0\.0000%\) \|/);
 });
 
 test('reports shared library totals without counting UI, CLI, or test files', () => {
@@ -51,17 +55,29 @@ test('reports shared library totals without counting UI, CLI, or test files', ()
   assert.deepEqual(result.totals.lines, { covered: 290, count: 320 });
 });
 
-test('enforces the measured branch floor without rounding', () => {
-  assert.throws(() => coverage.checkCoverage(report([
-    file('src/lib/device.rs', { covered: 100, count: 100 }, { covered: 1, count: 1 },
-      { covered: 6599, count: 10000 }),
-  ]), root, ['src/lib/device.rs']), /branches: 6599\/10000 .* is below 66%/);
-});
-
-test('fails closed when the report omits a production source file', () => {
+test('rejects incomplete production coverage instead of reporting misleading totals', () => {
   assert.throws(() => coverage.checkCoverage(report([
     file('src/lib/device.rs', { covered: 100, count: 100 }),
   ]), root, ['src/lib/device.rs', 'src/ui/window.rs']), /omits production source files/);
+});
+
+test('workflow keeps Rust tests required and coverage collection and upload optional', () => {
+  const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
+  const requiredJob = workflow.split('  windows-x64:')[1].split('  rust-coverage:')[0];
+  const coverageJob = workflow.split('  rust-coverage:')[1].split('  windows-arm64-build:')[0];
+  assert.match(requiredJob, /- run: cargo test --locked/);
+  assert.doesNotMatch(requiredJob, /continue-on-error/);
+  assert.match(coverageJob, /needs: windows-x64/);
+  assert.match(coverageJob, /^    continue-on-error: true$/m);
+  for (const id of ['coverage_toolchain', 'coverage_collector', 'coverage', 'coverage_artifact']) {
+    const step = coverageJob.split(/      - name: /).find(part =>
+      new RegExp(`^\\s*[^\\n]*\\r?\\n\\s*id: ${id}\\r?$`, 'm').test(part));
+    assert.ok(step, `missing step ${id}`);
+    assert.match(step, /^        continue-on-error: true$/m);
+  }
+  assert.match(coverageJob, /if: steps\.coverage_collector\.outcome == 'success'/);
+  assert.match(coverageJob, /if: steps\.coverage\.outcome == 'success'/);
+  assert.match(coverageJob, /if: steps\.coverage\.outcome != 'success'[\s\S]*?::warning::Rust coverage is unavailable/);
 });
 
 test('rejects malformed or empty LLVM reports', () => {

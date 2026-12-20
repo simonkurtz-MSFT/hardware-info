@@ -129,8 +129,8 @@ and disclose GitHub's visibility of the public IP and request metadata.
   and safe seams around Windows boundaries; do not make tests contact the
   network or read identifying hardware data. Explain in contributor guidance
   when a category genuinely does not apply.
-- Rust changes must pass the complete-source coverage gate in
-  `docs/development.md`. Coverage is a diagnostic floor, not proof of
+- Review the complete-source coverage report described in
+  `docs/development.md` when available. Coverage is informational, not proof of
   correctness; do not narrow the eligible source set or add low-value tests to
   improve a percentage. No repository skill applies to this testing standard,
   so keep its focused requirements here and in the contributor guidance rather

@@ -9,12 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- An enforced, full-source Rust coverage gate with a pinned Windows x64 LLVM
-  toolchain, machine-readable CI artifact, positive/negative test guidance and
-  a staged target of at least 90% line and branch coverage. Native tests for
-  the window, menu, process meter and settings bring the initial floors to
-  83% lines and 66% branches. Deterministic tests also cover tray registration
-  rollback and menu routing, thermal counter errors, and Surface hub discovery
+- Informational, full-source Rust coverage reporting with a pinned Windows x64
+  LLVM toolchain, machine-readable CI artifact and positive/negative test
+  guidance. Deterministic tests cover the window, menu, process meter, settings,
+  tray registration rollback, thermal counter errors, and Surface hub discovery
   and read failures.
 - Separate coverage totals for the shared Rust library, with fixtures for
   SMBIOS, ACPI fan and thermal counter responses and invalid topology records.

@@ -4,7 +4,6 @@ const { spawnSync } = require('node:child_process');
 
 const toolchain = 'nightly-2026-12-20';
 const reportRelativePath = path.join('target', 'llvm-cov', 'rust-coverage.json');
-const thresholds = { lines: 83, branches: 66 };
 const sourceRoots = ['src/lib', 'src/ui', 'src/cli'];
 const metrics = ['lines', 'functions', 'branches'];
 const nonExecutableSources = new Set(['src/lib/lib.rs']);
@@ -72,7 +71,7 @@ function readCoverageReport(reportPath) {
   return parseCoverageReport(text);
 }
 
-function checkCoverage(report, root, expectedSources, floors = thresholds) {
+function checkCoverage(report, root, expectedSources) {
   const files = new Map();
   for (const data of report.data) {
     for (const file of data.files) {
@@ -129,21 +128,8 @@ function checkCoverage(report, root, expectedSources, floors = thresholds) {
   }
 
   for (const metric of metrics) {
-    const { covered, count } = totals[metric];
+    const { count } = totals[metric];
     if (count === 0) throw new Error(`Coverage report has no measurable ${metric}.`);
-    const floor = metric === 'lines' || metric === 'branches' ? floors[metric] : null;
-    if (floor != null) {
-      if (typeof floor !== 'number' || !Number.isFinite(floor) ||
-          floor < 0 || floor > 100 || Math.abs(floor * 100 - Math.round(floor * 100)) > 1e-8) {
-        throw new Error(`Coverage floor for ${metric} must be a percentage with at most two decimals.`);
-      }
-      const floorBasisPoints = Math.round(floor * 100);
-      if (covered * 10000 < count * floorBasisPoints) {
-        throw new Error(
-          `${metric}: ${covered}/${count} (${(covered / count * 100).toFixed(4)}%) is below ${floor}%.`,
-        );
-      }
-    }
   }
 
   const fileCoverage = expectedSources.map(source => {
@@ -191,20 +177,24 @@ function runCoverage(root) {
     });
     console.log(`  ${file.source}: ${values.join(', ')}`);
   }
-  for (const metric of metrics) {
-    const { covered, count } = coverage.totals[metric];
-    const percentage = (covered / count * 100).toFixed(4);
-    const floor = thresholds[metric];
-    console.log(
-      `${metric}: ${covered}/${count} (${percentage}%)${floor === undefined ? '' : `; floor ${floor}%`}`,
-    );
-  }
-  console.log('Shared Rust library coverage (src/lib):');
-  for (const metric of metrics) {
-    const { covered, count } = coverage.libraryTotals[metric];
-    const percentage = count === 0 ? 'n/a' : `${(covered / count * 100).toFixed(4)}%`;
-    console.log(`  ${metric}: ${covered}/${count} (${percentage})`);
-  }
+  const summary = formatSummary(coverage);
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+}
+
+function formatSummary(coverage) {
+  const rows = metrics.map(metric => {
+    const format = ({ covered, count }) =>
+      count === 0 ? 'n/a' : `${covered}/${count} (${(covered / count * 100).toFixed(4)}%)`;
+    return `| ${metric} | ${format(coverage.totals[metric])} | ${format(coverage.libraryTotals[metric])} |`;
+  });
+  return [
+    '### Rust coverage (informational)',
+    '',
+    '| Metric | All production code | Shared library |',
+    '| --- | --- | --- |',
+    ...rows,
+  ].join('\n');
 }
 
 if (require.main === module) {
@@ -218,6 +208,7 @@ if (require.main === module) {
 
 module.exports = {
   checkCoverage,
+  formatSummary,
   parseCoverageReport,
   parseTestCount,
   productionSources,

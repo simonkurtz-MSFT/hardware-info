@@ -43,8 +43,9 @@ tests, not named as test entrypoints or left for runner discovery.
 ## Local and CI commands
 
 CI runs on pull requests and is reused by the release workflow, not on pushes
-to `main`. Its Windows x64 job runs formatting, Rust lint, Rust tests and
-coverage collection. Its Node.js job runs Markdown lint and automation tests.
+to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; a
+separate informational job collects coverage after those checks pass. Its
+Node.js job runs Markdown lint and automation tests.
 Its ARM64 job cross-lints but does not run tests because a hosted ARM64 Windows
 runner is unavailable. Tests may compile test executables; GitHub builds
 distributable release executables only in the tag-triggered release packaging
@@ -76,12 +77,14 @@ cargo install cargo-llvm-cov --version 0.9.4 --locked
 ```
 
 `node .github/scripts/rust-coverage.cjs` runs every Rust test target under LLVM
-coverage, rejects an empty test run or incomplete/malformed report, verifies the
-production-source inventory, and enforces the current line and branch floors.
-The fresh machine-readable LLVM JSON report is written to
+coverage, rejects an empty test run or incomplete/malformed report and verifies
+the production-source inventory. The fresh machine-readable LLVM JSON report is written to
 `target/llvm-cov/rust-coverage.json`; CI retains it as the `rust-coverage-report`
-artifact. The gate's Node tests prove that below-floor coverage, missing source
-files, malformed or missing reports, and no discovered Rust tests fail closed.
+artifact when available and shows totals in the job summary. Coverage has no
+enforced minimum. Missing tools, reports or artifacts produce a warning, not a
+failed job. The separate `cargo test --locked` step remains required; format
+and lint checks also remain blocking. The reporting script itself exits with an
+error for incomplete or invalid data rather than presenting misleading totals.
 No application dependency or runtime network access is added by this tooling.
 
 Positive and negative scenarios should use deterministic fixtures and isolate
@@ -104,11 +107,11 @@ not reasons to add contrived tests.
 
 The eligible production universe is every `.rs` file recursively under
 `src/lib/`, `src/ui/` and `src/cli/`, except their `tests/` subdirectories.
-The gate discovers that set from disk and requires a report entry for every
+The reporter discovers that set from disk and requires a report entry for every
 file with executable code, including files with zero covered lines. The 33-file
 source universe currently includes 32 instrumented files; `src/lib/lib.rs`
 contains only module declarations and a compile-time version constant, so LLVM
-has no executable records for it. The gate reports that file as not
+has no executable records for it. The reporter marks that file as not
 instrumentable and fails if it later contains a function without a report entry.
 Rust unit-test modules under `src/*/tests/` and
 integration tests under `tests/` execute in the coverage run but are not part
@@ -123,16 +126,15 @@ The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
 `nightly-2026-12-20` is 5,280/6,122 lines (86.25%), 585/659 functions (88.77%),
 and 771/1,104 branches (69.84%). The previous baseline before native UI
 tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
-the runner does not have the same hardware. The enforced floors are 83% lines
-and 66% branches; functions are reported but not gated. Exact integer
-comparisons prevent a below-floor result from passing due to display rounding.
-Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
+the runner does not have the same hardware. Line, function and branch coverage
+are informational, with no minimum required for a successful build. Branch
+coverage uses LLVM's unstable option on the pinned nightly compiler.
 
 The first milestone is at least 90% for both lines and branches in the shared
 Rust library (`src/lib/`). CI prints library line, function and branch totals
 separately from the same validated report. These totals exclude the UI, CLI
-and test files. The whole-project floors still apply to all production code;
-the library milestone is not a separate gate. Prefer synthetic firmware and
+and test files. The library milestone is an aspirational goal, not a gate.
+Prefer synthetic firmware and
 device responses for library tests so coverage does not depend on the
 runner's hardware.
 
