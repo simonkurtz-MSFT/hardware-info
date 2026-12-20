@@ -109,9 +109,21 @@ mod platform {
         Active { device: OwnedHandle, count: u16 },
     }
 
+    type QueryDevice<'a> = dyn Fn(&OwnedHandle, Query) -> Result<Option<u16>, &'static str> + 'a;
+
     impl SurfaceFans {
         pub(crate) fn open() -> Self {
             let (paths, complete) = device_paths(&HUB);
+            Self::open_with(paths, complete, is_elevated, open_hub, &query)
+        }
+
+        pub(super) fn open_with(
+            paths: Vec<Vec<u16>>,
+            complete: bool,
+            elevated: fn() -> Option<bool>,
+            open: fn(&[u16]) -> Option<OwnedHandle>,
+            query: &QueryDevice<'_>,
+        ) -> Self {
             if !complete {
                 return Self::Unavailable("Could not check for a Surface Serial Hub.");
             }
@@ -129,17 +141,14 @@ mod platform {
             {
                 return Self::Unavailable("Unsupported Surface Serial Hub configuration.");
             }
-            if let Err(note) = check_privileges(is_elevated()) {
+            if let Err(note) = check_privileges(elevated()) {
                 return Self::Unavailable(note);
             }
-            let handle = open_read_only(path, FILE_FLAG_OVERLAPPED);
-            if handle == INVALID_HANDLE_VALUE {
+            let Some(device) = open(path) else {
                 return Self::Unavailable(
                     "Could not open the Surface Serial Hub for read-only access.",
                 );
-            }
-            // SAFETY: CreateFileW returned a new, valid handle; ownership transfers once.
-            let device = unsafe { OwnedHandle::from_raw_handle(handle) };
+            };
             match query(&device, Query::Count) {
                 Ok(Some(0)) => Self::Unavailable("Surface Serial Hub reports no fans."),
                 Ok(Some(count)) => Self::Active { device, count },
@@ -151,6 +160,10 @@ mod platform {
         }
 
         pub(crate) fn read(&mut self, snapshot: &mut Snapshot) {
+            self.read_with(snapshot, &query);
+        }
+
+        pub(super) fn read_with(&mut self, snapshot: &mut Snapshot, query: &QueryDevice<'_>) {
             match self {
                 Self::Absent => (),
                 Self::Unavailable(note) => snapshot.fan_note = Some(note),
@@ -162,6 +175,15 @@ mod platform {
                 }
             }
         }
+    }
+
+    fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
+        let handle = open_read_only(path, FILE_FLAG_OVERLAPPED);
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        // SAFETY: CreateFileW returned a new, valid handle; ownership transfers once.
+        Some(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
     struct Transfer {

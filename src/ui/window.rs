@@ -12,7 +12,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DT_CALCRECT,
@@ -420,7 +422,24 @@ pub fn run() -> i32 {
     let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
+    if !register_dashboard(&class_name, instance) || !menu_window::register() {
+        return 1;
+    }
 
+    let hwnd = create_dashboard(&class_name, &title, instance, app);
+    if hwnd.is_null() {
+        return 1;
+    }
+    place_dashboard(hwnd);
+    apply_title_bar_theme(hwnd, dark);
+    start_dashboard_worker(hwnd, &shared, logical_processors, sampling_loop);
+    if !activate_dashboard(hwnd, startup_action, settings) {
+        return 1;
+    }
+    message_loop()
+}
+
+fn register_dashboard(class_name: &[u16], instance: HINSTANCE) -> bool {
     // SAFETY: WNDCLASSEXW is plain data; every used field is set below.
     let mut class: WNDCLASSEXW = unsafe { zeroed() };
     class.cbSize = size_of::<WNDCLASSEXW>() as u32;
@@ -437,36 +456,36 @@ pub fn run() -> i32 {
     class.hCursor = unsafe { LoadCursorW(null_mut(), IDC_ARROW) };
     class.lpszClassName = class_name.as_ptr();
     // SAFETY: `class` is fully initialized and `class_name` outlives the call.
-    if unsafe { RegisterClassExW(&class) } == 0 || !menu_window::register() {
-        return 1;
-    }
+    unsafe { RegisterClassExW(&class) != 0 }
+}
 
-    let hwnd = create_dashboard(&class_name, &title, instance, app);
-    if hwnd.is_null() {
-        return 1;
-    }
-    place_dashboard(hwnd);
-    apply_title_bar_theme(hwnd, dark);
-
+fn start_dashboard_worker(
+    hwnd: HWND,
+    shared: &Arc<Shared>,
+    logical_processors: u32,
+    run_worker: fn(usize, &Shared, u32),
+) {
     let hwnd_value = hwnd as usize;
-    let worker_shared = Arc::clone(&shared);
+    let worker_shared = Arc::clone(shared);
     let spawned = thread::Builder::new()
         .name("sampler".into())
         .stack_size(256 * 1024)
-        .spawn(move || sampling_loop(hwnd_value, &worker_shared, logical_processors));
+        .spawn(move || run_worker(hwnd_value, &worker_shared, logical_processors));
     if let Ok(handle) = spawned
         && let Some(app) = app_from_window(hwnd)
     {
         app.worker = Some(handle.thread().clone());
     }
+}
 
+fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Settings) -> bool {
     match startup_action {
         StartupAction::WaitForHiddenCommit => {
             // SAFETY: the coordinator verifies this hidden child before commit.
             if unsafe { SetTimer(hwnd, HANDOFF_TIMER_ID, HANDOFF_CHILD_TIMEOUT_MS, None) } == 0 {
                 // SAFETY: destroying the uncommitted hidden window releases App.
                 unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
-                return 1;
+                return false;
             }
         }
         StartupAction::StartHiddenHandoff => {
@@ -486,7 +505,7 @@ pub fn run() -> i32 {
         }
     }
 
-    message_loop()
+    true
 }
 
 fn startup_settings(
@@ -529,12 +548,7 @@ fn message_loop() -> i32 {
     }
 }
 
-fn create_dashboard(
-    class_name: &[u16],
-    title: &[u16],
-    instance: windows_sys::Win32::Foundation::HINSTANCE,
-    app: Box<App>,
-) -> HWND {
+fn create_dashboard(class_name: &[u16], title: &[u16], instance: HINSTANCE, app: Box<App>) -> HWND {
     let mut state = Some(app);
     // SAFETY: callers supply terminated strings. The registered procedure
     // takes the App from the slot in WM_NCCREATE; the slot lives through the call.

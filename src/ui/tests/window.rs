@@ -619,6 +619,52 @@ fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
     assert!(shared.upgrade().is_none());
 }
 
+#[test]
+fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
+    fn sample_fixture(hwnd: usize, shared: &Shared, logical_processors: u32) {
+        sample_on_worker(hwnd, shared, logical_processors, || Snapshot {
+            cpu_mhz: Some(2400),
+            ..Snapshot::default()
+        });
+    }
+
+    let class = wide("HardwareInfoHiddenStartupFixture");
+    // SAFETY: null requests the currently running executable's module.
+    let instance = unsafe { GetModuleHandleW(null()) };
+    assert!(register_dashboard(&class, instance));
+    let mut app = dashboard();
+    app.handoff_child = true;
+    let shared = Arc::clone(&app.shared);
+    let settings = app.settings;
+    let hwnd = create_dashboard(&class, &wide(""), instance, Box::new(app));
+    assert!(!hwnd.is_null());
+    let window = HiddenWindow(hwnd);
+    start_dashboard_worker(hwnd, &shared, 1, sample_fixture);
+    assert!(app_from_window(hwnd).unwrap().worker.is_some());
+    assert!(activate_dashboard(
+        hwnd,
+        StartupAction::WaitForHiddenCommit,
+        settings
+    ));
+    // SAFETY: the live fixture owns this timer; a successful removal shows
+    // startup armed it without requiring the test to wait for its deadline.
+    unsafe {
+        assert_eq!(IsWindowVisible(hwnd), 0);
+        assert_ne!(KillTimer(hwnd, HANDOFF_TIMER_ID), 0);
+    }
+    let started = Instant::now();
+    while window.take_message(WM_APP_SAMPLE).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(app_from_window(hwnd).unwrap().snapshot.cpu_mhz, Some(2400));
+    window.send(WM_TIMER, HANDOFF_TIMER_ID, 0);
+    assert!(window.take_message(WM_CLOSE).is_some());
+    drop(window);
+    assert!(shared.stop.load(Ordering::Relaxed));
+}
+
 // Positive and negative: minimizing prevents samples until the worker wakes,
 // and a resumed worker publishes the injected snapshot to the window.
 #[test]

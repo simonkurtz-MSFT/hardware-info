@@ -120,8 +120,8 @@ files remain visible and are not excluded. Coverage is not native ARM64 runtime
 validation.
 
 The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
-`nightly-2026-12-20` is 4,760/5,950 lines (80.00%), 537/631 functions (85.10%),
-and 664/1,110 branches (59.82%). The previous baseline before native UI
+`nightly-2026-12-20` is 4,897/5,978 lines (81.92%), 553/637 functions (86.81%),
+and 697/1,114 branches (62.57%). The previous baseline before native UI
 tests was 49.84% lines and 36.56% branches. Hosted coverage differs because
 the runner does not have the same hardware. The enforced floors are 77% lines
 and 57% branches; functions are reported but not gated. Exact integer
@@ -132,14 +132,15 @@ The target is at least 90% for both lines and branches, with no production
 exclusions. The default suite exercises native window and menu procedures in
 hidden windows, rendering with synthetic readings, startup placement,
 worker pause and resume, isolated settings, and the meter for the test
-process. It also tests startup privilege decisions, native message-loop
-shutdown, and handoff polling with simulated child state. Tray icon rollback
-and thermal query error tests need neither Explorer nor sensor hardware. Most
-remaining uncovered branches are in `src/ui/window.rs`.
-Prioritize fixture-driven Win32 failure paths there, then test Explorer
-tray integration, elevated handoff, and device
-failures in controlled Windows environments. Raise each floor after measuring
-it over the full source inventory. Coverage is not proof of correctness.
+process. It also tests privilege decisions, the native startup watchdog and
+sampler attachment, child inspection without launching another process, and
+handoff polling with simulated child state. Tray rollback, thermal query errors,
+and Surface hub selection and read failures use fixtures that need neither
+Explorer nor sensor hardware. Most remaining uncovered branches are in
+`src/ui/window.rs`. Prioritize fixture-driven Win32 failure paths there, then
+test Explorer tray integration, elevated handoff, and device failures in
+controlled Windows environments. Raise each floor after measuring it over the
+full source inventory. Coverage is not proof of correctness.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both
 Node checks. They use mock API responses and local fixtures, without updating

@@ -23,6 +23,43 @@ fn standard_launch_inherits_the_callers_desktop() {
 }
 
 #[test]
+fn native_child_inspection_accepts_this_running_executable_without_launching() {
+    // SAFETY: the current-process pseudo-handle is valid and is duplicated into
+    // an owned handle so the fixture cannot close the pseudo-handle itself.
+    let current = unsafe { GetCurrentProcess() };
+    let process = duplicate_handle(current).expect("duplicate the current process");
+    // SAFETY: process remains live throughout this read-only call.
+    let process_id = unsafe { GetProcessId(process.get()) };
+    assert_ne!(process_id, 0);
+    let child = ChildProcess {
+        process,
+        process_id,
+    };
+    assert_eq!(child.process_id(), std::process::id());
+    assert_eq!(child.is_running(), Ok(true));
+    assert!(child.is_own_executable());
+    let profile = UserProfile::from_process(current).expect("read the current token");
+    let elevated = profile.is_elevated().expect("determine token elevation");
+    assert_eq!(child.is_elevated(), Some(elevated));
+}
+
+#[test]
+fn native_inspection_rejects_a_handle_that_is_not_a_process_or_token() {
+    use std::os::windows::io::IntoRawHandle;
+
+    let file = std::fs::File::open("NUL").expect("open the Windows null device");
+    let process = OwnedHandle::new(file.into_raw_handle()).expect("take ownership of the handle");
+    assert!(UserProfile::from_process(process.get()).is_none());
+    assert!(UserProfile::from_token(process.get()).is_none());
+    let child = ChildProcess {
+        process,
+        process_id: 0,
+    };
+    assert!(!child.is_own_executable());
+    assert_eq!(child.is_elevated(), None);
+}
+
+#[test]
 #[ignore = "requires an elevated interactive session and starts this test executable"]
 fn elevated_process_can_start_the_test_executable_as_standard_user() {
     let current = UserProfile::current().expect("the current process token is queryable");
