@@ -24,8 +24,8 @@ const PUBLISH_INPUT_PATTERN = /PRERELEASE: \$\{\{ needs\.validate\.outputs\.prer
 const CREATE_RELEASE_BLOCK_PATTERN = /          release_flags=\(\)\n[\s\S]*?(?=          gh release upload)/;
 // Example: Invalid prerelease designation
 const INVALID_DESIGNATION_PATTERN = /Invalid prerelease designation/;
-// Example: gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest=false
-const PUBLISH_WITHOUT_LATEST_PATTERN = /gh release edit "\$VERSION" [^\n]*--draft=false --latest=false/;
+// Capture the publication command separately so the designation can be exercised without uploading.
+const PUBLISH_RELEASE_PATTERN = /          gh release edit "\$VERSION" [^\n]*--draft=false --latest="\$latest"/;
 // Example: Release asset checksums do not match
 const CHECKSUM_ERROR_PATTERN = /checksums/;
 // Example: Expected exactly these release assets
@@ -88,17 +88,19 @@ test('requires matching manifest, lockfile and reviewed version notes', () => {
   ]) assert.throws(() => release.validateInputs('1.2.3', m, l, n));
 });
 
-test('publishing uses the validated designation and never selects Latest', () => {
+test('publishing selects Latest for stable versions but not prereleases', () => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
   assert.match(workflow, VALIDATED_OUTPUT_PATTERN);
   assert.match(workflow, CLASSIFICATION_COMMAND_PATTERN);
   assert.match(workflow, PUBLISH_INPUT_PATTERN);
   const create = workflow.match(CREATE_RELEASE_BLOCK_PATTERN)?.[0];
   assert.ok(create);
+  const publish = workflow.match(PUBLISH_RELEASE_PATTERN)?.[0];
+  assert.ok(publish);
   // Execute the actual workflow fragment with gh replaced by an argument recorder.
   const version = '1.2.3';
   for (const [designation, expectedFlag] of [['true', true], ['false', false], ['invalid', null]]) {
-    const result = spawnSync('bash', ['-c', `set -euo pipefail\ngh() { printf '%s\\n' "$@"; }\n${create}`], {
+    const result = spawnSync('bash', ['-c', `set -euo pipefail\ngh() { printf 'CALL\\n'; printf '%s\\n' "$@"; }\n${create}\n${publish}`], {
       encoding: 'utf8',
       env: { ...process.env, PRERELEASE: designation, VERSION: version, REPOSITORY: 'owner/repo' },
     });
@@ -107,14 +109,17 @@ test('publishing uses the validated designation and never selects Latest', () =>
       assert.match(result.stderr, INVALID_DESIGNATION_PATTERN);
     } else {
       assert.equal(result.status, 0, result.stderr);
-      const args = result.stdout.trim().split('\n');
-      assert.ok(args.includes('--draft'));
-      assert.ok(args.includes('--latest=false'));
-      assert.equal(args.includes('--prerelease'), expectedFlag);
-      assert.equal(args[args.indexOf('--title') + 1], `v${version}`);
+      const calls = result.stdout.trim().split('CALL\n').filter(Boolean).map((call) => call.trim().split('\n'));
+      assert.equal(calls.length, 2);
+      const [creation, publication] = calls;
+      assert.ok(creation.includes('--draft'));
+      assert.ok(creation.includes('--latest=false'));
+      assert.equal(creation.includes('--prerelease'), expectedFlag);
+      assert.equal(creation[creation.indexOf('--title') + 1], `v${version}`);
+      assert.ok(publication.includes('--draft=false'));
+      assert.ok(publication.includes(`--latest=${!expectedFlag}`));
     }
   }
-  assert.match(workflow, PUBLISH_WITHOUT_LATEST_PATTERN);
 });
 
 test('requires exactly the named assets and checks their bytes', (t) => {

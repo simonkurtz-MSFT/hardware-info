@@ -6,7 +6,58 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Stable release preparation now accumulates changes since the previous stable release, including intervening prereleases, and preserves their changelog history.
+- Published stable releases are explicitly marked Latest; prereleases are not.
+- The README distinguishes an unsigned-publisher warning from a malware or potentially unwanted software detection and advises investigation rather than bypassing a detection.
+
+### Fixed
+
+- Restored the beta.7 changelog heading and expanded the 1.0.0 notes to cover the full stable release, not only the last beta's changes.
+
 ## [1.0.0] - 2026-12-21
+
+The first stable release includes the work from all 1.0.0 prereleases. The window and CLI require Windows 11 on x64 or ARM64.
+Readings depend on Windows and firmware support; unavailable values are not guessed.
+
+### Added
+
+- A native window with a responsive dashboard, light and dark themes, per-monitor DPI scaling, scrolling, keyboard-accessible menus, and sampling that pauses when minimized.
+- A terminal companion with text and JSON output. Shared processor, memory, mainboard, system, GPU and NPU information is available in both interfaces.
+- Temperature readings from ACPI thermal zones and fan readings from ACPI. When supported and already elevated, the Surface Serial Hub fallback reads fan count and tachometer RPM only.
+  Thermal-zone groupings reflect firmware names, not a guarantee of which component a zone measures.
+- Processor specifications, topology, clocks, caches and supported instruction sets; memory specifications and use; and descriptive mainboard and BIOS information.
+- Window cards for GPU and NPU adapter details and supported live metrics, disks and supported storage health fields, power and batteries, and active displays.
+  Unsupported values remain unavailable; storage endurance used is an estimate, not a universal health rating.
+- A This app card showing the application's CPU and private, shared and total memory use.
+- Saved window preferences for refresh interval, temperature unit, theme, privilege mode, minimize destination, window placement and unavailable values.
+  Unavailable values are hidden by default and can be shown with explanations in Settings.
+- Administrator and standard-user modes with a coordinated restart, plus optional system-tray minimization and restoration.
+- An opt-in startup release check, a manual About check, and deliberately activated links to the repository, release pages and author's website.
+  The window never downloads or installs an update; the CLI remains offline.
+- Privacy guardrails and tests for allowed APIs, imports and descriptive firmware fields, alongside release, CI, coverage and contributor guidance.
+
+### Changed
+
+- The window starts without waiting for the first sample, displays a collecting state, restores its saved placement and uses two dashboard columns when space permits.
+- Values use Windows regional number formatting in the window and terminal; JSON numbers remain locale-independent.
+- Release archives contain `Hardware Info.exe`, `Hardware Info CLI.exe`, the license and documentation for x64 and ARM64. Both executables include the application icon and version metadata.
+- Windows release executables are unsigned; investigate any malware or potentially unwanted software detection rather than bypassing it.
+
+### Fixed
+
+- Improved privilege-switch failure handling, startup visibility, standard-user token and desktop handling, and restoration when tray registration fails or Explorer restarts.
+- Corrected battery query inputs and refresh behavior, distinguished unreadable battery inventory from no battery, and kept About open while a manual release check completes.
+- Corrected menu switching, dashboard scrolling, value alignment and grouping of display details. Surface fan labels distinguish individual fans.
+
+### Security
+
+- Hardware readings and identifying device data are not persisted or sent by the application. The optional GitHub check is off by default and sends no readings or installed version.
+  A browser opened by a deliberate link activation makes its own request; see [Privacy](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/privacy.md).
+- Privilege handoff is confined to launching this executable; release links are confined to approved destinations. No kernel drivers or vendor libraries are installed.
+
+## [1.0.0-beta.7] - 2026-12-21
 
 ### Added
 

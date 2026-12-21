@@ -17,6 +17,9 @@ GitHub permissions, branch protections and human review remain necessary control
    and add exactly one dated `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`. Use Keep a Changelog categories with nonempty entries. Include applicable fixes, limitations and upgrade guidance;
    automation cannot decide whether those notes are complete. Order populated category headings as Added, Changed, Deprecated, Removed, Fixed, Security. Release-note bodies must not contain
    an h1 (`#`) title because GitHub shows the release title separately.
+   For a stable release, identify the previous published stable SemVer version by version precedence, not the Latest badge; if none exists, start at the beginning. Review all changes and each
+   prerelease section since that version, and accumulate all applicable entries into the stable section. Reconcile superseded entries with the final behavior; retain every historical section.
+   Prerelease sections describe changes since the previous release in their channel. The validator checks the section's structure, not its completeness; a reviewer must check the full range.
 2. Merge the reviewed preparation into `main`. Run the checks in [development.md](development.md), and run `cargo test --locked` on native ARM64 hardware before release when available. CI only
    cross-lints ARM64; the release packaging job cross-builds it.
 3. After approval, identify and verify the exact commit on `main`, confirm that the version tag and release do not already exist, then create and push the tag. For example, substituting the approved
@@ -48,9 +51,8 @@ Both executables have the embedded thermometer icon. Explorer shows `.exe` exten
 The release archives name the terminal executable `Hardware Info CLI.exe`. Cargo source builds retain the `hardware-info.exe` and `hardware-info-cli.exe` filenames.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and downloads the assets for byte verification, and publishes only after all gates succeed. Builds use read-only
-permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication. The workflow explicitly opts out of setting GitHub's Latest
-designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Release titles are exactly `v<version>`, without the product name.
-Any Latest change requires a separate deliberate decision.
+permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication and do not become Latest. On publication every stable
+release is explicitly marked Latest, including an older maintenance release. Release titles are exactly `v<version>`, without the product name.
 
 ## Failure and retry
 
