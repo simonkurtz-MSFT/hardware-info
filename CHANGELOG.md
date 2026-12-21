@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The About menu makes the source repository clickable and no longer displays
+  release-check log entries. Surface fan rows are named "Fan 1" and "Fan 2".
 - The window opens without waiting for its first sensor sample, shows a
   collecting state, and reuses formatted dashboard rows between repaints.
   Additional readings may require scrolling after the initial window sizing.

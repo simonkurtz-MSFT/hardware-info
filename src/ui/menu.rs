@@ -17,7 +17,9 @@ pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
 pub const ID_OPEN_RELEASE: u32 = 2002;
+pub const ID_SOURCE_CODE: u32 = 2003;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
+pub const SOURCE_CODE_URL: &str = "https://github.com/simonkurtz-MSFT/hardware-info";
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
 pub const BAR_HEIGHT: i32 = 36;
@@ -131,8 +133,8 @@ impl Entry {
 }
 
 /// The About drop-down: what the program is, who wrote it and where its source
-/// is. Build facts come from the package manifest. Only the author's fixed
-/// website is selectable; the repository stays plain text.
+/// is. Build facts come from the package manifest. The author's website and
+/// source repository are selectable fixed destinations.
 pub fn about_entries() -> Vec<Entry> {
     vec![
         Entry::Title("Hardware Info"),
@@ -153,7 +155,10 @@ pub fn about_entries() -> Vec<Entry> {
             label: AUTHOR_WEBSITE_URL,
         },
         Entry::Heading("Source code"),
-        Entry::Text(env!("CARGO_PKG_REPOSITORY")),
+        Entry::Command {
+            id: ID_SOURCE_CODE,
+            label: env!("CARGO_PKG_REPOSITORY"),
+        },
         Entry::Heading("License"),
         Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
         Entry::Separator,
@@ -166,7 +171,6 @@ pub fn about_entries() -> Vec<Entry> {
 pub fn about_entries_with_status(
     status: &crate::release_check::ReleaseStatus,
     last_checked: Option<&str>,
-    log: &[String],
 ) -> Vec<Entry> {
     let mut entries = about_entries();
     let status_text = match status {
@@ -176,12 +180,6 @@ pub fn about_entries_with_status(
         crate::release_check::ReleaseStatus::Failed(error) => {
             entries.push(Entry::TextOwned(format!("Release status: {error}")));
             entries.push(Entry::Text("GitHub request metadata may be visible."));
-            entries.extend(
-                log.iter()
-                    .rev()
-                    .take(5)
-                    .map(|line| Entry::TextOwned(format!("Log: {line}"))),
-            );
             return entries;
         }
         crate::release_check::ReleaseStatus::Newer { tag, published_at } => {
@@ -194,12 +192,6 @@ pub fn about_entries_with_status(
                 label: "Open release page",
             });
             entries.push(Entry::Text("GitHub request metadata may be visible."));
-            entries.extend(
-                log.iter()
-                    .rev()
-                    .take(5)
-                    .map(|line| Entry::TextOwned(format!("Log: {line}"))),
-            );
             return entries;
         }
     };
@@ -208,12 +200,6 @@ pub fn about_entries_with_status(
         entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
     }
     entries.push(Entry::Text("GitHub request metadata may be visible."));
-    entries.extend(
-        log.iter()
-            .rev()
-            .take(5)
-            .map(|line| Entry::TextOwned(format!("Log: {line}"))),
-    );
     entries
 }
 

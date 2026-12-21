@@ -324,7 +324,10 @@ fn texts(entries: &[Entry]) -> Vec<&'static str> {
     entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Title(text) | Entry::Text(text) | Entry::Heading(text) => Some(*text),
+            Entry::Title(text)
+            | Entry::Text(text)
+            | Entry::Heading(text)
+            | Entry::Command { label: text, .. } => Some(*text),
             _ => None,
         })
         .collect()
@@ -348,14 +351,14 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
 }
 
 #[test]
-fn about_offers_release_check_and_author_website_for_mouse_and_keyboard_activation() {
+fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_activation() {
     let entries = about_entries();
     let selectable: Vec<_> = entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| entry.is_selectable())
         .collect();
-    assert_eq!(selectable.len(), 2);
+    assert_eq!(selectable.len(), 3);
     assert!(selectable.iter().any(|(_, entry)| matches!(
         entry,
         Entry::Command {
@@ -383,6 +386,13 @@ fn about_offers_release_check_and_author_website_for_mouse_and_keyboard_activati
             label: "https://www.simondoescloud.com",
         }
     );
+    assert!(selectable.iter().any(|(_, entry)| matches!(
+        entry,
+        Entry::Command {
+            id: ID_SOURCE_CODE,
+            label: SOURCE_CODE_URL,
+        }
+    )));
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
     assert!(step(&entries, None, true).is_some());
     assert!(step(&entries, None, false).is_some());

@@ -469,6 +469,7 @@ pub fn run() -> i32 {
     if !handoff_child && elevated.is_some_and(recover_tray_window) {
         return 0;
     }
+
     let dark = settings.theme.is_dark(system_uses_dark_theme());
     let shared = Arc::new(Shared {
         latest: Mutex::new(None),
@@ -919,11 +920,7 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        menu::about_entries_with_status(
-            &status,
-            app.release_last_checked.as_deref(),
-            &app.release_log,
-        )
+        menu::about_entries_with_status(&status, app.release_last_checked.as_deref())
     } else {
         menu.entries(&app.settings)
     };
@@ -1929,6 +1926,19 @@ unsafe extern "system" fn window_proc(
             let text = wide(&format!(
                 "Could not open the author's website (Windows Shell error {code}).\n\
                  Open https://www.simondoescloud.com in your browser manually."
+            ));
+            // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
+    }
+
+    if message == WM_COMMAND && wparam == menu::ID_SOURCE_CODE as usize && lparam == 0 {
+        if let Err(code) = crate::github_links::open_source_code(hwnd) {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the source repository (Windows Shell error {code}).\n\
+                 Open https://github.com/simonkurtz-MSFT/hardware-info in your browser manually."
             ));
             // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
             unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };

@@ -24,7 +24,8 @@ the fixed HTTPS destination and no arguments or working directory. Failure is
 shown in a dialog rather than silently ignored. The source guard permits this
 one file and pins its destination, arguments and command activation path.
 No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already
-used by elevation and the tray. The source repository address stays plain text.
+used by elevation and the tray. Deliberately activating the source-repository
+link opens the fixed `https://github.com/simonkurtz-MSFT/hardware-info` URL.
 
 ## Approved release-check exception
 

@@ -78,7 +78,7 @@ elevation, the app never opens the hub. No hub means no elevation suggestion.
 An elevated process tries a read-only handle. It asks the Surface System
 Aggregator Module (SAM) for the fan count, then reads the tachometer for each
 reported fan (one or two supported). A zero count triggers no RPM requests.
-The `Surface fan 1` and `Surface fan 2` rows replace unreadable ACPI rows;
+The `Fan 1` and `Fan 2` rows replace unreadable ACPI rows;
 there is no reliable mapping between the two numbering schemes. A failed or
 unsupported query leaves the speed unavailable. Hover over the blue **i** beside
 **Fans** in the window for the reason, elevation hint or firmware caveat.

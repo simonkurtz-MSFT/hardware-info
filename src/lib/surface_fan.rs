@@ -67,7 +67,7 @@ fn sample_fans(
     });
     for (index, rpm) in speeds.iter().enumerate() {
         snapshot.fans.push(Fan {
-            label: format!("Surface fan {}", index + 1),
+            label: format!("Fan {}", index + 1),
             rpm: rpm.map(u32::from),
         });
     }
