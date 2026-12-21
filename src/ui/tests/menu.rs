@@ -450,7 +450,7 @@ fn newer_release_is_a_selectable_link_directly_below_the_installed_version() {
         entries[2],
         Entry::Link {
             id: ID_OPEN_RELEASE,
-            label: "New version available: v2.0.0".to_string(),
+            label: "Version v2.0.0 is available".to_string(),
         }
     );
     assert_eq!(entries[2].id(), Some(ID_OPEN_RELEASE));

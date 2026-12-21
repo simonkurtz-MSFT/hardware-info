@@ -1733,6 +1733,41 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
     invalidate(hwnd);
 }
 
+fn refresh_about_menu(hwnd: HWND) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    if app.open_menu != Some(BarMenu::About) || app.menu_popup.is_null() {
+        return;
+    }
+    let status = app
+        .release_status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let entries = menu::about_entries_with_status(&status, app.release_last_checked.as_deref());
+    let mut anchor = POINT {
+        x: menu::bar_item(BarMenu::About, |value| scale(value, app.dpi)).left,
+        y: scale(menu::BAR_HEIGHT, app.dpi),
+    };
+    let popup = app.menu_popup;
+    // SAFETY: hwnd is live and anchor is a writable point.
+    if unsafe { ClientToScreen(hwnd, &mut anchor) } == 0
+        || !menu_window::update(
+            popup,
+            (anchor.x, anchor.y),
+            entries,
+            BarMenu::About.popup_width(),
+        )
+    {
+        menu_window::close(popup);
+        let title = wide("Hardware Info");
+        let text = wide("Could not update the About menu. Reopen it to see the release status.");
+        // SAFETY: hwnd is live and both strings remain valid for the dialog.
+        unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+}
+
 /// Puts `new` into effect and saves it. `reset` removes the saved settings
 /// instead of writing the defaults.
 fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
@@ -2796,6 +2831,7 @@ unsafe extern "system" fn window_proc(
 
     if message == WM_COMMAND && wparam == menu::ID_CHECK_RELEASE as usize && lparam == 0 {
         start_release_check(hwnd, app);
+        refresh_about_menu(hwnd);
         invalidate(hwnd);
         return 0;
     }
@@ -2824,6 +2860,7 @@ unsafe extern "system" fn window_proc(
 
     if message == WM_RELEASE_RESULT {
         app.release_check_pending = false;
+        refresh_about_menu(hwnd);
         invalidate(hwnd);
         return 0;
     }

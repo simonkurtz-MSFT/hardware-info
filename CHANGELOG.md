@@ -17,6 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The window hides unavailable readings, not-detected components and cards with no visible values by default, without leaving layout gaps. Available zero readings remain visible.
   The choice applies immediately and survives privilege restarts; Reset to defaults hides unavailable values again. CLI output is unchanged.
 
+### Fixed
+
+- Keep About open during a manual release check and update its displayed result when the check finishes.
+- Align the newer-version label with the installed version in About.
+
 ## [1.0.0-beta.6] - 2026-12-21
 
 ### Added
