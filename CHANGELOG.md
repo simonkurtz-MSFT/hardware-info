@@ -6,13 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
-
-- The CLI release executable is named `Hardware Info CLI.exe` and embeds the same thermometer icon as the window executable.
-- Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
-- Published GitHub release titles use only `v` followed by the version.
-
-## [1.0.0-beta.5] - 2026-12-21
+## [1.0.0-beta.6] - 2026-12-21
 
 ### Added
 
@@ -23,6 +17,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   failed queries remain unavailable; endurance used is an estimate, not a universal health rating.
 - Window-only DXCore GPU/NPU adapter classification and supported live memory, temperature and engine metrics. Unsupported values remain unavailable; the CLI output and privacy
   allowlists are unchanged.
+
+### Changed
+
+- The CLI release executable is named `Hardware Info CLI.exe` and embeds the same thermometer icon as the window executable.
+- Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
+- Published GitHub release titles use only `v` followed by the version.
+
+## [1.0.0-beta.5] - 2026-12-21
+
+### Added
+
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
   interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
 
