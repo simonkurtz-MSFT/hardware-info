@@ -74,7 +74,9 @@ exists. Device paths and tags are transient; battery serial numbers and unique I
 Absolute capacity is reported in mWh; reported mW rates are converted to W for display. The app does not claim mAh or mA, instantaneous current,
 charger wattage or whole-computer power draw. With `BATTERY_CAPACITY_RELATIVE`, physical units and rates are unavailable, although comparable relative
 values can still support a charge percentage or capacity-retention estimate. Retention compares full-charge capacity with design capacity; it is not
-a health diagnosis. A cycle count of zero means the driver does not support a counter and is shown as unavailable.
+a health diagnosis. Surface Smart Charging can limit the current charge to 80%, but it is not established whether that limit changes the reported
+full-charge capacity. The estimate cannot establish whether Smart Charging caused a lower value. A cycle count of zero means the driver does not
+support a counter and is shown as unavailable.
 
 Charge state is `Charging`, `Charged`, `Discharging`, or `Unknown` when the reported flags and values support that label. Time until full or remaining
 is a rough estimate based on current capacity and reported rate, not a Windows countdown; changing power use can make it inaccurate. Missing, zero,

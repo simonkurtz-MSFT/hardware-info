@@ -1,7 +1,9 @@
 use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::hardware::{Board, Hardware, Processor};
-use hardware_info::model::{Arch, BatteryAvailability, Fan, Group, MemoryUse, Temperature};
+use hardware_info::model::{
+    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
+};
 use hardware_info::smbios::MemoryModule;
 use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
 
@@ -103,6 +105,38 @@ fn battery_inventory_state_is_visible_in_text_and_json() {
     assert!(
         render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"noBattery\"")
     );
+}
+
+#[test]
+fn battery_details_have_separate_labels_and_values_in_text() {
+    let snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: None,
+            cycle_count: Some(10),
+            retention_percent: None,
+            power_state: BatteryPowerState::Unknown,
+            rate_mw: None,
+            temperature_tenth_kelvin: None,
+            estimated_minutes: None,
+        }],
+        ..Snapshot::default()
+    };
+    let text = render_text(&info(), &snapshot, "test");
+    for (label, value) in [
+        ("Design:", "50000 mWh"),
+        ("Full charge:", "unavailable"),
+        ("Cycles:", "10"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.trim_start().starts_with(label) && line.ends_with(value))
+        );
+    }
 }
 
 // Negative tests

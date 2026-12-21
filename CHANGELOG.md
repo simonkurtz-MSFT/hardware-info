@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Align battery detail labels and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
+
 ### Added
 
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery

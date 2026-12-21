@@ -188,6 +188,17 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         let span = app.live_span.get();
         assert!(span.0 < span.1 && span.1 <= height);
         assert!(hints.buttons.iter().any(|hint| hint.card == Card::App));
+        let power_hint = hints
+            .buttons
+            .iter()
+            .find(|hint| hint.card == Card::Power)
+            .unwrap();
+        assert!(power_hint.text.contains("Smart Charging"));
+        assert!(
+            power_hint
+                .text
+                .contains("whether it affects the reported capacity is unknown")
+        );
         assert!(hints.popup.is_some());
         let before = hints
             .buttons

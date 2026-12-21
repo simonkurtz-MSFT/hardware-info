@@ -575,19 +575,19 @@ pub fn battery_rows(snapshot: &Snapshot) -> Vec<Row> {
             rows.push(Row::missing("", "Remaining capacity unavailable"));
         }
         if let Some(design) = battery.design_mwh {
-            rows.push(Row::found("", format!("Design: {design} mWh")));
+            rows.push(Row::found("Design", format!("{design} mWh")));
         } else {
-            rows.push(Row::missing("", "Design capacity unavailable"));
+            rows.push(Row::missing("Design", "unavailable"));
         }
         if let Some(full) = battery.full_mwh {
-            rows.push(Row::found("", format!("Full charge: {full} mWh")));
+            rows.push(Row::found("Full charge", format!("{full} mWh")));
         } else {
-            rows.push(Row::missing("", "Full-charge capacity unavailable"));
+            rows.push(Row::missing("Full charge", "unavailable"));
         }
         if let Some(cycles) = battery.cycle_count {
-            rows.push(Row::found("", format!("Cycles: {cycles}")));
+            rows.push(Row::found("Cycles", cycles.to_string()));
         } else {
-            rows.push(Row::missing("", "Cycle count unavailable"));
+            rows.push(Row::missing("Cycles", "unavailable"));
         }
         if let Some(retention) = battery.retention_percent {
             rows.push(Row::found(

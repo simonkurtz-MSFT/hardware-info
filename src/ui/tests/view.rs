@@ -68,6 +68,17 @@ fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
     });
     rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(rows.power.iter().any(|row| row.value == "50% charge"));
+    for (label, value) in [
+        ("Design", "50000 mWh"),
+        ("Full charge", "40000 mWh"),
+        ("Cycles", "10"),
+    ] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == value && !row.missing)
+        );
+    }
     assert!(
         rows.power
             .iter()
@@ -79,8 +90,18 @@ fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
             .any(|row| row.value == "Estimated: 120 min to full")
     );
     snapshot.batteries[0].charge_percent = Some(51);
+    snapshot.batteries[0].design_mwh = None;
+    snapshot.batteries[0].full_mwh = None;
+    snapshot.batteries[0].cycle_count = None;
     rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(rows.power.iter().any(|row| row.value == "51% charge"));
+    for label in ["Design", "Full charge", "Cycles"] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == "unavailable" && row.missing)
+        );
+    }
     let mut second = snapshot.batteries[0].clone();
     second.label = "Battery 2".into();
     second.charge_percent = Some(25);

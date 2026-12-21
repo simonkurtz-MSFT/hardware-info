@@ -5,6 +5,7 @@
 The window displays a System card, optional Mainboard and BIOS details, Power & Battery, Fans, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
 
 Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
+Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
 Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
 
 The window opens while its first sensor sample is collected in the background. Fans and Temperatures show a collecting message until the sample arrives. Additional readings can require scrolling after

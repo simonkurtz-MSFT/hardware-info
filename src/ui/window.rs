@@ -2651,12 +2651,25 @@ impl Dashboard<'_> {
                 self.memory_field(font, self.palette.text, &row.value, value);
                 continue;
             }
+            let power_label = if card == Card::Power && !row.label.is_empty() {
+                format!("{}:", row.label)
+            } else {
+                String::new()
+            };
+            let (label_text, label_flags) = if power_label.is_empty() {
+                (row.label, DT_SINGLELINE | DT_END_ELLIPSIS)
+            } else {
+                (
+                    power_label.as_str(),
+                    DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT,
+                )
+            };
             p.text(
                 font,
                 self.palette.muted,
-                row.label,
+                label_text,
                 &mut label,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
+                label_flags,
             );
             let color = if row.missing {
                 self.palette.muted
@@ -2758,7 +2771,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         Card::Power,
         &rows.power,
         Some(
-            "Battery data comes from supported Windows interfaces. Capacity-retention is an estimate; charger wattage is shown only when Windows reports it.",
+            "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
         ),
     );
 
