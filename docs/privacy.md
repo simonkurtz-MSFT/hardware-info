@@ -77,6 +77,8 @@ The current build provides the following guarantees:
 The storage reader uses `GUID_DEVINTERFACE_DISK`, `IOCTL_DISK_GET_LENGTH_INFO` and fixed
 `IOCTL_STORAGE_QUERY_PROPERTY` requests only. It opens disks read-only, does not request unique device
 fields, and discards device paths after enumeration.
+The window also uses `dxcore.dll` to classify GPU/NPU adapters and read supported aggregate adapter properties and live states. It does not read adapter identifiers or query process-specific state.
+The CLI does not use DXCore; its graphics names and detail fields remain unchanged.
 
 ## Identifying data is never read
 
@@ -185,8 +187,8 @@ these preferences and reads and writes nothing.
    `src/ui/tray.rs` imports (add, set the version of and delete one notification-area icon); a third test pins that list, the four `Shell_NotifyIconW` calls, the tooltip and the absence of balloon
    notifications, and a fourth confines `ChangeWindowMessageFilterEx` to one call for the taskbar-created message. Any other use of the Shell API, anywhere, fails.
 4. Either built executable imports any DLL outside a short allowlist of core Windows libraries (which includes `shell32.dll` for the elevation handoff, tray icon and explicit author-website handoff,
-   and `ole32.dll` for COM initialization before UAC). The owner has also approved `dxgi.dll` and `dxcore.dll` for the window only; the CLI's allowlist is unchanged. Neither graphics DLL is used by
-   the current build. Network libraries such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the source scan missed them.
+   and `ole32.dll` for COM initialization before UAC). The owner-approved `dxcore.dll` import is used only by the window; `dxgi.dll` remains unused, and the CLI imports neither graphics DLL. Network
+   libraries such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the source scan missed them.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or file-write API, or `settings_store.rs` changes its key, touches another registry hive or uses the file system.
 6. Any source file names identifying data in code: serial numbers, asset tags, UUIDs, machine GUIDs, product IDs, computer or user names, MAC or physical addresses, or network adapter listings
    (case-insensitive; comments may name them to explain what is excluded).
@@ -220,9 +222,9 @@ List an executable's imported libraries (Visual Studio Build Tools provide `dump
 dumpbin /imports target\release\hardware-info.exe
 ```
 
-Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`, `ntdll`, `shell32` (elevation, tray and the author-website handoff), `ole32` (COM initialization before UAC) and
-`api-ms-win-core-*`. The window's allowlist also permits `dxgi.dll` and `dxcore.dll` for future use; the current build does not use them. This permission does not change the prohibitions on
-dynamically loading libraries or reading identifying data.
+Expect only `kernel32`, `user32`, `gdi32`, `advapi32`, `pdh`, `setupapi`, `dwmapi`, `ntdll`, `shell32` (elevation, tray and the author-website handoff), `ole32` (COM initialization before UAC),
+`dxcore.dll` (window-only adapter telemetry), and `api-ms-win-core-*`. The window's allowlist also permits `dxgi.dll`, which the current build does not use. The CLI imports
+neither graphics DLL. This permission does not change the prohibitions on dynamic library loading or reading identifying data.
 
 See exactly what the program has saved (nothing until you change a setting, and nothing at all after **Settings > Reset to defaults**):
 

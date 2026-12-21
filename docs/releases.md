@@ -15,7 +15,7 @@ GitHub permissions, branch protections and human review remain necessary control
 
 1. Review the changes and release notes. Set `package.version` in `Cargo.toml` to the intended `major.minor.patch` or prerelease such as `major.minor.patch-beta.1`, update `Cargo.lock` using Cargo,
    and add exactly one dated `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`. Use Keep a Changelog categories with nonempty entries. Include applicable fixes, limitations and upgrade guidance;
-   automation cannot decide whether those notes are complete.
+   automation cannot decide whether those notes are complete. Order populated category headings as Added, Changed, Deprecated, Removed, Fixed, Security.
 2. Merge the reviewed preparation into `main`. Run the checks in [development.md](development.md), and run `cargo test --locked` on native ARM64 hardware before release when available. CI only
    cross-lints ARM64; the release packaging job cross-builds it.
 3. After approval, identify and verify the exact commit on `main`, confirm that the version tag and release do not already exist, then create and push the tag. For example, substituting the approved

@@ -102,12 +102,17 @@ pub enum Entry {
         id: u32,
         label: &'static str,
     },
+    /// A selectable, colored link with text derived from the current state.
+    Link {
+        id: u32,
+        label: String,
+    },
 }
 
 impl Entry {
     pub fn id(&self) -> Option<u32> {
         match self {
-            Self::Choice { id, .. } | Self::Command { id, .. } => Some(*id),
+            Self::Choice { id, .. } | Self::Command { id, .. } | Self::Link { id, .. } => Some(*id),
             Self::Title(_)
             | Self::Text(_)
             | Self::TextOwned(_)
@@ -127,7 +132,7 @@ impl Entry {
             Self::Text(_) | Self::TextOwned(_) => 26,
             Self::Heading(_) => 30,
             Self::Separator => 11,
-            Self::Choice { .. } | Self::Command { .. } => 34,
+            Self::Choice { .. } | Self::Command { .. } | Self::Link { .. } => 34,
         }
     }
 }
@@ -164,7 +169,7 @@ pub fn about_entries() -> Vec<Entry> {
         Entry::Separator,
         Entry::Heading("Privacy"),
         Entry::Text("Hardware readings stay on this computer."),
-        Entry::Text("Only selecting the website opens a browser."),
+        Entry::Text("Links open your browser when selected."),
     ]
 }
 
@@ -182,16 +187,14 @@ pub fn about_entries_with_status(
             entries.push(Entry::Text("GitHub request metadata may be visible."));
             return entries;
         }
-        crate::release_check::ReleaseStatus::Newer { tag, published_at } => {
-            entries.push(Entry::TextOwned(format!("Newer release available: {tag}")));
-            if let Some(date) = published_at {
-                entries.push(Entry::TextOwned(format!("Release updated: {date}")));
-            }
-            entries.push(Entry::Command {
-                id: ID_OPEN_RELEASE,
-                label: "Open release page",
-            });
-            entries.push(Entry::Text("GitHub request metadata may be visible."));
+        crate::release_check::ReleaseStatus::Newer { tag, .. } => {
+            entries.insert(
+                2,
+                Entry::Link {
+                    id: ID_OPEN_RELEASE,
+                    label: format!("New version available: {tag}"),
+                },
+            );
             return entries;
         }
     };

@@ -163,4 +163,5 @@ Not applicable: this project is not a web app and publishes no site, so it has n
 - Obtain explicit approval before remote settings/ruleset changes, enabling paid features, tag creation/push, releases, or package/cloud publication. A request for local adoption is not blanket
   administration consent.
 - Maintain `CHANGELOG.md` in Keep a Changelog format in the same change for notable behavior or policy changes. Use `Unreleased` and the appropriate Added, Changed, Deprecated, Removed, Fixed or
-  Security category; do not invent releases, dates or successful validation.
+  Security category; do not invent releases, dates or successful validation. Order section headings consistently as Added, Changed, Deprecated, Removed, Fixed, Security, skipping
+  categories that have no entries.

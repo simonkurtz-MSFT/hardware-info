@@ -11,6 +11,8 @@ enabled. See [Privacy](docs/privacy.md) for the enforced boundaries.
 Windows does not provide a universal fan-speed or component-temperature mapping. When data is unavailable or ambiguous, Hardware Info shows it as unavailable instead of guessing. See
 [Sensors and limitations](docs/sensors.md).
 
+The window also shows supported live GPU/NPU metrics through DXCore. The terminal remains offline and reports names and details without those live metrics.
+
 ## Get started
 
 Download a matching Windows executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases), or build from source:
