@@ -1,6 +1,8 @@
-use super::platform::query_device_with;
+use super::platform::{query_device_with, read_device_with};
 use super::*;
-use windows_sys::Win32::Foundation::ERROR_INVALID_DATA;
+use std::fs::File;
+use std::os::windows::io::IntoRawHandle;
+use windows_sys::Win32::Foundation::{ERROR_INVALID_DATA, HANDLE, INVALID_HANDLE_VALUE};
 
 fn write_u16(data: &mut [u8], offset: usize, value: u16) {
     data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
@@ -96,6 +98,76 @@ fn storage_queries_use_the_fixed_read_only_request_shapes() {
     )
     .unwrap();
     assert!(result.is_empty());
+}
+
+// Positive tests
+#[test]
+fn disk_open_and_queries_use_mocked_read_only_handles() {
+    let path = [65, 0];
+    let mut calls = Vec::new();
+    let device = read_device_with(
+        &path,
+        "Drive 1".into(),
+        |actual, flags| {
+            assert_eq!(actual, path);
+            assert_eq!(flags, 0);
+            File::open("NUL")
+                .expect("open the Windows null device")
+                .into_raw_handle()
+        },
+        |handle, kind| {
+            assert!(!handle.is_null());
+            calls.push(match kind {
+                Query::Capacity => "capacity",
+                Query::DeviceTemperature => "device temperature",
+                Query::AdapterTemperature => "adapter temperature",
+                Query::NvmeHealth => "NVMe health",
+            });
+            match kind {
+                Query::Capacity => Ok(8192i64.to_le_bytes().to_vec()),
+                Query::DeviceTemperature => Ok(temperature_response(&[45])),
+                Query::AdapterTemperature | Query::NvmeHealth => Err(5),
+            }
+        },
+    )
+    .expect("read the fixture device");
+
+    assert!(device.handle_opened);
+    assert_eq!(device.capacity_bytes, Some(8192));
+    assert_eq!(device.device_temperature_celsius, Some(45));
+    assert_eq!(
+        calls,
+        [
+            "capacity",
+            "device temperature",
+            "adapter temperature",
+            "NVMe health"
+        ]
+    );
+}
+
+// Negative tests
+#[test]
+fn disk_open_rejects_failed_handles_and_unterminated_paths() {
+    let path = [65, 0];
+    let failed_open = read_device_with(
+        &path,
+        "Drive 1".into(),
+        |_, flags| {
+            assert_eq!(flags, 0);
+            INVALID_HANDLE_VALUE
+        },
+        |_: HANDLE, _| panic!("a failed disk open must not be queried"),
+    );
+    assert!(failed_open.is_none());
+
+    let unterminated = read_device_with(
+        &[65],
+        "Drive 1".into(),
+        |_, _| panic!("an unterminated path must not be opened"),
+        |_: HANDLE, _| panic!("an unopened disk must not be queried"),
+    );
+    assert!(unterminated.is_none());
 }
 
 // Positive tests

@@ -307,15 +307,24 @@ mod platform {
     }
 
     fn read_device(path: &[u16], label: String) -> Option<StorageDevice> {
+        read_device_with(path, label, crate::fan::open_read_only, query_device)
+    }
+
+    pub(super) fn read_device_with(
+        path: &[u16],
+        label: String,
+        open: impl FnOnce(&[u16], u32) -> HANDLE,
+        mut run_query: impl FnMut(HANDLE, Query) -> Result<Vec<u8>, u32>,
+    ) -> Option<StorageDevice> {
         if path.last() != Some(&0) {
             return None;
         }
-        let handle = crate::fan::open_read_only(path, 0);
+        let handle = open(path, 0);
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return None;
         }
         let handle = DiskHandle(handle);
-        let mut query = |kind| query_device(handle.0, kind);
+        let mut query = |kind| run_query(handle.0, kind);
         Some(super::device_from_queries(label, true, &mut query))
     }
 

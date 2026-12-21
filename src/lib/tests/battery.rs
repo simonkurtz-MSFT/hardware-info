@@ -1,11 +1,16 @@
 #![allow(unsafe_code)]
 
-use super::platform::{Port, Query, read_port_with, terminated_path};
+use super::platform::{
+    EnumerationStep, Port, Query, collect_ports, read_port_with, read_port_with_open,
+    terminated_path,
+};
 use super::*;
 use std::ffi::c_void;
+use std::fs::File;
 use std::mem::size_of;
+use std::os::windows::io::IntoRawHandle;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Power::{
     BATTERY_QUERY_INFORMATION, BATTERY_WAIT_STATUS, BatteryInformation,
@@ -26,6 +31,22 @@ fn status(flags: u32, capacity: u32, rate: i32) -> BATTERY_STATUS {
         Capacity: capacity,
         Voltage: u32::MAX,
         Rate: rate,
+    }
+}
+
+fn fixture_battery() -> Battery {
+    Battery {
+        label: String::new(),
+        charge_percent: Some(50),
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: BatteryPowerState::Unknown,
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes: None,
     }
 }
 
@@ -152,6 +173,30 @@ fn battery_request_buffers_follow_the_windows_contract() {
 }
 
 #[test]
+fn battery_inventory_skips_empty_ports_and_labels_confirmed_batteries_in_order() {
+    let snapshot = collect_ports(
+        |index| match index {
+            0 => EnumerationStep::Path(vec![1, 0]),
+            1 => EnumerationStep::Path(vec![2, 0]),
+            _ => EnumerationStep::End,
+        },
+        |path| {
+            if path[0] == 1 {
+                Port::Empty
+            } else {
+                Port::Present(fixture_battery(), false)
+            }
+        },
+    );
+
+    assert_eq!(snapshot.availability, BatteryAvailability::Available);
+    assert_eq!(snapshot.batteries.len(), 1);
+    assert_eq!(snapshot.batteries[0].label, "Battery 1");
+    assert_eq!(snapshot.batteries[0].charge_percent, Some(50));
+    assert_eq!(snapshot.charger_watts, None);
+}
+
+#[test]
 fn device_path_preserves_the_terminator_for_the_windows_open_call() {
     assert_eq!(terminated_path(&[65, 66, 0, 67]), Some(vec![65, 66, 0]));
 }
@@ -239,6 +284,75 @@ fn zero_tag_is_empty_and_failed_information_keeps_the_current_status() {
     assert_eq!(battery.power_state, BatteryPowerState::Discharging);
     assert_eq!(battery.charge_percent, None);
     assert_eq!(battery.rate_mw, None);
+}
+
+#[test]
+fn failed_or_invalid_enumeration_preserves_partial_battery_results() {
+    let snapshot = collect_ports(
+        |index| match index {
+            0 => EnumerationStep::InvalidInterface,
+            1 => EnumerationStep::Path(vec![1, 0]),
+            2 => EnumerationStep::Path(vec![2, 0]),
+            _ => EnumerationStep::Failed,
+        },
+        |path| {
+            if path[0] == 1 {
+                Port::Present(fixture_battery(), true)
+            } else {
+                Port::Unavailable
+            }
+        },
+    );
+
+    assert_eq!(snapshot.availability, BatteryAvailability::Partial);
+    assert_eq!(snapshot.batteries.len(), 1);
+    assert_eq!(snapshot.batteries[0].label, "Battery 1");
+}
+
+// Positive tests
+#[test]
+fn battery_port_open_and_ioctl_boundaries_use_mocked_handles() {
+    let path = [65, 0];
+    let mut calls = Vec::new();
+    let result = read_port_with_open(
+        &path,
+        |actual, flags| {
+            assert_eq!(actual, path);
+            assert_eq!(flags, 0);
+            File::open("NUL")
+                .expect("open the Windows null device")
+                .into_raw_handle()
+        },
+        |handle, kind, _, _, output, output_len| {
+            assert!(!handle.is_null());
+            calls.push(kind);
+            assert_eq!(kind, Query::Tag);
+            // SAFETY: the mocked tag query receives a writable u32 output buffer.
+            unsafe { output.cast::<u32>().write(0) };
+            Ok(output_len)
+        },
+    );
+    assert!(matches!(result, Port::Empty));
+    assert_eq!(calls, [Query::Tag]);
+}
+
+// Negative tests
+#[test]
+fn battery_port_open_rejects_unterminated_paths_and_failed_handles() {
+    let path = [65, 0];
+    let unterminated = read_port_with_open(
+        &[65],
+        |_, _| panic!("an unterminated path must not be opened"),
+        |_, _, _, _, _, _| panic!("an unopened port must not be queried"),
+    );
+    assert!(matches!(unterminated, Port::Unavailable));
+
+    let failed_open = read_port_with_open(
+        &path,
+        |_, _| INVALID_HANDLE_VALUE,
+        |_, _, _, _, _, _| panic!("a failed open must not be queried"),
+    );
+    assert!(matches!(failed_open, Port::Unavailable));
 }
 
 #[test]

@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Expanded shared-library regression tests for storage/NVMe request validation and battery partial/error responses.
+- Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
 
 ### Changed
 

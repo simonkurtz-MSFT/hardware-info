@@ -84,7 +84,7 @@ mod platform {
     use std::ptr::{null, null_mut};
 
     use windows_sys::Win32::Foundation::{
-        ERROR_IO_PENDING, GetLastError, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        ERROR_IO_PENDING, GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
     use windows_sys::Win32::System::IO::{
@@ -99,8 +99,9 @@ mod platform {
 
     const HUB: GUID = GUID::from_u128(0x99bbc337_05d6_4819_b648_39589febb93e);
     const SEND_COMMAND: u32 = 0x0400_1c48;
-    const FAILED: &str = "Surface Serial Hub fan query failed. Restart Hardware Info to retry.";
-    const TIMEOUT: &str =
+    pub(super) const FAILED: &str =
+        "Surface Serial Hub fan query failed. Restart Hardware Info to retry.";
+    pub(super) const TIMEOUT: &str =
         "Surface Serial Hub did not respond in time. Restart Hardware Info to retry.";
 
     pub(crate) enum SurfaceFans {
@@ -177,8 +178,11 @@ mod platform {
         }
     }
 
-    fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
-        let handle = open_read_only(path, FILE_FLAG_OVERLAPPED);
+    pub(super) fn open_hub_with(
+        path: &[u16],
+        open: impl FnOnce(&[u16], u32) -> std::os::windows::io::RawHandle,
+    ) -> Option<OwnedHandle> {
+        let handle = open(path, FILE_FLAG_OVERLAPPED);
         if handle == INVALID_HANDLE_VALUE {
             return None;
         }
@@ -186,10 +190,86 @@ mod platform {
         Some(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    struct Transfer {
-        overlapped: OVERLAPPED,
-        input: [u8; 7],
-        output: [u8; 2],
+    fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
+        open_hub_with(path, open_read_only)
+    }
+
+    pub(super) struct Transfer {
+        pub(super) overlapped: OVERLAPPED,
+        pub(super) input: [u8; 7],
+        pub(super) output: [u8; 2],
+    }
+
+    pub(super) trait HubIo {
+        fn create_event(&self) -> Option<OwnedHandle>;
+        fn submit(&self, device: HANDLE, transfer: &mut Transfer) -> Result<(), u32>;
+        fn wait(&self, event: HANDLE, timeout: u32) -> bool;
+        fn cancel(&self, device: HANDLE, transfer: &Transfer);
+        fn result(&self, device: HANDLE, transfer: &mut Transfer) -> Result<u32, u32>;
+    }
+
+    struct WindowsHubIo;
+
+    impl HubIo for WindowsHubIo {
+        fn create_event(&self) -> Option<OwnedHandle> {
+            // SAFETY: unnamed manual-reset event with default security and no initial signal.
+            let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+            if event.is_null() {
+                return None;
+            }
+            // SAFETY: the newly created event has one owner and is closed once.
+            Some(unsafe { OwnedHandle::from_raw_handle(event) })
+        }
+
+        fn submit(&self, device: HANDLE, transfer: &mut Transfer) -> Result<(), u32> {
+            let overlapped = &raw mut transfer.overlapped;
+            // SAFETY: query_with keeps this heap-allocated transfer and its fixed
+            // buffers alive until completion or cancellation; the device was opened
+            // read-only and the request uses the fixed seven-byte SAM frame.
+            if unsafe {
+                DeviceIoControl(
+                    device,
+                    SEND_COMMAND,
+                    transfer.input.as_ptr().cast(),
+                    transfer.input.len() as u32,
+                    transfer.output.as_mut_ptr().cast(),
+                    transfer.output.len() as u32,
+                    null_mut(),
+                    overlapped,
+                )
+            } == 0
+            {
+                // SAFETY: read the calling thread's error immediately after failure.
+                Err(unsafe { GetLastError() })
+            } else {
+                Ok(())
+            }
+        }
+
+        fn wait(&self, event: HANDLE, timeout: u32) -> bool {
+            // SAFETY: query_with owns this live event through the wait.
+            unsafe { WaitForSingleObject(event, timeout) == WAIT_OBJECT_0 }
+        }
+
+        fn cancel(&self, device: HANDLE, transfer: &Transfer) {
+            // SAFETY: the device and pending request remain live until the post-cancel
+            // wait confirms completion; query_with retains the transfer allocation.
+            unsafe { CancelIoEx(device, &raw const transfer.overlapped) };
+        }
+
+        fn result(&self, device: HANDLE, transfer: &mut Transfer) -> Result<u32, u32> {
+            let mut returned = 0;
+            // SAFETY: this operation completed synchronously or its event was signaled.
+            if unsafe {
+                GetOverlappedResult(device, &raw mut transfer.overlapped, &mut returned, 0)
+            } == 0
+            {
+                // SAFETY: read the calling thread's error immediately after failure.
+                Err(unsafe { GetLastError() })
+            } else {
+                Ok(returned)
+            }
+        }
     }
 
     #[derive(Debug, PartialEq, Eq)]
@@ -222,15 +302,13 @@ mod platform {
         }
     }
 
-    fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
+    pub(super) fn query_with(
+        device: &OwnedHandle,
+        request: Query,
+        io_api: &impl HubIo,
+    ) -> Result<Option<u16>, &'static str> {
         let handle = device.as_raw_handle();
-        // SAFETY: unnamed, manual-reset event with default security and no initial signal.
-        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
-        if event.is_null() {
-            return Err(FAILED);
-        }
-        // SAFETY: the new event is owned here and closed once.
-        let event = unsafe { OwnedHandle::from_raw_handle(event) };
+        let event = io_api.create_event().ok_or(FAILED)?;
         let mut io = Box::new(Transfer {
             overlapped: OVERLAPPED {
                 hEvent: event.as_raw_handle(),
@@ -239,38 +317,11 @@ mod platform {
             input: request.frame(),
             output: [0xff; 2],
         });
-        let overlapped = &raw mut io.overlapped;
-        // SAFETY: the buffers and OVERLAPPED have stable addresses and remain live
-        // until completion, including on cancellation. Only one request is in flight.
-        let ok = unsafe {
-            DeviceIoControl(
-                handle,
-                SEND_COMMAND,
-                io.input.as_ptr().cast(),
-                io.input.len() as u32,
-                io.output.as_mut_ptr().cast(),
-                io.output.len() as u32,
-                null_mut(),
-                overlapped,
-            )
-        };
-        let submission = if ok == 0 {
-            // SAFETY: read the calling thread's error immediately after the failed call.
-            Err(unsafe { GetLastError() })
-        } else {
-            Ok(())
-        };
+        let submission = io_api.submit(handle, &mut io);
         match finish_submission(
             submission,
-            // SAFETY: this request exclusively owns the event and OVERLAPPED.
-            &|timeout| unsafe {
-                WaitForSingleObject(event.as_raw_handle(), timeout) == WAIT_OBJECT_0
-            },
-            &|| {
-                // SAFETY: the device and pending request remain live; the
-                // post-cancel wait controls whether the buffers can be freed.
-                unsafe { CancelIoEx(handle, overlapped) };
-            },
+            &|timeout| io_api.wait(event.as_raw_handle(), timeout),
+            &|| io_api.cancel(handle, &io),
         ) {
             TransferState::Ready => {}
             TransferState::Failed => return Err(FAILED),
@@ -283,15 +334,15 @@ mod platform {
                 return Err(TIMEOUT);
             }
         }
-        let mut returned = 0;
-        // SAFETY: the operation completed synchronously or signaled its event.
-        if unsafe { GetOverlappedResult(handle, overlapped, &mut returned, 0) } == 0 {
-            return Err(FAILED);
-        }
+        let returned = io_api.result(handle, &mut io).map_err(|_| FAILED)?;
         Ok(io
             .output
             .get(..returned as usize)
             .and_then(|bytes| request.decode(bytes)))
+    }
+
+    fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
+        query_with(device, request, &WindowsHubIo)
     }
 }
 

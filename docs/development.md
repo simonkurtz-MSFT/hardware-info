@@ -140,19 +140,24 @@ branches. Hosted coverage differs because the runner does not have the same hard
 
 Issue #81's local Windows x64 shared-library baseline, measured before its test changes on
 2026-12-21 with the same tool versions, was 2,114/2,343 lines (90.23%), 298/314 functions
-(94.90%), and 398/496 branches (80.24%). After the changes, it is 2,174/2,359 lines (92.16%),
-304/316 functions (96.20%), and 415/496 branches (83.67%). The line milestone is met; branch
-coverage remains 6.33 percentage points below the 90% goal. The report includes all 40 production
-files and does not exclude zero-coverage files. Direct storage and battery device-control calls,
-SetupAPI enumeration, and live Surface hub transactions remain hardware-dependent; deterministic
-fixtures cover request buffers, response validation, parsing, and the relevant error and recovery
-paths. Line, function, and branch coverage are informational, with no minimum required for a
-successful build. Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
+(94.90%), and 398/496 branches (80.24%). The initial changes reached 2,174/2,359 lines (92.16%),
+304/316 functions (96.20%), and 415/496 branches (83.67%). After adding deterministic mocks for
+hardware-facing boundaries, coverage is 2,260/2,431 lines (92.97%), 315/327 functions (96.33%),
+and 417/498 branches (83.73%). The line milestone is met; branch coverage remains 6.27 percentage
+points below the 90% goal. The report includes all 40 production files and does not exclude
+zero-coverage files. Tests mock battery enumeration results, device opens and IOCTL responses,
+storage opens and query results, and Surface hub overlapped I/O, including failures, timeouts,
+cancellation and malformed responses. They do not enumerate physical devices or communicate with
+sensor hardware; the native Windows API adapters and live device behavior remain unexercised.
+Line, function, and branch coverage are informational, with no minimum required for a successful
+build. Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
 
 The least-covered library files at baseline were `storage.rs` at 141/222 lines (63.51%) and
 30/58 branches (51.72%), and `surface_fan.rs` at 104/165 lines (63.03%) and 19/28 branches
-(67.86%). After the changes, storage is 198/238 lines (83.19%) and 43/58 branches (74.14%);
-Surface fan is 106/165 lines (64.24%) and 19/28 branches (67.86%).
+(67.86%). After the initial changes, storage reached 198/238 lines (83.19%) and 43/58 branches
+(74.14%); Surface fan reached 106/165 lines (64.24%) and 19/28 branches (67.86%). With mocked
+hardware-facing boundaries, storage is 212/246 lines (86.18%) and 43/58 branches (74.14%);
+Surface fan is 144/193 lines (74.61%) and 20/28 branches (71.43%).
 
 The first milestone is at least 90% for both lines and branches in the shared Rust library (`src/lib/`). CI prints library line, function and branch totals separately from the same validated report.
 These totals exclude the UI, CLI and test files. The library milestone is an aspirational goal, not a gate. Prefer synthetic firmware and device responses for library tests so coverage does not depend
@@ -162,10 +167,13 @@ The default suite exercises native window and menu procedures in hidden windows,
 test process. It also tests startup privilege decisions and profile-read failures, the native startup watchdog and sampler attachment, and privilege launch arguments and polling against the test
 process and a hidden window. Failed handoff tests exercise privilege restoration and report simulated write failures without displaying dialogs. Native popups exercise menu switching and keyboard
 routing without showing or activating a window. Window placement tests intercept writes and verify errors without touching saved settings. Tray icon ownership, clock and thermal query errors, and
-Surface hub selection, reads and cancellation use fixtures that need neither Explorer nor sensor hardware. The tests also exercise storage request layouts, malformed NVMe responses, partial battery
-queries, and storage/battery OS errors through deterministic seams. Remaining uncovered branches include live Windows I/O paths as well as many in `src/ui/window.rs`. Prioritize fixture-driven Win32
-failure paths there, then test Explorer tray integration, elevated handoff, and device failures in controlled Windows environments. Raise each floor after measuring it over the full source inventory.
-Coverage is not proof of correctness.
+Surface hub selection, reads and cancellation use fixtures that need neither Explorer nor sensor hardware. The tests also exercise storage request layouts, mocked storage open/query operations,
+malformed NVMe responses, battery enumeration decisions, mocked battery open/query operations, and mocked Surface hub event, overlapped submission, wait, cancellation and result handling through
+deterministic seams. The native Windows adapters and physical-device behavior are not exercised.
+Remaining uncovered branches include live Windows I/O paths as well as many in
+`src/ui/window.rs`. Prioritize fixture-driven Win32 failure paths there, then test Explorer tray
+integration, elevated handoff, and device failures in controlled Windows environments. Raise each
+floor after measuring it over the full source inventory. Coverage is not proof of correctness.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both Node checks. They use mock API responses and local fixtures, without updating branches or publishing releases.
 `cargo test --locked` discovers the Rust unit tests through their `#[cfg(test)]` module declarations and the Rust integration tests under `tests/`; it does not discover or execute the Node suite. CI
