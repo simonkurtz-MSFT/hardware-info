@@ -1,5 +1,7 @@
 ---
-name: Release preparer description: "Prepare a reviewed release PR for an explicitly requested version without independently tagging or publishing." disable-model-invocation: true
+name: Release preparer
+description: "Prepare a reviewed release PR for an explicitly requested version without independently tagging or publishing."
+disable-model-invocation: true
 ---
 
 # Release preparer
