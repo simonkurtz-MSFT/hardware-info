@@ -85,8 +85,8 @@ use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
-    Area, Card, Columns, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
-    format_temperature, heat, hint_area, scroll_limit, shared_label_width,
+    Area, Card, Columns, Heat, Hint, Hints, MARGIN, ROW_COLUMN_GAP, bar_fraction, centered_origin,
+    format_temperature, heat, hint_area, row_column_edges, scroll_limit, shared_label_width,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -2660,8 +2660,8 @@ impl Dashboard<'_> {
         shared_label_width(
             content_width,
             s(124),
-            self.painter.line_size(app_font, MEMORY_LABEL).right + s(6),
-            s(112),
+            self.painter.line_size(app_font, MEMORY_LABEL).right + s(ROW_COLUMN_GAP / 2),
+            s(112 + ROW_COLUMN_GAP / 2),
         )
     }
 
@@ -2697,6 +2697,7 @@ impl Dashboard<'_> {
         let p = self.painter;
         let width = self.columns.width - 2 * s(16);
         let label_width = self.row_label_width();
+        let value_width = width - label_width - s(ROW_COLUMN_GAP / 2);
         let font = if card == Card::App && width < s(344) {
             self.resources.small
         } else {
@@ -2705,21 +2706,22 @@ impl Dashboard<'_> {
         let heights: Vec<_> = rows
             .iter()
             .map(|row| {
-                let wrapped = p.wrapped_height(font, &row.value, width - label_width);
+                let wrapped = p.wrapped_height(font, &row.value, value_width);
                 (wrapped + s(6)).max(s(26))
             })
             .collect();
         let body = self.start(card, heights.iter().sum(), note);
         let mut top = body.top;
         for (row, height) in rows.iter().zip(heights) {
+            let (label_right, value_left) = row_column_edges(body.left, label_width, s);
             let mut label = RECT {
                 top: top + s(3),
-                right: body.left + label_width - s(6),
+                right: label_right,
                 bottom: top + height,
                 ..body
             };
             let mut value = RECT {
-                left: body.left + label_width,
+                left: value_left,
                 right: body.right,
                 ..label
             };
@@ -2857,8 +2859,9 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     }
     for fan in fans {
         row.bottom = row.top + row_height;
+        let (label_right, value_left) = row_column_edges(row.left, row_label_width, s);
         let mut label = RECT {
-            right: row.left + row_label_width - s(6),
+            right: label_right,
             ..row
         };
         painter.text(
@@ -2874,7 +2877,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             palette.muted
         };
         let mut value = RECT {
-            left: row.left + row_label_width + s(6),
+            left: value_left,
             ..row
         };
         painter.text(
