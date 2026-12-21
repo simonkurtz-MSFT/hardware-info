@@ -82,15 +82,24 @@ fn only_clipped_content_requires_scrolling() {
 
 #[test]
 fn shared_label_width_aligns_values_and_preserves_a_value_column() {
-    let standard = shared_label_width(348, 124, 160, 112);
+    let standard = shared_label_width(348, 124, 160, 118);
     assert_eq!(standard, 160);
-    assert_eq!(348 - standard, 188);
+    assert_eq!(348 - standard - ROW_COLUMN_GAP / 2, 182);
 
-    let narrow = shared_label_width(200, 124, 160, 112);
-    assert_eq!(narrow, 88);
-    assert_eq!(200 - narrow, 112);
+    let narrow = shared_label_width(200, 124, 160, 118);
+    assert_eq!(narrow, 82);
+    assert_eq!(200 - narrow - ROW_COLUMN_GAP / 2, 112);
 
-    assert_eq!(shared_label_width(96, 124, 160, 112), 1);
+    assert_eq!(shared_label_width(96, 124, 160, 118), 1);
+}
+
+#[test]
+fn row_columns_keep_the_same_gap_at_each_dpi() {
+    for (dpi, expected_gap) in [(96, 12), (144, 18), (192, 24)] {
+        let scale = |value: i32| (value * dpi + 48) / 96;
+        let (label_right, value_left) = row_column_edges(20, 140, scale);
+        assert_eq!(value_left - label_right, expected_gap);
+    }
 }
 
 fn hints() -> Hints {
