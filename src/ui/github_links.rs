@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use hardware_info::win::wide;
 
-use crate::menu::AUTHOR_WEBSITE_URL;
+use crate::menu::{AUTHOR_WEBSITE_URL, SOURCE_CODE_URL};
 
 /// Called only after the About website command is explicitly activated.
 pub fn open_author_website(owner: HWND) -> Result<(), isize> {
@@ -17,6 +17,25 @@ pub fn open_author_website(owner: HWND) -> Result<(), isize> {
     let destination = wide(AUTHOR_WEBSITE_URL);
     // SAFETY: both strings are terminated and live through the call. The
     // destination is fixed HTTPS, with no parameters or working directory.
+    let result = unsafe {
+        ShellExecuteW(
+            owner,
+            verb.as_ptr(),
+            destination.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result > 32 { Ok(()) } else { Err(result) }
+}
+
+/// Called only after the About source-code command is explicitly activated.
+pub fn open_source_code(owner: HWND) -> Result<(), isize> {
+    let verb = wide("open");
+    let destination = wide(SOURCE_CODE_URL);
+    // SAFETY: both strings are terminated and live through the call. The
+    // destination is the fixed HTTPS repository URL, with no parameters.
     let result = unsafe {
         ShellExecuteW(
             owner,

@@ -28,7 +28,7 @@ fn queries_only_reported_instances_and_replaces_unmapped_acpi_rows() {
     assert_eq!(
         snapshot.fans,
         [Fan {
-            label: "Surface fan 1".into(),
+            label: "Fan 1".into(),
             rpm: Some(3200)
         }]
     );

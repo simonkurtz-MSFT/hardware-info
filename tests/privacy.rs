@@ -436,19 +436,21 @@ fn only_reviewed_shell_apis_are_used() {
 }
 
 #[test]
-fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
+fn browser_handoff_only_opens_fixed_destinations_on_activation() {
     let root = manifest_dir();
     let text = read(&root.join("src").join("ui").join("github_links.rs"));
     let compact = text
         .split_whitespace()
         .collect::<String>()
         .replace(",)", ")");
-    assert_eq!(compact.matches("ShellExecuteW(").count(), 2);
-    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 3);
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 3);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 4);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
     assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
     assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
+    assert!(compact.contains("pubfnopen_source_code(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("letdestination=wide(SOURCE_CODE_URL);"));
     assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
         "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
@@ -459,18 +461,30 @@ fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
     assert!(
         menu.contains("pub const AUTHOR_WEBSITE_URL: &str = \"https://www.simondoescloud.com\";")
     );
+    assert!(menu.contains(
+        "pub const SOURCE_CODE_URL: &str = \"https://github.com/simonkurtz-MSFT/hardware-info\";"
+    ));
     let mut files = Vec::new();
     rust_sources(&root.join("src"), &mut files);
     for file in files {
         let text = read(&file);
         let calls = text.matches("open_author_website(").count();
+        let source_calls = text.matches("open_source_code(").count();
         let window = file == root.join("src").join("ui").join("window.rs");
         assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
+        assert_eq!(
+            source_calls,
+            usize::from(window || is_browser_handoff(&file))
+        );
         if window {
             let compact = text.split_whitespace().collect::<String>();
             assert!(compact.contains(concat!(
                 "ifmessage==WM_COMMAND&&wparam==menu::ID_AUTHOR_WEBSITEasusize&&lparam==0{",
                 "ifletErr(code)=crate::github_links::open_author_website(hwnd)"
+            )));
+            assert!(compact.contains(concat!(
+                "ifmessage==WM_COMMAND&&wparam==menu::ID_SOURCE_CODEasusize&&lparam==0{",
+                "ifletErr(code)=crate::github_links::open_source_code(hwnd)"
             )));
         }
     }
