@@ -32,8 +32,16 @@ test('reports even zero line and branch coverage without imposing a floor', () =
       { covered: 0, count: 100 }),
   ]), root, ['src/lib/device.rs']);
   const summary = coverage.formatSummary(result);
-  assert.match(summary, /\| lines \| 0\/100 \(0\.0000%\) \| 0\/100 \(0\.0000%\) \|/);
-  assert.match(summary, /\| branches \| 0\/100 \(0\.0000%\) \| 0\/100 \(0\.0000%\) \|/);
+  assert.match(summary, /\| lines \| 0\/100 \(0\.00%\) \| 0\/100 \(0\.00%\) \|/);
+  assert.match(summary, /\| branches \| 0\/100 \(0\.00%\) \| 0\/100 \(0\.00%\) \|/);
+});
+
+test('rounds coverage percentages to two decimal places', () => {
+  const result = coverage.checkCoverage(report([
+    file('src/lib/device.rs', { covered: 1, count: 3 }),
+  ]), root, ['src/lib/device.rs']);
+  const summary = coverage.formatSummary(result);
+  assert.match(summary, /\| lines \| 1\/3 \(33\.33%\) \| 1\/3 \(33\.33%\) \|/);
 });
 
 test('reports shared library totals without counting UI, CLI, or test files', () => {

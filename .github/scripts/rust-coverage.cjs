@@ -185,7 +185,7 @@ function runCoverage(root) {
 function formatSummary(coverage) {
   const rows = metrics.map(metric => {
     const format = ({ covered, count }) =>
-      count === 0 ? 'n/a' : `${covered}/${count} (${(covered / count * 100).toFixed(4)}%)`;
+      count === 0 ? 'n/a' : `${covered}/${count} (${(covered / count * 100).toFixed(2)}%)`;
     return `| ${metric} | ${format(coverage.totals[metric])} | ${format(coverage.libraryTotals[metric])} |`;
   });
   return [
