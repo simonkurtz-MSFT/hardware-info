@@ -1,6 +1,7 @@
 use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
+use hardware_info::storage::{NvmeHealth, StorageAvailability, StorageDevice, StorageSnapshot};
 
 fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
     DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
@@ -206,6 +207,81 @@ fn dashboard_distinguishes_unavailable_inventory_from_confirmed_empty() {
     );
 }
 
+// Positive test: drive-specific health and temperatures remain attached to ordinal labels.
+#[test]
+fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
+    let info = fixture_system();
+    let snapshot = StorageSnapshot {
+        availability: StorageAvailability::Available,
+        devices: vec![
+            StorageDevice {
+                label: "Drive 1".into(),
+                handle_opened: true,
+                capacity_bytes: Some(512 * 1024 * 1024 * 1024),
+                device_temperature_celsius: Some(48),
+                nvme_health: Some(NvmeHealth {
+                    critical_warning: 0,
+                    temperature_celsius: Some(46),
+                    available_spare_percent: Some(92),
+                    available_spare_threshold_percent: Some(10),
+                    percentage_used: 125,
+                    media_errors: Some(0),
+                    power_on_hours: Some(360),
+                }),
+                ..StorageDevice::default()
+            },
+            StorageDevice {
+                label: "Drive 2".into(),
+                handle_opened: true,
+                capacity_bytes: Some(1024 * 1024 * 1024),
+                ..StorageDevice::default()
+            },
+        ],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_storage(&snapshot, TemperatureUnit::Celsius);
+
+    assert!(rows.storage.iter().any(|row| row.value == "Drive 1"));
+    assert!(rows.storage.iter().any(|row| row.value == "Drive 2"));
+    assert!(rows.storage.iter().any(|row| row.value == "512.0 GiB"));
+    assert!(rows.storage.iter().any(|row| row.value == "48.0 \u{b0}C"));
+    assert!(rows.storage.iter().any(|row| row.value == "125% estimate"));
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Media errors" && row.value == "0" && !row.missing })
+    );
+    assert!(rows.storage.iter().any(|row| {
+        row.label == "NVMe health"
+            && row.value == "Unavailable (unsupported or query failed)"
+            && row.missing
+    }));
+}
+
+// Negative test: missing properties remain unavailable rather than becoming zero or healthy.
+#[test]
+fn storage_rows_do_not_treat_missing_queries_as_healthy_values() {
+    let info = fixture_system();
+    let snapshot = StorageSnapshot {
+        availability: StorageAvailability::Available,
+        devices: vec![StorageDevice {
+            label: "Drive 1".into(),
+            handle_opened: true,
+            ..StorageDevice::default()
+        }],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_storage(&snapshot, TemperatureUnit::Celsius);
+
+    assert!(rows.storage.iter().all(|row| row.value != "0"));
+    assert!(rows.storage.iter().any(|row| {
+        row.label == "Readings"
+            && row.value == "Unavailable (unsupported or query failed)"
+            && row.missing
+    }));
+    assert!(!rows.storage.iter().any(|row| row.value.contains("healthy")));
+}
+
 // Positive tests
 #[test]
 fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
@@ -237,11 +313,13 @@ fn mainboard_follows_system_before_other_left_column_cards() {
         let mut columns = Columns::new(width, 10, |v| v);
         let system = columns.place(Card::System, 100);
         let mainboard = columns.place(Card::Mainboard, 80);
+        let storage = columns.place(Card::Storage, 70);
         let fans = columns.place(Card::Fans, 60);
         let cpu = columns.place(Card::Processor, 100);
         assert_eq!(mainboard.left, system.left);
         assert_eq!(mainboard.top, system.bottom + 12);
-        assert_eq!(fans.top, mainboard.bottom + 12);
+        assert_eq!(storage.top, mainboard.bottom + 12);
+        assert_eq!(fans.top, storage.bottom + 12);
         if width == 900 {
             assert!(cpu.left > system.right);
         } else {

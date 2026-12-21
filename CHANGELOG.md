@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A window-only Storage card with per-disk capacity, Windows-reported drive and controller
+  temperatures, and selected NVMe health fields. Unsupported or failed queries remain unavailable;
+  endurance used is an estimate, not a universal health rating.
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
   interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
 

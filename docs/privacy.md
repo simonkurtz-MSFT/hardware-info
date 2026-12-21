@@ -71,7 +71,12 @@ The current build provides the following guarantees:
 | Performance counters `\Processor Information(_Total)\Processor Frequency` and `% Processor Performance` (`pdh.dll`)                                         | Processor card: current clock                                                               |
 | `GlobalMemoryStatusEx` (`kernel32.dll`)                                                                                                                     | Memory card: memory in use                                                                  |
 | Battery-class ports (`setupapi.dll`) and read-only battery-tag/status IOCTLs (`kernel32.dll`)                                                               | Power & Battery card: local charge, capacity and state; serial and unique IDs are not read  |
+| Disk interfaces and fixed read-only storage queries (`setupapi.dll`, `kernel32.dll`)                                                                        | Window-only storage inventory, capacity, temperatures and selected NVMe health              |
 | CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                            |
+
+The storage reader uses `GUID_DEVINTERFACE_DISK`, `IOCTL_DISK_GET_LENGTH_INFO` and fixed
+`IOCTL_STORAGE_QUERY_PROPERTY` requests only. It opens disks read-only, does not request unique device
+fields, and discards device paths after enumeration.
 
 ## Identifying data is never read
 
@@ -85,6 +90,7 @@ program wants. The rules:
   values it reads are the ones named above and nothing else.
 - **No new code paths off the machine.** Nothing here adds a crate, an imported DLL, a process or a file. The new readers use `kernel32`, `advapi32` and `pdh`, which were already on the import
   allowlist.
+- Storage refreshes reuse the existing `setupapi.dll` and `kernel32.dll` import allowlists and fixed read-only requests. They do not add a Windows feature, DLL, dependency or CLI collection path.
 
 The owner approved the `Win32_Globalization` feature and `GetLocaleInfoEx` for local number formatting. Only the three number-format fields above are read; no locale name or user identity is
 requested. The window reads them under the interactive user's existing impersonation scope. `tests/privacy.rs` confines the call and its requested fields. This adds no crate, DLL, network access or

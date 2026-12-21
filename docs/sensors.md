@@ -89,6 +89,29 @@ Local Windows x64 validation detected a battery and an available remaining-capac
 multiple-battery, denied-access and hot-swap behavior are covered by synthetic tests or remain hardware-dependent; native ARM64 hardware was not
 available for validation.
 
+## Storage temperatures and NVMe health
+
+The window enumerates present disk interfaces with SetupAPI and opens each path read-only on its background sampling thread. Paths are used only for
+local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. Capacity comes from
+`IOCTL_DISK_GET_LENGTH_INFO`. The reader does not request device descriptors, model strings or persistent identifiers.
+
+Windows storage property queries request `StorageDeviceTemperatureProperty` for drive sensors and `StorageAdapterTemperatureProperty` for controller
+sensors. Values are in Celsius and follow the selected temperature unit in the window. Multiple temperature sensors are supported; the first plausible
+reading is shown for each category. Unavailable properties remain `n/a`.
+
+For devices and drivers that support NVMe protocol-specific property queries, the window requests only the standard SMART/health log page. It displays
+the critical-warning flags, NVMe composite temperature, available spare and its threshold, percentage used, media errors and power-on hours. Missing
+fields remain unavailable. A missing query is not zero or proof of a healthy drive; critical-warning flags are reported data, not a diagnosis.
+Percentage used is an estimate and can exceed 100%; it is not a universal health score or a prediction of failure.
+
+SATA, RAID, USB bridges and vendor drivers may not expose temperature or NVMe health properties. Access can be denied, and a device can disappear
+during enumeration; the window reports partial or unavailable results rather than treating a failed query as a healthy device. It never elevates
+automatically. Queries run in the background and refresh every five minutes while the window is active; a controller or drive may wake to answer.
+The terminal and its JSON output do not collect or include storage data.
+
+Storage parsers and dashboard formatting use synthetic fixtures. Hardware, transport and driver support have not yet been verified on Windows 11 x64 or
+ARM64 in this change.
+
 ## Device, CPU, GPU and NPU names
 
 These are read once at startup and are informational; none needs administrator rights or a driver.

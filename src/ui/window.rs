@@ -57,6 +57,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use hardware_info::model::{Snapshot, SystemInfo};
 use hardware_info::report::{Row, fan_explanation, format_rpm, group_explanation, visible_groups};
 use hardware_info::sampler::Sampler;
+use hardware_info::storage::{self, StorageSnapshot};
 use hardware_info::system;
 use hardware_info::win::wide;
 
@@ -111,6 +112,7 @@ const MIN_HEIGHT: i32 = 320;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
+const STORAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -248,6 +250,7 @@ impl Drop for Resources {
 /// window measures.
 struct Sample {
     snapshot: Snapshot,
+    storage: StorageSnapshot,
     process: Option<ProcessUsage>,
 }
 
@@ -263,6 +266,7 @@ struct Shared {
 struct App {
     info: SystemInfo,
     snapshot: Snapshot,
+    storage: StorageSnapshot,
     rows: RefCell<DashboardRows>,
     rows_dirty: Cell<bool>,
     sampling_pending: bool,
@@ -316,6 +320,9 @@ impl App {
             self.rows
                 .borrow_mut()
                 .update_live(&self.info, &self.snapshot, self.settings.unit);
+            self.rows
+                .borrow_mut()
+                .update_storage(&self.storage, self.settings.unit);
             self.rows_dirty.set(false);
         }
         self.rows.borrow()
@@ -339,12 +346,15 @@ impl App {
 
     fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
         let was_pending = std::mem::replace(&mut self.sampling_pending, false);
-        let structural =
-            sample.snapshot.differs_beyond_live(&self.snapshot) || sample.process != self.process;
+        let structural = sample.snapshot.differs_beyond_live(&self.snapshot)
+            || sample.storage != self.storage
+            || sample.process != self.process;
         let live_changed = sample.snapshot != self.snapshot;
+        let storage_changed = sample.storage != self.storage;
         self.snapshot = sample.snapshot;
+        self.storage = sample.storage;
         self.process = sample.process;
-        if live_changed {
+        if live_changed || storage_changed {
             self.rows_dirty.set(true);
         }
         was_pending || structural || (live_changed && live_visible(self))
@@ -423,6 +433,7 @@ pub fn run() -> i32 {
     let info = system::detect();
     let logical_processors = info.logical_processors;
     let first_snapshot = Snapshot::default();
+    let first_storage = StorageSnapshot::default();
     let profile_token = profile
         .as_ref()
         .map_or(0, elevation::UserProfile::impersonation_handle);
@@ -440,6 +451,7 @@ pub fn run() -> i32 {
     let app = Box::new(App {
         info,
         snapshot: first_snapshot,
+        storage: first_storage,
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
         sampling_pending: true,
@@ -762,6 +774,8 @@ fn sample_on_worker(
     mut sample: impl FnMut() -> Snapshot,
 ) {
     let mut meter = ProcessMeter::new(logical_processors);
+    let mut storage_snapshot = StorageSnapshot::default();
+    let mut next_storage_refresh = Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
             thread::park();
@@ -770,9 +784,16 @@ fn sample_on_worker(
             continue;
         }
         let snapshot = sample();
+        if Instant::now() >= next_storage_refresh {
+            storage_snapshot = storage::read();
+            next_storage_refresh = Instant::now() + STORAGE_REFRESH_INTERVAL;
+        }
         let process = meter.read();
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(Sample { snapshot, process });
+        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Sample {
+            snapshot,
+            storage: storage_snapshot.clone(),
+            process,
+        });
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
         let seconds = shared.interval_secs.load(Ordering::Relaxed);
@@ -2774,7 +2795,6 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
         ),
     );
-
     let row_height = s(26);
     let fans = &app.snapshot.fans;
     let mut row = board.start(
@@ -2929,6 +2949,13 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             row_top += row_height;
         }
     }
+    board.rows(
+        Card::Storage,
+        &rows.storage,
+        Some(
+            "Missing values mean unsupported or failed queries, not zero or a healthy drive. Endurance used is an estimate, not a universal health score, and can exceed 100%. Storage is refreshed every five minutes while the window is active; a query may wake an idle drive.",
+        ),
+    );
 
     let mut live_span = (i32::MAX, i32::MIN);
     for (card, rows, note) in [

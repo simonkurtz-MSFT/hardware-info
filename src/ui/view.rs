@@ -7,6 +7,7 @@ use hardware_info::report::{
     PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, cpu_rows, gpu_rows,
     mainboard_rows, memory_rows, npu_rows, system_rows,
 };
+use hardware_info::storage::StorageSnapshot;
 
 /// Formatted dashboard content, refreshed when live readings or units change.
 pub(crate) struct DashboardRows {
@@ -19,6 +20,7 @@ pub(crate) struct DashboardRows {
     pub(crate) graphics: Vec<Row>,
     pub(crate) neural: Vec<Row>,
     pub(crate) power: Vec<Row>,
+    pub(crate) storage: Vec<Row>,
 }
 
 impl DashboardRows {
@@ -36,6 +38,7 @@ impl DashboardRows {
                 system.remove(index);
                 PLACEHOLDER_NOTE
             });
+        let storage = storage_rows(&StorageSnapshot::default(), unit, &numbers);
         let mut rows = Self {
             numbers,
             system,
@@ -46,6 +49,7 @@ impl DashboardRows {
             graphics: Vec::new(),
             neural: Vec::new(),
             power: Vec::new(),
+            storage,
         };
         rows.update_live(info, snapshot, unit);
         rows
@@ -75,6 +79,120 @@ impl DashboardRows {
                 }));
         }
     }
+
+    pub(crate) fn update_storage(&mut self, snapshot: &StorageSnapshot, unit: TemperatureUnit) {
+        self.storage = storage_rows(snapshot, unit, &self.numbers);
+    }
+}
+
+fn storage_temperature(
+    celsius: Option<i16>,
+    unit: TemperatureUnit,
+    numbers: &NumberFormat,
+) -> String {
+    celsius
+        .map(|value| format_temperature(Some(f64::from(value)), unit, numbers))
+        .unwrap_or_else(|| "unavailable".to_string())
+}
+
+fn storage_rows(
+    snapshot: &StorageSnapshot,
+    unit: TemperatureUnit,
+    numbers: &NumberFormat,
+) -> Vec<Row> {
+    use hardware_info::storage::StorageAvailability as Availability;
+
+    if snapshot.availability == Availability::Pending {
+        return vec![Row::missing("Storage", "Collecting storage readings...")];
+    }
+    if snapshot.devices.is_empty() {
+        let value = match snapshot.availability {
+            Availability::NoDevices => "No storage devices detected",
+            Availability::Partial => "Some storage devices could not be enumerated",
+            _ => "Storage information unavailable",
+        };
+        return vec![Row::missing("Storage", value)];
+    }
+
+    let mut rows = Vec::new();
+    if snapshot.availability == Availability::Partial {
+        rows.push(Row::missing(
+            "Inventory",
+            "Some storage devices could not be read",
+        ));
+    }
+    for device in &snapshot.devices {
+        rows.push(Row::found("Drive", device.label.as_str()));
+        if !device.handle_opened {
+            rows.push(Row::missing("Access", "Read-only access unavailable"));
+        } else if !device.has_readings() {
+            rows.push(Row::missing(
+                "Readings",
+                "Unavailable (unsupported or query failed)",
+            ));
+        }
+
+        match device.capacity_bytes {
+            Some(bytes) => rows.push(Row::found(
+                "Capacity",
+                format!(
+                    "{} GiB",
+                    numbers.fixed(bytes as f64 / (1024.0 * 1024.0 * 1024.0), 1)
+                ),
+            )),
+            None => rows.push(Row::missing("Capacity", "unavailable")),
+        }
+        rows.push(Row {
+            label: "Drive temperature",
+            value: storage_temperature(device.device_temperature_celsius, unit, numbers),
+            missing: device.device_temperature_celsius.is_none(),
+        });
+        rows.push(Row {
+            label: "Controller temperature",
+            value: storage_temperature(device.controller_temperature_celsius, unit, numbers),
+            missing: device.controller_temperature_celsius.is_none(),
+        });
+
+        let Some(health) = device.nvme_health else {
+            rows.push(Row::missing(
+                "NVMe health",
+                "Unavailable (unsupported or query failed)",
+            ));
+            continue;
+        };
+        let warning = if health.critical_warning == 0 {
+            format!("0x{:02X} (no warning flags set)", health.critical_warning)
+        } else {
+            format!("0x{:02X} (warning flags set)", health.critical_warning)
+        };
+        rows.push(Row::found("Critical warnings", warning));
+        rows.push(Row {
+            label: "NVMe temperature",
+            value: storage_temperature(health.temperature_celsius, unit, numbers),
+            missing: health.temperature_celsius.is_none(),
+        });
+        rows.push(match health.available_spare_percent {
+            Some(value) => Row::found("Available spare", format!("{}%", numbers.integer(value))),
+            None => Row::missing("Available spare", "unavailable"),
+        });
+        rows.push(match health.available_spare_threshold_percent {
+            Some(value) => Row::found("Spare threshold", format!("{}%", numbers.integer(value))),
+            None => Row::missing("Spare threshold", "unavailable"),
+        });
+        rows.push(Row::found(
+            "Endurance used",
+            format!("{}% estimate", numbers.integer(health.percentage_used)),
+        ));
+        rows.push(match health.media_errors {
+            Some(value) => Row::found("Media errors", numbers.integer(value)),
+            None => Row::missing("Media errors", "unavailable"),
+        });
+        rows.push(match health.power_on_hours {
+            Some(value) => Row::found("Power-on hours", numbers.integer(value)),
+            None => Row::missing("Power-on hours", "unavailable"),
+        });
+    }
+    rows
 }
 
 /// A rectangle in screen pixels.
@@ -162,7 +280,12 @@ impl Columns {
 
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
-            Card::System | Card::Mainboard | Card::Power | Card::Temperatures | Card::Fans => false,
+            Card::System
+            | Card::Mainboard
+            | Card::Power
+            | Card::Storage
+            | Card::Temperatures
+            | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
@@ -188,6 +311,7 @@ impl Columns {
 pub enum Card {
     System,
     Power,
+    Storage,
     Temperatures,
     Fans,
     Processor,
@@ -203,6 +327,7 @@ impl Card {
         match self {
             Self::System => "System",
             Self::Power => "Power & Battery",
+            Self::Storage => "Storage",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
             Self::Processor => hardware_info::report::CPU_HEADING,
