@@ -39,12 +39,12 @@ identifiers cannot have leading zeroes. Each core component must also fit the Wi
 Cargo version records. The workflow reuses CI for that commit, builds both architectures, checks executable architecture and version metadata, and smoke-tests the unpacked x64 CLI. The ARM64 archive
 is inspected but not run. Pull request CI does not build distributable release executables, and a merge to `main` does not start CI or release packaging. Tests can still compile test executables.
 
-The assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `hardware-info-cli.exe`,
+The assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `Hardware Info CLI.exe`,
 `LICENSE`, `README.md`, `docs/privacy.md`, and `docs/sensors.md`. Verify the downloaded archives against the checksums before use. The release notes are copied from the version's reviewed changelog
 section.
 
-The window executable has an embedded thermometer icon. Explorer shows its `.exe` extension when file-name extensions are enabled; a desktop shortcut can be named `Hardware Info` regardless of that
-setting. Cargo source builds retain the `hardware-info.exe` filename.
+Both executables have the embedded thermometer icon. Explorer shows `.exe` extensions when file-name extensions are enabled. A desktop shortcut can be named `Hardware Info` regardless of that setting.
+The release archives name the terminal executable `Hardware Info CLI.exe`. Cargo source builds retain the `hardware-info.exe` and `hardware-info-cli.exe` filenames.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and downloads the assets for byte verification, and publishes only after all gates succeed. Builds use read-only
 permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication. The workflow explicitly opts out of setting GitHub's Latest

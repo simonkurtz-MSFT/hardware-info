@@ -24,19 +24,20 @@ foreach ($arch in @(
     $stage = Join-Path $env:RUNNER_TEMP "package-$($arch.Name)"
     New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force | Out-Null
     Copy-Item (Join-Path $build 'hardware-info.exe') (Join-Path $stage 'Hardware Info.exe')
-    Copy-Item (Join-Path $build 'hardware-info-cli.exe'), LICENSE, README.md $stage
+    Copy-Item (Join-Path $build 'hardware-info-cli.exe') (Join-Path $stage 'Hardware Info CLI.exe')
+    Copy-Item LICENSE, README.md $stage
     Copy-Item docs\privacy.md, docs\sensors.md (Join-Path $stage 'docs')
     $archive = Join-Path $output "hardware-info-$version-windows-$($arch.Name).zip"
     Compress-Archive -Path "$stage\*" -DestinationPath $archive
 
     $unpacked = Join-Path $env:RUNNER_TEMP "smoke-$($arch.Name)"
     Expand-Archive -Path $archive -DestinationPath $unpacked
-    foreach ($file in @('Hardware Info.exe', 'hardware-info-cli.exe', 'LICENSE', 'README.md', 'docs\privacy.md', 'docs\sensors.md')) {
+    foreach ($file in @('Hardware Info.exe', 'Hardware Info CLI.exe', 'LICENSE', 'README.md', 'docs\privacy.md', 'docs\sensors.md')) {
         if (-not (Test-Path -LiteralPath (Join-Path $unpacked $file) -PathType Leaf)) {
             throw "Package is missing $file"
         }
     }
-    foreach ($exe in @('Hardware Info.exe', 'hardware-info-cli.exe')) {
+    foreach ($exe in @('Hardware Info.exe', 'Hardware Info CLI.exe')) {
         $stream = [System.IO.File]::OpenRead((Join-Path $unpacked $exe))
         try {
             $reader = [System.IO.BinaryReader]::new($stream)
@@ -52,16 +53,20 @@ foreach ($arch in @(
         }
         $info = (Get-Item (Join-Path $unpacked $exe)).VersionInfo
         $description = if ($exe -eq 'Hardware Info.exe') { 'Hardware Info' } else { 'Hardware Info CLI' }
+        $originalFilename = if ($exe -eq 'Hardware Info.exe') { 'hardware-info.exe' } else { 'Hardware Info CLI.exe' }
         if ($info.FileVersion -cne $version -or $info.ProductVersion -cne $version -or
-            $info.ProductName -cne 'Hardware Info' -or $info.FileDescription -cne $description) {
+            $info.ProductName -cne 'Hardware Info' -or $info.FileDescription -cne $description -or
+            $info.OriginalFilename -cne $originalFilename) {
             throw "Executable version metadata does not match the tag: $exe"
         }
     }
-    if ([ReleaseIconInspection]::ExtractIconExW((Join-Path $unpacked 'Hardware Info.exe'), -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
-        throw 'Packaged window executable is missing its icon resource'
+    foreach ($exe in @('Hardware Info.exe', 'Hardware Info CLI.exe')) {
+        if ([ReleaseIconInspection]::ExtractIconExW((Join-Path $unpacked $exe), -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+            throw "Packaged executable is missing its icon resource: $exe"
+        }
     }
     if ($arch.Name -eq 'x64') {
-        $help = & (Join-Path $unpacked 'hardware-info-cli.exe') --help
+        $help = & (Join-Path $unpacked 'Hardware Info CLI.exe') --help
         if (($help -join "`n") -notmatch 'Usage: hardware-info-cli') {
             throw 'Packaged x64 CLI smoke test failed'
         }
