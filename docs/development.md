@@ -70,8 +70,9 @@ cargo build --release --locked --target aarch64-pc-windows-msvc
 
 The release build commands above are local validation; GitHub runs them only as part of release packaging.
 
-The window's executable icon is generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames Cargo's
-`hardware-info.exe` to `Hardware Info.exe`; this does not change the Cargo target or CLI filename. The icon encoding has fixed inputs and therefore no invalid-input test category. The private
+Both executable icons are generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames
+Cargo's `hardware-info.exe` to `Hardware Info.exe` and `hardware-info-cli.exe` to `Hardware Info CLI.exe`; this does not change the Cargo targets. The icon encoding has fixed
+inputs and therefore no invalid-input test category. The private
 best-practices `docs/guides/iconography.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` informed this reuse of the existing maintained artwork; no reference asset was copied.
 
 Coverage prerequisites on Windows x64 are Rust 1.91.0 from `rust-toolchain.toml`, the separately pinned `nightly-2026-12-20` compiler with `llvm-tools-preview`, and `cargo-llvm-cov` 0.9.4. Install the
