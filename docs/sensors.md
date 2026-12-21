@@ -1,37 +1,24 @@
 # Sensors and limitations
 
-What Hardware Info reads, what it deliberately does not, and why some values show
-as "n/a".
+What Hardware Info reads, what it deliberately does not, and why some values show as "n/a".
 
 ## Temperatures
 
-**Source:** the Windows `Thermal Zone Information` performance counters, queried
-with the PDH API on the local machine. The app asks for
-`\Thermal Zone Information(*)\High Precision Temperature` (tenths of a kelvin) and
-falls back to `\Temperature` (whole kelvin) on versions without it. Neither needs
-administrator rights or a driver.
+**Source:** the Windows `Thermal Zone Information` performance counters, queried with the PDH API on the local machine. The app asks for `\Thermal Zone Information(*)\High Precision Temperature`
+(tenths of a kelvin) and falls back to `\Temperature` (whole kelvin) on versions without it. Neither needs administrator rights or a driver.
 
-**What a "zone" is:** an ACPI thermal zone defined by your firmware, with a name
-such as `\_SB.TZ01`. Windows does not say which component a zone measures, so the
-window shows the short name (`TZ01`) and `--json` includes the full path. Zones
-often correspond to places like the CPU package, skin, battery or charger, but the
-mapping is vendor-specific.
+**What a "zone" is:** an ACPI thermal zone defined by your firmware, with a name such as `\_SB.TZ01`. Windows does not say which component a zone measures, so the window shows the short name (`TZ01`)
+and `--json` includes the full path. Zones often correspond to places like the CPU package, skin, battery or charger, but the mapping is vendor-specific.
 
-**"Hottest"** is the highest valid zone, shown as one line in the terminal text and
-in `--json`. It is a useful overall indicator, but it is **not guaranteed to be
-the CPU die temperature**. The window does not show it.
+**"Hottest"** is the highest valid zone, shown as one line in the terminal text and in `--json`. It is a useful overall indicator, but it is **not guaranteed to be the CPU die temperature**. The
+window does not show it.
 
 ### Grouping by System, CPU, GPU and NPU
 
-The window and both terminal formats list zones in groups, and `--json` gives
-each zone a `group` of `system`, `cpu`, `gpu` or `npu`. A group with no zones is
-left out rather than shown empty.
+The window and both terminal formats list zones in groups, and `--json` gives each zone a `group` of `system`, `cpu`, `gpu` or `npu`. A group with no zones is left out rather than shown empty.
 
-Windows does not say which component a thermal zone measures. The GPU driver
-interface in `gdi32.dll` returned no usable temperature on the hardware tried.
-Other Windows or vendor interfaces may expose additional readings, but they
-are not used here. The app assigns a
-zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
+Windows does not say which component a thermal zone measures. The GPU driver interface in `gdi32.dll` returned no usable temperature on the hardware tried. Other Windows or vendor interfaces may
+expose additional readings, but they are not used here. The app assigns a zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 
 | Group  | A zone is placed here when its name, or the name of a parent scope, contains                      |
 | ------ | ------------------------------------------------------------------------------------------------- |
@@ -40,68 +27,44 @@ zone to CPU, GPU or NPU **only when the firmware's own name for it says so**:
 | CPU    | `cpu`                                                                                             |
 | System | anything else: board, skin, battery, charger and every zone with an anonymous name such as `TZ01` |
 
-Each path segment is checked from the zone's own name outward, so
-`\_SB.PCI0.GFX0.TZ01` is a GPU zone because it sits under `GFX0`. The app never
-guesses from a sensor's position or value, and a group with no identified sensor
-is left out instead of borrowing a reading. When CPU, GPU or NPU is left out, a
-short note explains that Windows does not say what a zone measures.
+Each path segment is checked from the zone's own name outward, so `\_SB.PCI0.GFX0.TZ01` is a GPU zone because it sits under `GFX0`. The app never guesses from a sensor's position or value, and a group
+with no identified sensor is left out instead of borrowing a reading. When CPU, GPU or NPU is left out, a short note explains that Windows does not say what a zone measures.
 
-**Expect System to hold most zones.** Firmware often gives zones anonymous names
-such as `TZ01`, and those all land in System, so the CPU, GPU and NPU groups are
-left out. The name-based assignment is unit-tested, but it has not been observed
-on hardware whose firmware names its zones. Treat a CPU, GPU or NPU zone as the
-firmware's label, not a guarantee, and the System group as "not attributed", not
-"not the CPU".
+**Expect System to hold most zones.** Firmware often gives zones anonymous names such as `TZ01`, and those all land in System, so the CPU, GPU and NPU groups are left out. The name-based assignment is
+unit-tested, but it has not been observed on hardware whose firmware names its zones. Treat a CPU, GPU or NPU zone as the firmware's label, not a guarantee, and the System group as "not attributed",
+not "not the CPU".
 
-**"n/a"** appears when a reading is not a plausible temperature: zero, or outside
--20 to 150 °C. Firmware commonly reports 0 K or a fixed placeholder (for example
--40 °C) for sensors that are absent or inactive. The app shows these as unavailable
-rather than printing a misleading number.
+**"n/a"** appears when a reading is not a plausible temperature: zero, or outside -20 to 150 °C. Firmware commonly reports 0 K or a fixed placeholder (for example -40 °C) for sensors that are absent
+or inactive. The app shows these as unavailable rather than printing a misleading number.
 
 ## Fan speed
 
-**Source:** each standard ACPI fan device (hardware ID `PNP0C0B`, interface class
-`GUID_DEVICE_FAN`). The app opens it read-only and evaluates the ACPI `_FST` (fan
-status) method through `IOCTL_ACPI_EVAL_METHOD`, which returns `{Revision,
-Control, Speed}`. Speed `0xFFFFFFFF` means "unknown" and is shown as "n/a".
+**Source:** each standard ACPI fan device (hardware ID `PNP0C0B`, interface class `GUID_DEVICE_FAN`). The app opens it read-only and evaluates the ACPI `_FST` (fan status) method through
+`IOCTL_ACPI_EVAL_METHOD`, which returns `{Revision, Control, Speed}`. Speed `0xFFFFFFFF` means "unknown" and is shown as "n/a".
 
-A fan device may be present even when the request fails, returns no bytes or
-contains no usable RPM. The app never converts a control setting to a speed.
+A fan device may be present even when the request fails, returns no bytes or contains no usable RPM. The app never converts a control setting to a speed.
 
 ### Surface Serial Hub
 
-If **none** of the ACPI fans has a speed, the app looks for one installed
-Microsoft Surface Serial Hub (`ACPI\MSHW0084`). A standard user sees a note
-that running as Administrator **may** reveal fan speed. Without confirmed
-elevation, the app never opens the hub. No hub means no elevation suggestion.
+If **none** of the ACPI fans has a speed, the app looks for one installed Microsoft Surface Serial Hub (`ACPI\MSHW0084`). A standard user sees a note that running as Administrator **may** reveal fan
+speed. Without confirmed elevation, the app never opens the hub. No hub means no elevation suggestion.
 
-An elevated process tries a read-only handle. It asks the Surface System
-Aggregator Module (SAM) for the fan count, then reads the tachometer for each
-reported fan (one or two supported). A zero count triggers no RPM requests.
-The `Fan 1` and `Fan 2` rows replace unreadable ACPI rows;
-there is no reliable mapping between the two numbering schemes. A failed or
-unsupported query leaves the speed unavailable. Hover over the blue **i** beside
-**Fans** in the window for the reason, elevation hint or firmware caveat.
-The terminal prints these notes inline and includes them in JSON `warnings`.
-A transport failure or timeout disables further hub requests until restart.
+An elevated process tries a read-only handle. It asks the Surface System Aggregator Module (SAM) for the fan count, then reads the tachometer for each reported fan (one or two supported). A zero count
+triggers no RPM requests. The `Fan 1` and `Fan 2` rows replace unreadable ACPI rows; there is no reliable mapping between the two numbering schemes. A failed or unsupported query leaves the speed
+unavailable. Hover over the blue **i** beside **Fans** in the window for the reason, elevation hint or firmware caveat. The terminal prints these notes inline and includes them in JSON `warnings`. A
+transport failure or timeout disables further hub requests until restart.
 
-**These are firmware-reported RPM, not guaranteed instantaneous speed.**
-The firmware can smooth or cache a reading; zero is not proof of a stopped
-fan. The app never substitutes a requested speed, cooling profile or PWM
-percentage. Malformed replies and RPM above 30,000 are unavailable, not zero.
+**These are firmware-reported RPM, not guaranteed instantaneous speed.** The firmware can smooth or cache a reading; zero is not proof of a stopped fan. The app never substitutes a requested speed,
+cooling profile or PWM percentage. Malformed replies and RPM above 30,000 are unavailable, not zero.
 
-This is an undocumented Windows interface. The driver may reject read-only
-access, and support varies by model and firmware. The protocol references are
+This is an undocumented Windows interface. The driver may reject read-only access, and support varies by model and firmware. The protocol references are
 [Surface Toolbox](https://github.com/mkroshana/surface-toolbox/blob/8d2c61e04809223d2f92c78e03b8e44196e674cc/README.md#L61-L85),
-[Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md)
-and the [Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html).
-None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation)
-for the access restrictions.
+[Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md) and the
+[Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation) for the access restrictions.
 
 ## Device, CPU, GPU and NPU names
 
-These are read once at startup and are informational; none needs administrator
-rights or a driver.
+These are read once at startup and are informational; none needs administrator rights or a driver.
 
 | Item                  | Source                                                                                                      | Notes                                                                                                                                      |
 | --------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -110,74 +73,43 @@ rights or a driver.
 | GPU                   | Present devices of the Windows `Display` setup class, via `setupapi.dll`                                    | One line per adapter. The virtual "Remote Display Adapter" that Windows adds to remote desktop sessions is hidden because it is not a GPU. |
 | NPU                   | Present devices of the Windows `ComputeAccelerator` setup class, via `setupapi.dll`                         | Windows lists neural processing units here once their driver is installed.                                                                 |
 
-**Make and model are only as good as the firmware.** Some manufacturers, and many
-pre-release or white-box machines, leave template text such as
-`To be filled by O.E.M.` or `System Product Name` in these fields. When the
-manufacturer or model looks like that, the app still shows what the firmware said
-and adds a note that it is a placeholder; it never substitutes a guess. If a field
-is empty the device shows "not reported by firmware". Some makers (for example
-Lenovo) store the marketing name in `SystemFamily` rather than the model, so the
-family is appended in parentheses when it adds information.
+**Make and model are only as good as the firmware.** Some manufacturers, and many pre-release or white-box machines, leave template text such as `To be filled by O.E.M.` or `System Product Name` in
+these fields. When the manufacturer or model looks like that, the app still shows what the firmware said and adds a note that it is a placeholder; it never substitutes a guess. If a field is empty the
+device shows "not reported by firmware". Some makers (for example Lenovo) store the marketing name in `SystemFamily` rather than the model, so the family is appended in parentheses when it adds
+information.
 
-**"not detected"** means Windows does not list that kind of device. For an NPU this
-can mean the machine has none, or that its driver is not installed, or that the
-vendor registers it under a different device class. No name is inferred from the
-CPU model.
+**"not detected"** means Windows does not list that kind of device. For an NPU this can mean the machine has none, or that its driver is not installed, or that the vendor registers it under a
+different device class. No name is inferred from the CPU model.
 
-GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and
-multi-GPU machines have not been observed.
+GPU and NPU names are shown as Windows lists them. Other vendors' NPUs and multi-GPU machines have not been observed.
 
 ### Graphics and neural-processing details
 
-**GPU source:** present devices in the Windows `Display` setup class. The
-window and terminal add the device description, manufacturer, driver provider
-and driver version that Windows stores for each adapter, when available. Names
-and details are read within the same present-device enumeration. SetupAPI
-supplies the friendly name, description and manufacturer; only `ProviderName`
-and `DriverVersion` are read from the device's driver key. No device instance
-ID or other machine-part identifier is read.
+**GPU source:** present devices in the Windows `Display` setup class. The window and terminal add the device description, manufacturer, driver provider and driver version that Windows stores for each
+adapter, when available. Names and details are read within the same present-device enumeration. SetupAPI supplies the friendly name, description and manufacturer; only `ProviderName` and
+`DriverVersion` are read from the device's driver key. No device instance ID or other machine-part identifier is read.
 
-**NPU source:** present devices in the Windows `ComputeAccelerator` setup
-class. Windows calls this a compute accelerator, not every member is known to
-be a neural processing unit. The app shows the name, manufacturer and driver
-version and provider only when Windows reports them. It does not infer TOPS or capabilities
-from a marketing name or CPU model.
+**NPU source:** present devices in the Windows `ComputeAccelerator` setup class. Windows calls this a compute accelerator, not every member is known to be a neural processing unit. The app shows the
+name, manufacturer and driver version and provider only when Windows reports them. It does not infer TOPS or capabilities from a marketing name or CPU model.
 
-These setup properties do not include live clocks, fan speed, power,
-utilization or memory usage. Windows provides GPU performance counters and
-[DXGI memory information](https://learn.microsoft.com/windows-hardware/drivers/display/retrieving-graphics-memory-numbers)
-on supported systems. Their per-adapter use needs further privacy review: DXGI
-adds a DLL outside the current allowlist and its descriptor includes adapter
-identifiers. The app does not use either source to infer NPU activity or
-per-device results. Other GPU/NPU clocks and sensors can depend on vendor
-interfaces and drivers; availability varies by hardware and Windows version.
+These setup properties do not include live clocks, fan speed, power, utilization or memory usage. Windows provides GPU performance counters and
+[DXGI memory information](https://learn.microsoft.com/windows-hardware/drivers/display/retrieving-graphics-memory-numbers) on supported systems. Their per-adapter use needs further privacy review:
+DXGI adds a DLL outside the current allowlist and its descriptor includes adapter identifiers. The app does not use either source to infer NPU activity or per-device results. Other GPU/NPU clocks and
+sensors can depend on vendor interfaces and drivers; availability varies by hardware and Windows version.
 
-The cards and terminal show clock, utilization, memory and power as unavailable
-from supported sources and fan speed as not attributable. The separately
-sampled firmware-name-grouped zones are shown under the relevant card too, but
-**are not guaranteed GPU/NPU temperatures or mapped to an individual device**.
-Generic zones and system fans are never substituted. When no adapter or
-accelerator is listed, the app says `not detected`; unavailable driver versions
-are marked unavailable. Multiple adapters are listed in Windows enumeration
-order. Multi-GPU systems, NPU vendors, named zones, and the new card layout have
-not been verified on all hardware or on ARM64.
+The cards and terminal show clock, utilization, memory and power as unavailable from supported sources and fan speed as not attributable. The separately sampled firmware-name-grouped zones are shown
+under the relevant card too, but **are not guaranteed GPU/NPU temperatures or mapped to an individual device**. Generic zones and system fans are never substituted. When no adapter or accelerator is
+listed, the app says `not detected`; unavailable driver versions are marked unavailable. Multiple adapters are listed in Windows enumeration order. Multi-GPU systems, NPU vendors, named zones, and the
+new card layout have not been verified on all hardware or on ARM64.
 
-The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and
-`npuDetails` arrays have one object per enumerated device, with `name`,
-`description`, `manufacturer`, `driverProvider` and `driverVersion`; missing
-optional values are `null`. Firmware zones remain in the separate `temperatures`
-array and are not linked to an individual device.
+The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and `npuDetails` arrays have one object per enumerated device, with `name`, `description`, `manufacturer`, `driverProvider`
+and `driverVersion`; missing optional values are `null`. Firmware zones remain in the separate `temperatures` array and are not linked to an individual device.
 
 ## Processor, memory and mainboard details
 
-The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and
-the matching sections in the terminal text and `--json` (`processor`, `memory`,
-`mainboard`), show the kind of specification a system-information tool shows.
-None of it needs administrator rights or a driver. It is read once at startup,
-except the two rows marked live. A row whose value Windows or the firmware does
-not supply is left out, and so is a card with no rows. On the mainboard card a
-blank value or an unfilled factory template such as `Default string` counts as
-not supplied.
+The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and the matching sections in the terminal text and `--json` (`processor`, `memory`, `mainboard`), show the kind of
+specification a system-information tool shows. None of it needs administrator rights or a driver. It is read once at startup, except the two rows marked live. A row whose value Windows or the firmware
+does not supply is left out, and so is a card with no rows. On the mainboard card a blank value or an unfilled factory template such as `Default string` counts as not supplied.
 
 | Row                                                         | Source                                                                                                                                      | Notes                                                                                                                                                                                     |
 | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -192,72 +124,44 @@ not supplied.
 | In use (live)                                               | `GlobalMemoryStatusEx`                                                                                                                      | Of the memory available to Windows, which is a little less than what is installed. Rounded to 100 MB so that small changes do not force a redraw.                                         |
 | Maker, Model, Version, BIOS vendor, BIOS version, BIOS date | Registry `...\System\BIOS`: `BaseBoardManufacturer`, `BaseBoardProduct`, `BaseBoardVersion`, `BIOSVendor`, `BIOSVersion`, `BIOSReleaseDate` | Whatever the firmware stored.                                                                                                                                                             |
 
-**Core classes are inferred.** Windows reports only a relative efficiency class
-per core, higher meaning more performance-oriented. With two classes the app labels
-them "performance" and "efficiency", with three it adds "low-power", and with more
-it falls back to "class N". That is an interpretation of the numbers, not
-something Windows states; only the two-class case has been seen on hardware.
+**Core classes are inferred.** Windows reports only a relative efficiency class per core, higher meaning more performance-oriented. With two classes the app labels them "performance" and "efficiency",
+with three it adds "low-power", and with more it falls back to "class N". That is an interpretation of the numbers, not something Windows states; only the two-class case has been seen on hardware.
 
-**Speeds are in MT/s.** Memory is shown as transfers per second, the data rate
-the firmware reports, not the clock. For double-data-rate memory the clock is half
-that. "Rated" is the highest speed the module supports and the unlabeled value is
-what it is configured to run at; they are shown together only when they differ.
+**Speeds are in MT/s.** Memory is shown as transfers per second, the data rate the firmware reports, not the clock. For double-data-rate memory the clock is half that. "Rated" is the highest speed the
+module supports and the unlabeled value is what it is configured to run at; they are shown together only when they differ.
 
-**Identifying data is never read.** The firmware table that holds the memory and
-processor fields also holds serial numbers, asset tags and a unique ID. The reader
-takes a fixed list of descriptive fields by offset and ignores the rest, and tests
-fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read).
+**Identifying data is never read.** The firmware table that holds the memory and processor fields also holds serial numbers, asset tags and a unique ID. The reader takes a fixed list of descriptive
+fields by offset and ignores the rest, and tests fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read).
 
-**What this does not show**, compared with tools such as CPU-Z: core voltage and
-per-core clocks, the memory timings (CAS latency and so on), the SPD contents,
-graphics memory and benchmarks. Voltage and timings need a
-kernel driver or vendor library; per-core clocks and the others are simply not
-implemented. None of that is faked or estimated.
+**What this does not show**, compared with tools such as CPU-Z: core voltage and per-core clocks, the memory timings (CAS latency and so on), the SPD contents, graphics memory and benchmarks. Voltage
+and timings need a kernel driver or vendor library; per-core clocks and the others are simply not implemented. None of that is faked or estimated.
 
 ## Administrator elevation
 
-The window can run as Administrator: **Settings > Run as** (Administrator by
-default) asks Windows, through the UAC prompt, to restart the window elevated.
-Switching to Standard user also restarts immediately when needed. The current
-window remains available until its replacement is verified and ready; if restart
-fails or UAC is cancelled, the current window stays open. The "This app" card
-shows which rights it has. How that works and what it may do is on the
-[Privacy](privacy.md#administrator-elevation) page. The terminal tool never
-elevates itself.
+The window can run as Administrator: **Settings > Run as** (Administrator by default) asks Windows, through the UAC prompt, to restart the window elevated. Switching to Standard user also restarts
+immediately when needed. The current window remains available until its replacement is verified and ready; if restart fails or UAC is cancelled, the current window stays open. The "This app" card
+shows which rights it has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation) page. The terminal tool never elevates itself.
 
-An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub)
-when ACPI provides no fan speed. To try it in the window, select **Settings >
-Run as > Administrator** and approve UAC. For the CLI, start it from an
-elevated terminal. Elevation does not guarantee a reading.
+An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub) when ACPI provides no fan speed. To try it in the window, select **Settings > Run as > Administrator** and approve
+UAC. For the CLI, start it from an elevated terminal. Elevation does not guarantee a reading.
 
 ## Deliberately not used
 
-These could reveal more sensors but are excluded to protect privacy, security and
-simplicity:
+These could reveal more sensors but are excluded to protect privacy, security and simplicity:
 
-- **Kernel drivers** for embedded-controller or SuperIO access (for example
-  WinRing0 or PawnIO). They need administrator rights, must be signed, and have
-  been a source of privilege-escalation vulnerabilities.
-- **Third-party hardware libraries and DLLs** (for example the sensor libraries
-  of monitoring tools or a manufacturer's management library). Loading one means
-  running code that `tests/privacy.rs` cannot inspect, and the program does not
-  load libraries at run time. Even with administrator rights available, adding
-  one needs the owner's explicit approval of the specific library, how it would
-  be linked, and a note in [Privacy](privacy.md).
-- **Other vendor-specific WMI or private interfaces.** The Surface fan queries
-  above are the only exception. Other interfaces differ per manufacturer and
-  cannot be verified without that hardware.
+- **Kernel drivers** for embedded-controller or SuperIO access (for example WinRing0 or PawnIO). They need administrator rights, must be signed, and have been a source of privilege-escalation
+  vulnerabilities.
+- **Third-party hardware libraries and DLLs** (for example the sensor libraries of monitoring tools or a manufacturer's management library). Loading one means running code that `tests/privacy.rs`
+  cannot inspect, and the program does not load libraries at run time. Even with administrator rights available, adding one needs the owner's explicit approval of the specific library, how it would be
+  linked, and a note in [Privacy](privacy.md).
+- **Other vendor-specific WMI or private interfaces.** The Surface fan queries above are the only exception. Other interfaces differ per manufacturer and cannot be verified without that hardware.
 - **Anything over the network.** See [Privacy](privacy.md).
 
 ## Adding a sensor source
 
-1. Put units, parsing and labeling in a pure, unit-tested function (see
-   `src/lib/temperature.rs` and `src/lib/fan.rs`).
+1. Put units, parsing and labeling in a pure, unit-tested function (see `src/lib/temperature.rs` and `src/lib/fan.rs`).
 2. Keep the Windows API calls in a small `platform` module with `SAFETY` comments.
 3. Return the shared `model` types from `Sampler`.
-4. Confirm it adds no network access, process launching, dynamic loading or
-   driver. If it needs administrator rights, say so and show the value as
-   unavailable without them. If it imports a new DLL, `tests/privacy.rs` will fail
-   until the owner approves widening the allowlist and the change is documented in
-   [Privacy](privacy.md).
+4. Confirm it adds no network access, process launching, dynamic loading or driver. If it needs administrator rights, say so and show the value as unavailable without them. If it imports a new DLL,
+   `tests/privacy.rs` will fail until the owner approves widening the allowlist and the change is documented in [Privacy](privacy.md).
 5. Record the change in [CHANGELOG.md](../CHANGELOG.md).
