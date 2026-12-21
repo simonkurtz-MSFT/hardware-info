@@ -2,6 +2,14 @@ use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
 
+fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
+    DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
+}
+
+fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
+    super::format_temperature(celsius, unit, &NumberFormat::invariant())
+}
+
 fn fixture_system() -> SystemInfo {
     SystemInfo {
         device: DeviceInfo::default(),
@@ -32,7 +40,7 @@ fn dashboard_rows_refresh_live_values_and_temperature_units() {
         }],
         ..Snapshot::default()
     };
-    let mut rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(rows.cpu.iter().any(|row| row.value == "2400 MHz"));
     assert!(rows.graphics.iter().any(|row| row.value.contains("20.0")));
 
@@ -46,7 +54,7 @@ fn dashboard_rows_refresh_live_values_and_temperature_units() {
 fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
     let info = fixture_system();
     let mut snapshot = Snapshot::default();
-    let mut rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(
         rows.power
             .iter()
@@ -118,6 +126,49 @@ fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
     );
 }
 
+#[test]
+fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
+    let info = fixture_system();
+    let snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(1200),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Discharging,
+            rate_mw: Some(-1470),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(1200),
+        }],
+        ..Snapshot::default()
+    };
+    let de = NumberFormat::new(".", ",", "3;0").unwrap();
+    let rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius, de);
+    for (label, value) in [
+        ("Design", "50.000 mWh"),
+        ("Full charge", "40.000 mWh"),
+        ("Cycles", "1.200"),
+        ("", "-1,47 W battery rate"),
+        ("", "Estimated: 1.200 min remaining"),
+    ] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == value)
+        );
+    }
+    assert!(rows.cpu.iter().any(|row| row.value == "2.400 MHz"));
+    assert_eq!(
+        super::format_temperature(Some(54.7), TemperatureUnit::Celsius, &rows.numbers),
+        "54,7 \u{b0}C"
+    );
+}
+
 // Negative tests: a missing adapter must not acquire a temperature card row.
 #[test]
 fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
@@ -131,7 +182,7 @@ fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
         }],
         ..Snapshot::default()
     };
-    let rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(!rows.graphics.iter().any(|row| row.value.contains("20.0")));
     assert!(!rows.cpu.iter().any(|row| row.label == "Current clock"));
 }
@@ -140,7 +191,7 @@ fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
 fn dashboard_distinguishes_unavailable_inventory_from_confirmed_empty() {
     let info = fixture_system();
     let mut snapshot = Snapshot::default();
-    let mut rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(
         rows.power
             .iter()

@@ -51,7 +51,17 @@ fn run(json: bool) -> ExitCode {
     let text = if json {
         render::render_json(&info, &snapshot, hardware_info::VERSION)
     } else {
-        render::render_text(&info, &snapshot, hardware_info::VERSION)
+        let numbers = match hardware_info::win::user_number_format() {
+            Ok(numbers) => numbers,
+            Err(error) => {
+                eprintln!(
+                    "Warning: regional number settings are unavailable (Windows error {error}); \
+                     numbers will be displayed without grouping."
+                );
+                hardware_info::number_format::NumberFormat::invariant()
+            }
+        };
+        render::render_text(&info, &snapshot, hardware_info::VERSION, &numbers)
     };
     println!("{}", text.trim_end());
     ExitCode::SUCCESS

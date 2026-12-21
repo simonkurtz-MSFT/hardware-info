@@ -1,9 +1,14 @@
 //! Small FFI helpers shared by the Windows-specific modules.
 #![allow(unsafe_code)]
 
-use std::ptr::null_mut;
+use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_INVALID_DATA, ERROR_SUCCESS, GetLastError, HANDLE,
+};
+use windows_sys::Win32::Globalization::{
+    GetLocaleInfoEx, LOCALE_SDECIMAL, LOCALE_SGROUPING, LOCALE_STHOUSAND,
+};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
@@ -11,6 +16,37 @@ use windows_sys::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+use crate::number_format::NumberFormat;
+
+/// Reads the calling thread's current user's number-format preferences.
+///
+/// Returns the Windows error code if a preference is unavailable or invalid.
+/// The UI calls this while impersonating its interactive user's profile.
+pub fn user_number_format() -> Result<NumberFormat, u32> {
+    load_number_format(locale_string)
+}
+
+fn load_number_format(
+    mut read: impl FnMut(u32) -> Result<String, u32>,
+) -> Result<NumberFormat, u32> {
+    let thousands = read(LOCALE_STHOUSAND)?;
+    let decimal = read(LOCALE_SDECIMAL)?;
+    let grouping = read(LOCALE_SGROUPING)?;
+    NumberFormat::new(&thousands, &decimal, &grouping).ok_or(ERROR_INVALID_DATA)
+}
+
+fn locale_string(kind: u32) -> Result<String, u32> {
+    let mut buffer = [0u16; 128];
+    // SAFETY: null selects the calling user's locale; buffer is writable for
+    // 128 UTF-16 units and the supported kinds return NUL-terminated strings.
+    let length = unsafe { GetLocaleInfoEx(null(), kind, buffer.as_mut_ptr(), buffer.len() as i32) };
+    if length == 0 {
+        // SAFETY: reads the error from the immediately preceding failed call.
+        return Err(unsafe { GetLastError() });
+    }
+    String::from_utf16(&buffer[..length as usize - 1]).map_err(|_| ERROR_INVALID_DATA)
+}
 
 /// Whether this process has an elevated token, or `None` if Windows cannot say.
 pub fn is_elevated() -> Option<bool> {

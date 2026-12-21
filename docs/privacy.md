@@ -57,6 +57,7 @@ The current build provides the following guarantees:
 | Device enumeration of ACPI fan devices (`setupapi.dll`) and a read-only `_FST` status call                                                                  | Fan speed                                                                                   |
 | Installed Microsoft Surface Serial Hub, read-only when elevated and ACPI provides no RPM                                                                    | Fan count and firmware-reported tachometer RPM                                              |
 | `GetNativeSystemInfo`, `GetActiveProcessorCount`                                                                                                            | Architecture and processor count                                                            |
+| `GetLocaleInfoEx` (`kernel32.dll`): number grouping, thousands separator and decimal separator only                                                         | Localized window and terminal text; JSON remains locale-independent                         |
 | `GetProcessTimes` and `K32GetProcessMemoryInfo` on the program's own process handle (`kernel32.dll`)                                                        | The "This app" card: this program's CPU and memory use.                                     |
 | `OpenProcessToken` and `GetTokenInformation` on this process (`advapi32.dll`)                                                                               | Its privilege state and whether the Surface fan reader may open the hub.                    |
 | `GetShellWindow`, `GetWindowThreadProcessId`, and query-only `OpenProcess` (`user32.dll`, `kernel32.dll`)                                                   | Locate the interactive shell process to obtain its token when starting as Standard user.    |
@@ -84,6 +85,10 @@ program wants. The rules:
   values it reads are the ones named above and nothing else.
 - **No new code paths off the machine.** Nothing here adds a crate, an imported DLL, a process or a file. The new readers use `kernel32`, `advapi32` and `pdh`, which were already on the import
   allowlist.
+
+The owner approved the `Win32_Globalization` feature and `GetLocaleInfoEx` for local number formatting. Only the three number-format fields above are read; no locale name or user identity is
+requested. The window reads them under the interactive user's existing impersonation scope. `tests/privacy.rs` confines the call and its requested fields. This adds no crate, DLL, network access or
+persistence.
 
 ## Administrator elevation
 

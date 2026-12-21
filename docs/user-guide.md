@@ -14,6 +14,9 @@ the initial window sizing.
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
 
+Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid
+number preferences, the window reports the error and displays ungrouped numbers with a decimal point.
+
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
 
@@ -29,6 +32,8 @@ cargo run --release --locked --bin hardware-info-cli
 ```
 
 Add `--json` for a single-line JSON document or `--help` for usage. The release executables are self-contained and can be copied outside the repository.
+Terminal text follows the current user's Windows regional number settings; JSON numbers remain locale-independent. If settings cannot be read, text mode warns on standard error and uses ungrouped
+numbers with a decimal point.
 
 The CLI prints the same supported sensor and system data as the window except for the process meter. It does not request elevation automatically; run an elevated terminal if an existing sensor source
 requires it.

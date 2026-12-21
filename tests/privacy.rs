@@ -108,6 +108,30 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
+// Regional formatting reads only separators and digit-grouping preferences;
+// it must not retrieve a locale name, user identity, or other profile data.
+#[test]
+fn regional_number_preferences_are_confined_to_three_fields() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        let code = code_only(&read(&file));
+        if is_file_named(&file, "win.rs") {
+            assert!(code.contains("use windows_sys::Win32::Globalization::{"));
+            assert_eq!(code.matches("GetLocaleInfoEx(").count(), 1);
+            assert!(code.contains("GetLocaleInfoEx(null(), kind,"));
+            assert!(code.contains("load_number_format(locale_string)"));
+            assert_eq!(code.matches("read(LOCALE_").count(), 3);
+            for kind in ["LOCALE_STHOUSAND", "LOCALE_SDECIMAL", "LOCALE_SGROUPING"] {
+                assert!(code.contains(&format!("read({kind})")));
+            }
+        } else {
+            assert!(!code.contains("Win32::Globalization"), "{}", file.display());
+            assert!(!code.contains("GetLocaleInfoEx("), "{}", file.display());
+        }
+    }
+}
+
 /// The source file that may start this program in either privilege mode.
 const ELEVATION_FILE: &str = "elevation.rs";
 const SHELL_EXECUTE: &str = "ShellExecute";

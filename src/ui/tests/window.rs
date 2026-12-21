@@ -8,6 +8,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
 };
 
+fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
+    DashboardRows::new(
+        info,
+        snapshot,
+        unit,
+        hardware_info::number_format::NumberFormat::invariant(),
+    )
+}
+
 fn dashboard() -> App {
     let info = SystemInfo {
         device: DeviceInfo {
@@ -26,7 +35,7 @@ fn dashboard() -> App {
         hardware: Default::default(),
     };
     let snapshot = Snapshot::default();
-    let rows = DashboardRows::new(&info, &snapshot, Settings::default().unit);
+    let rows = fixture_rows(&info, &snapshot, Settings::default().unit);
     App {
         info,
         snapshot,
@@ -98,11 +107,7 @@ fn measure_synthetic_dashboard_repaints() {
     app.info.hardware.board.model = Some("Fixture board".into());
     app.info.gpus.push("Fixture display adapter".into());
     app.info.npus.push("Fixture compute adapter".into());
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     app.rebuild_resources();
     let dc = Canvas::new();
     let client = RECT {
@@ -167,11 +172,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         warnings: vec!["Some fixture readings are unavailable.".into()],
         ..Snapshot::default()
     };
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     app.rebuild_resources();
     app.bar_hot = Some(BarMenu::Settings);
     let dc = Canvas::new();
@@ -1554,11 +1555,7 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
     let mut app = dashboard();
     app.sampling_pending = true;
     app.info.gpus.push("Fixture adapter".into());
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     let window = HiddenWindow::new(app);
     let app = app_from_window(window.0).unwrap();
     let snapshot = Snapshot {

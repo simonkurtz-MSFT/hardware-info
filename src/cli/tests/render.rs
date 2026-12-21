@@ -7,6 +7,14 @@ use hardware_info::model::{
 use hardware_info::smbios::MemoryModule;
 use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
 
+fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
+    super::render_text(info, snapshot, version, &NumberFormat::invariant())
+}
+
+fn format_celsius(value: Option<f64>) -> String {
+    super::format_celsius(value, &NumberFormat::invariant())
+}
+
 fn info() -> SystemInfo {
     SystemInfo {
         device: DeviceInfo::from_firmware(Some("Contoso"), Some("Laptop 7"), None),
@@ -137,6 +145,37 @@ fn battery_details_have_separate_labels_and_values_in_text() {
                 .any(|line| line.trim_start().starts_with(label) && line.ends_with(value))
         );
     }
+}
+
+#[test]
+fn text_uses_regional_separators_but_json_keeps_numeric_values() {
+    let snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(1200),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Discharging,
+            rate_mw: Some(-1470),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(1200),
+        }],
+        ..Snapshot::default()
+    };
+    let de = NumberFormat::new(".", ",", "3;0").unwrap();
+    let text = super::render_text(&info(), &snapshot, "test", &de);
+    assert!(text.contains("50.000 mWh"));
+    assert!(text.contains("2.400 MHz"));
+    assert!(text.contains("-1,47 W battery rate"));
+    let json = render_json(&info(), &snapshot, "test");
+    assert!(json.contains("\"designMwh\":50000"));
+    assert!(json.contains("\"rateMw\":-1470"));
+    assert!(!json.contains("50.000"));
 }
 
 // Negative tests

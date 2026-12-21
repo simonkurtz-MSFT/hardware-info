@@ -423,7 +423,20 @@ pub fn run() -> i32 {
     let info = system::detect();
     let logical_processors = info.logical_processors;
     let first_snapshot = Snapshot::default();
-    let rows = DashboardRows::new(&info, &first_snapshot, settings.unit);
+    let profile_token = profile
+        .as_ref()
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    let numbers = match settings_store::load_number_format(profile_token) {
+        Ok(numbers) => numbers,
+        Err(error) => {
+            show_startup_error(&format!(
+                "Hardware Info could not read regional number settings (Windows error {error}). \
+                 Numbers will be displayed without grouping."
+            ));
+            hardware_info::number_format::NumberFormat::invariant()
+        }
+    };
+    let rows = DashboardRows::new(&info, &first_snapshot, settings.unit, numbers);
     let app = Box::new(App {
         info,
         snapshot: first_snapshot,
@@ -2810,7 +2823,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         painter.text(
             resources.body,
             color,
-            &format_rpm(fan.rpm),
+            &format_rpm(fan.rpm, &rows.numbers),
             &mut value,
             SINGLE_LINE,
         );
@@ -2909,7 +2922,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             painter.text(
                 resources.body,
                 value_color,
-                &format_temperature(temperature.celsius, app.settings.unit),
+                &format_temperature(temperature.celsius, app.settings.unit, &rows.numbers),
                 &mut rect,
                 SINGLE_LINE | DT_RIGHT,
             );
@@ -2950,7 +2963,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     app.live_span.set(live_span);
     board.rows(
         Card::App,
-        &process_rows(app.process.as_ref(), app.elevated),
+        &process_rows(app.process.as_ref(), app.elevated, &rows.numbers),
         app.process.is_some().then_some(MEMORY_NOTE),
     );
     let mut y = board.columns.bottom();
