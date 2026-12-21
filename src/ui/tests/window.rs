@@ -1,4 +1,5 @@
 use super::*;
+use crate::display::{Display, Inventory as DisplayInventory, Orientation};
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{
@@ -38,6 +39,7 @@ fn dashboard() -> App {
     let rows = fixture_rows(&info, &snapshot, Settings::default().unit);
     App {
         info,
+        displays: DisplayInventory::default(),
         snapshot,
         storage: StorageSnapshot::default(),
         dxcore: dxcore::Snapshot::default(),
@@ -80,6 +82,29 @@ fn dashboard() -> App {
         release_check_pending: false,
         release_last_checked: None,
     }
+}
+
+// Positive tests
+#[test]
+fn display_configuration_changes_refresh_the_dashboard_rows() {
+    let mut app = dashboard();
+    let inventory = DisplayInventory::available(vec![Display {
+        label: "Display 1".into(),
+        resolution: Some((2560, 1440)),
+        refresh_rate: Some((144, 1)),
+        orientation: Some(Orientation::Landscape),
+        connection: Some("DisplayPort"),
+    }]);
+
+    assert!(app.update_displays(inventory.clone()));
+    assert!(
+        app.rows
+            .borrow()
+            .displays
+            .iter()
+            .any(|row| row.value == "2560 x 1440")
+    );
+    assert!(!app.update_displays(inventory));
 }
 
 struct Canvas(HDC);
@@ -184,7 +209,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
             ..RECT::default()
         };
         let mut hints = Hints::default();
-        hints.open = Some(Card::Fans);
+        hints.open = Some(Card::Power);
         let height = draw(dc.0, client, &app, &mut hints);
         assert_eq!(height, measure_content(&app, width));
         let span = app.live_span.get();

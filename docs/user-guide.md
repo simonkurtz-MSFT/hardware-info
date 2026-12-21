@@ -2,8 +2,11 @@
 
 ## Window
 
-The window displays a System card, optional Mainboard and BIOS details, Power & Battery, Storage,
-Fans, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+The window displays a System card, active Displays and their reported desktop resolution, refresh rate, orientation and connection type, optional Mainboard and BIOS details, Power & Battery, Fans,
+Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+
+The Displays card is read-only and updates when Windows reports a display configuration change. Unsupported or unavailable values are shown as unavailable; if Windows denies or cannot perform the
+query, the card shows the Windows error code. Display details are local and are not saved.
 
 Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.

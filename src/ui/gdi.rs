@@ -54,7 +54,7 @@ pub fn pen(color: COLORREF) -> HPEN {
     unsafe { CreatePen(PS_SOLID, 1, color) }
 }
 
-/// The eight small icons are created with the other DPI-dependent resources,
+/// The dashboard card icons are created with the other DPI-dependent resources,
 /// never while painting or sampling.
 pub struct DashboardIcons {
     cards: [HICON; glyph::CARDS.len()],

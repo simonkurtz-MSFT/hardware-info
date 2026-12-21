@@ -5,6 +5,7 @@
 // unit tests still run) would otherwise warn about being unused.
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod display;
 mod dxcore;
 mod glyph;
 mod icon;

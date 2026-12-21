@@ -108,6 +108,47 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
+#[test]
+fn display_configuration_feature_and_apis_are_confined_to_the_window() {
+    let manifest = read(&manifest_dir().join("Cargo.toml"));
+    assert!(manifest.contains("\"Win32_Devices_Display\""));
+
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let window = manifest_dir().join("src").join("ui").join("window.rs");
+    let mut violations = Vec::new();
+    for file in files {
+        let code = code_only(&read(&file));
+        for token in [
+            "GetDisplayConfigBufferSizes(",
+            "QueryDisplayConfig(",
+            "DisplayConfigGetDeviceInfo(",
+            "DisplayConfigSetDeviceInfo(",
+            "SetDisplayConfig(",
+        ] {
+            if code.contains(token) && file != window {
+                violations.push(format!("{} uses `{token}`", file.display()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "display configuration APIs must remain confined to the window: {violations:#?}"
+    );
+
+    let code = code_only(&read(&window));
+    assert_eq!(code.matches("GetDisplayConfigBufferSizes(").count(), 1);
+    assert_eq!(code.matches("QueryDisplayConfig(").count(), 1);
+    assert_eq!(code.matches("DisplayConfigGetDeviceInfo(").count(), 1);
+    assert!(!code.contains("DisplayConfigSetDeviceInfo("));
+    assert!(!code.contains("SetDisplayConfig("));
+    assert!(code.contains("DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME"));
+    assert!(!code.contains("DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME"));
+    assert!(!code.contains("DISPLAYCONFIG_TARGET_DEVICE_NAME"));
+    assert!(!code.contains("monitorDevicePath"));
+    assert!(!code.contains("monitorFriendlyDeviceName"));
+}
+
 // Regional formatting reads only separators and digit-grouping preferences;
 // it must not retrieve a locale name, user identity, or other profile data.
 #[test]

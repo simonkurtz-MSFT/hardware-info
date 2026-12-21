@@ -388,16 +388,19 @@ fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
 }
 
 #[test]
-fn mainboard_follows_system_before_other_left_column_cards() {
+fn displays_and_mainboard_follow_system_before_other_left_column_cards() {
     for width in [400, 900] {
         let mut columns = Columns::new(width, 10, |v| v);
         let system = columns.place(Card::System, 100);
+        let displays = columns.place(Card::Displays, 140);
         let mainboard = columns.place(Card::Mainboard, 80);
         let storage = columns.place(Card::Storage, 70);
         let fans = columns.place(Card::Fans, 60);
         let cpu = columns.place(Card::Processor, 100);
+        assert_eq!(displays.left, system.left);
+        assert_eq!(displays.top, system.bottom + 12);
         assert_eq!(mainboard.left, system.left);
-        assert_eq!(mainboard.top, system.bottom + 12);
+        assert_eq!(mainboard.top, displays.bottom + 12);
         assert_eq!(storage.top, mainboard.bottom + 12);
         assert_eq!(fans.top, storage.bottom + 12);
         if width == 900 {
