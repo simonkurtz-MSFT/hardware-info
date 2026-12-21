@@ -49,8 +49,8 @@ setting. Cargo source builds retain the `hardware-info.exe` filename.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and downloads the assets for byte verification, and publishes only after all gates succeed. Builds use read-only
 permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication. The workflow explicitly opts out of setting GitHub's Latest
-designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Release titles are exactly `v<version>`, without the product name. Any Latest change
-requires a separate deliberate decision.
+designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Release titles are exactly `v<version>`, without the product name.
+Any Latest change requires a separate deliberate decision.
 
 ## Failure and retry
 
