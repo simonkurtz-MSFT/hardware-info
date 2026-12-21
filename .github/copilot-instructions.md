@@ -65,6 +65,9 @@ claim a command or result was tested when it was only documented.
 - Review documentation for correctness as part of implementation and code
   review. `cargo doc --locked --no-deps` with Rustdoc warnings denied is the
   objective link/check gate; it does not replace human assessment of usefulness.
+- Keep Markdown prose and headings at or below 200 characters per line.
+  Markdownlint exempts tables and fenced code blocks and tolerates lines
+  containing links; wrap other long prose where readability permits.
 
 ## Privacy is a hard requirement
 

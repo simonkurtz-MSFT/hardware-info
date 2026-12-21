@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Markdown lint enforces a 200-character line limit for prose and headings,
+  while exempting tables, fenced code blocks and lines containing links.
 - Release archives name the window executable `Hardware Info.exe` and embed
   the thermometer icon so Explorer can display it before the app is launched.
 - Clarified the Copilot engineering priorities for security, privacy,

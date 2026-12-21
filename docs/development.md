@@ -74,6 +74,8 @@ Its ARM64 job cross-lints but does not run tests because a hosted ARM64 Windows
 runner is unavailable. Tests may compile test executables; GitHub builds
 distributable release executables only in the tag-triggered release packaging
 job.
+Markdown lint limits prose and headings to 200 characters per line; tables,
+fenced code blocks and lines containing links are exempt.
 
 ```powershell
 cargo fmt --all -- --check
