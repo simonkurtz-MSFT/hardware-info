@@ -60,6 +60,10 @@ unused_must_use = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+lossy_float_literal = "deny"
 
 [profile.release]
 opt-level = "s"

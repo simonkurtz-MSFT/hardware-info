@@ -94,7 +94,7 @@ jobs:
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "The Rust coverage artifact could not be uploaded."
 
   # Hosted ARM64 Windows runners are not available to private repositories, so
-  # this job cross-lints for ARM64 but cannot execute the result.
+  # this job cross-lints all ARM64 targets but cannot execute the result.
   # Run `cargo test` on real ARM64 hardware before a release.
   windows-arm64-build:
     name: Windows ARM64 (cross-lint)
@@ -105,4 +105,4 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - run: cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
+      - run: cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc -- -D warnings

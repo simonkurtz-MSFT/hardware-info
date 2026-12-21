@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Centralized additional focused Rust lint rules and expanded ARM64 CI cross-linting to test targets.
 - The CLI release executable is named `Hardware Info CLI.exe` and embeds the same thermometer icon as the window executable.
 - Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
 - Published GitHub release titles use only `v` followed by the version.
