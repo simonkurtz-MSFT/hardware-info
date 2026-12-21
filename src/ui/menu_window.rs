@@ -35,10 +35,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
     GetClientRect, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, PostMessageW,
-    RegisterClassExW, SW_SHOWNOACTIVATE, SendMessageW, SetWindowLongPtrW, ShowWindow, WM_APP,
-    WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+    RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_APP, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY,
+    WM_ERASEBKGND, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_NCCREATE,
+    WM_NCDESTROY, WM_PAINT, WM_RBUTTONDOWN, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 
 use hardware_info::win::wide;
@@ -334,6 +335,49 @@ pub fn close(popup: HWND) {
     }
 }
 
+/// Replaces a live popup's rows and refits it while retaining the selected command.
+/// Returns false if the popup is gone or Windows cannot resize it.
+pub fn update(popup: HWND, anchor: (i32, i32), entries: Vec<Entry>, width: i32) -> bool {
+    let Some(current) = menu_from_window(popup) else {
+        return false;
+    };
+    let selected = current.hot.and_then(|row| current.entries[row].id());
+    let (x, y, replacement) = prepare(
+        current.owner,
+        anchor,
+        entries,
+        width,
+        current.colors,
+        current.dpi,
+        false,
+    );
+    current.hot =
+        selected.and_then(|id| replacement.entries.iter().position(|e| e.id() == Some(id)));
+    current.entries = replacement.entries;
+    current.tops = replacement.tops;
+    current.width = replacement.width;
+    current.height = replacement.height;
+    let (width, height) = (current.width, current.height);
+    // SAFETY: the popup is owned by this thread, and the state borrow ends
+    // before SetWindowPos can dispatch messages to the popup.
+    let resized = unsafe {
+        SetWindowPos(
+            popup,
+            null_mut(),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    } != 0;
+    if !resized {
+        return false;
+    }
+    invalidate(popup);
+    true
+}
+
 /// Forwards a key press from the owner: Up, Down, Home, End move the highlight,
 /// Enter or Space chooses it and Escape closes the drop-down.
 pub fn send_key(popup: HWND, key: u16) {
@@ -566,7 +610,9 @@ unsafe extern "system" fn menu_proc(
             unsafe { SendMessageW(owner, WM_MENU_HOVER, index, hwnd as LPARAM) };
         }
         Next::Choose { owner, id } => {
-            close(hwnd);
+            if id != menu::ID_CHECK_RELEASE {
+                close(hwnd);
+            }
             // SAFETY: posting to a window that may already be gone is harmless.
             unsafe { PostMessageW(owner, WM_COMMAND, id as WPARAM, 0) };
         }
@@ -736,4 +782,4 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
 mod tests;
 
 #[cfg(test)]
-pub(super) use tests::open_hidden;
+pub(super) use tests::{entries as test_entries, open_hidden};

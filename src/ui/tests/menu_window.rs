@@ -92,6 +92,65 @@ pub(crate) fn open_hidden(
     create(x, y, menu)
 }
 
+pub(crate) fn entries(popup: HWND) -> Vec<Entry> {
+    menu_from_window(popup).unwrap().entries.clone()
+}
+
+// Positive and negative: manual checks keep the popup open for both input
+// methods; other commands and Escape retain their usual dismissal behavior.
+#[test]
+fn release_check_keeps_popup_open_for_mouse_and_keyboard() {
+    let owner = HiddenWindow::owner();
+    for keyboard in [false, true] {
+        let about = popup(&owner, menu::about_entries(), keyboard);
+        let row = about
+            .menu()
+            .entries
+            .iter()
+            .position(|entry| entry.id() == Some(menu::ID_CHECK_RELEASE))
+            .unwrap();
+        if keyboard {
+            send_key(about.0, VK_RETURN);
+        } else {
+            let position = ((about.menu().tops[row] as LPARAM + 1) << 16) | 40;
+            about.send(WM_MOUSEMOVE, position);
+            about.send(WM_LBUTTONDOWN, position);
+            about.send(WM_LBUTTONUP, position);
+        }
+        assert_eq!(
+            owner.take_message(WM_COMMAND).unwrap().wParam,
+            menu::ID_CHECK_RELEASE as WPARAM
+        );
+        assert!(owner.take_message(WM_MENU_CLOSED).is_none());
+        assert!(update(
+            about.0,
+            (10, 36),
+            menu::about_entries_with_status(
+                &crate::release_check::ReleaseStatus::Newer {
+                    tag: "v2.0.0".to_string(),
+                    published_at: None,
+                },
+                None,
+            ),
+            350,
+        ));
+        assert_eq!(
+            about.menu().hot.and_then(|i| about.menu().entries[i].id()),
+            Some(menu::ID_CHECK_RELEASE)
+        );
+        assert!(
+            about
+                .menu()
+                .entries
+                .iter()
+                .any(|entry| entry.id() == Some(menu::ID_OPEN_RELEASE))
+        );
+        send_key(about.0, VK_ESCAPE);
+        assert!(owner.take_message(WM_MENU_CLOSED).is_some());
+    }
+    assert!(!update(null_mut(), (10, 36), Vec::new(), 350));
+}
+
 // Positive and negative: the real popup procedure paints both menus and posts
 // choices to a hidden owner, which never dispatches them to settings or the browser.
 #[test]
