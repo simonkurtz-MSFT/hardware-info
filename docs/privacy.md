@@ -218,7 +218,7 @@ Adding an entry to any allowlist is a privacy decision that requires the owner's
 With the window running:
 
 ```powershell
-$p = Get-Process hardware-info
+$p = Get-Process "Hardware Info"
 Get-NetTCPConnection -OwningProcess $p.Id -ErrorAction SilentlyContinue   # expect nothing
 Get-NetUDPEndpoint   -OwningProcess $p.Id -ErrorAction SilentlyContinue   # expect nothing
 ```
