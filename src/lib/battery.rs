@@ -124,7 +124,7 @@ mod platform {
     };
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS,
-        ERROR_NO_SUCH_DEVICE, GetLastError, INVALID_HANDLE_VALUE,
+        ERROR_NO_SUCH_DEVICE, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Power::{
@@ -187,6 +187,57 @@ mod platform {
         Present(Battery, bool),
     }
 
+    pub(super) enum EnumerationStep {
+        End,
+        Failed,
+        InvalidInterface,
+        Path(Vec<u16>),
+    }
+
+    pub(super) fn collect_ports(
+        mut next: impl FnMut(u32) -> EnumerationStep,
+        mut read_port: impl FnMut(&[u16]) -> Port,
+    ) -> BatterySnapshot {
+        let mut batteries = Vec::new();
+        let mut incomplete = false;
+        let mut index = 0u32;
+        loop {
+            match next(index) {
+                EnumerationStep::End => break,
+                EnumerationStep::Failed => {
+                    incomplete = true;
+                    break;
+                }
+                EnumerationStep::InvalidInterface => incomplete = true,
+                EnumerationStep::Path(path) => match read_port(&path) {
+                    Port::Empty => {}
+                    Port::Present(mut battery, partial) => {
+                        battery.label = format!("Battery {}", batteries.len() + 1);
+                        batteries.push(battery);
+                        incomplete |= partial;
+                    }
+                    Port::Unavailable => incomplete = true,
+                },
+            }
+            let Some(next_index) = index.checked_add(1) else {
+                incomplete = true;
+                break;
+            };
+            index = next_index;
+        }
+        let availability = match (batteries.is_empty(), incomplete) {
+            (true, true) => BatteryAvailability::Unavailable,
+            (true, false) => BatteryAvailability::NoBattery,
+            (false, true) => BatteryAvailability::Partial,
+            (false, false) => BatteryAvailability::Available,
+        };
+        BatterySnapshot {
+            batteries,
+            availability,
+            charger_watts: None,
+        }
+    }
+
     pub(super) fn read_port_with(control: &mut Control<'_>) -> Port {
         let tag: u32 = match query(control, Query::Tag, &0u32) {
             Ok(0) | Err(ERROR_FILE_NOT_FOUND) => return Port::Empty,
@@ -218,46 +269,60 @@ mod platform {
         )
     }
 
-    fn read_port(path: &[u16]) -> Port {
+    pub(super) fn read_port_with_open(
+        path: &[u16],
+        open: impl FnOnce(&[u16], u32) -> HANDLE,
+        mut control: impl FnMut(HANDLE, Query, *const c_void, u32, *mut c_void, u32) -> Result<u32, u32>,
+    ) -> Port {
         if path.last() != Some(&0) {
             return Port::Unavailable;
         }
-        let handle = crate::fan::open_read_only(path, 0);
+        let handle = open(path, 0);
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return Port::Unavailable;
         }
-        let mut control = |kind: Query,
-                           input: *const c_void,
-                           input_len: u32,
-                           output: *mut c_void,
-                           output_len: u32| {
-            let mut returned = 0;
-            // SAFETY: query supplies live, properly aligned input and output buffers
-            // with their exact sizes; the read-only handle remains open until the
-            // synchronous call completes. Query permits only the three read IOCTLs.
-            if unsafe {
-                DeviceIoControl(
-                    handle,
-                    kind.code(),
-                    input,
-                    input_len,
-                    output,
-                    output_len,
-                    &mut returned,
-                    null_mut(),
-                )
-            } == 0
-            {
-                // SAFETY: GetLastError has no preconditions and is read immediately.
-                Err(unsafe { GetLastError() })
-            } else {
-                Ok(returned)
-            }
+        let mut query_control = |kind: Query,
+                                 input: *const c_void,
+                                 input_len: u32,
+                                 output: *mut c_void,
+                                 output_len: u32| {
+            control(handle, kind, input, input_len, output, output_len)
         };
-        let result = read_port_with(&mut control);
+        let result = read_port_with(&mut query_control);
         // SAFETY: handle was successfully opened above and is closed exactly once.
         unsafe { CloseHandle(handle) };
         result
+    }
+
+    fn read_port(path: &[u16]) -> Port {
+        read_port_with_open(
+            path,
+            crate::fan::open_read_only,
+            |handle, kind, input, input_len, output, output_len| {
+                let mut returned = 0;
+                // SAFETY: query supplies live, properly aligned input and output buffers
+                // with their exact sizes; the read-only handle remains open until the
+                // synchronous call completes. Query permits only the three read IOCTLs.
+                if unsafe {
+                    DeviceIoControl(
+                        handle,
+                        kind.code(),
+                        input,
+                        input_len,
+                        output,
+                        output_len,
+                        &mut returned,
+                        null_mut(),
+                    )
+                } == 0
+                {
+                    // SAFETY: GetLastError has no preconditions and is read immediately.
+                    Err(unsafe { GetLastError() })
+                } else {
+                    Ok(returned)
+                }
+            },
+        )
     }
 
     pub(super) fn terminated_path(path: &[u16]) -> Option<Vec<u16>> {
@@ -334,51 +399,40 @@ mod platform {
         if set == -1 {
             return BatterySnapshot::default();
         }
-        let mut batteries = Vec::new();
-        let mut incomplete = false;
-        let mut index = 0u32;
-        loop {
-            let mut interface = SP_DEVICE_INTERFACE_DATA {
-                cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
-                ..Default::default()
-            };
-            // SAFETY: set is live and interface has the required size.
-            if unsafe {
-                SetupDiEnumDeviceInterfaces(set, null(), &BATTERY_INTERFACE, index, &mut interface)
-            } == 0
-            {
-                // SAFETY: GetLastError is read immediately after the failing call.
-                incomplete |= unsafe { GetLastError() } != ERROR_NO_MORE_ITEMS;
-                break;
-            }
-            match interface_path(set, &interface).map(|path| read_port(&path)) {
-                Some(Port::Empty) => {}
-                Some(Port::Present(mut battery, partial)) => {
-                    battery.label = format!("Battery {}", batteries.len() + 1);
-                    batteries.push(battery);
-                    incomplete |= partial;
+        let snapshot = collect_ports(
+            |index| {
+                let mut interface = SP_DEVICE_INTERFACE_DATA {
+                    cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                    ..Default::default()
+                };
+                // SAFETY: set is live and interface has the required size.
+                if unsafe {
+                    SetupDiEnumDeviceInterfaces(
+                        set,
+                        null(),
+                        &BATTERY_INTERFACE,
+                        index,
+                        &mut interface,
+                    )
+                } == 0
+                {
+                    // SAFETY: GetLastError is read immediately after the failing call.
+                    return if unsafe { GetLastError() } == ERROR_NO_MORE_ITEMS {
+                        EnumerationStep::End
+                    } else {
+                        EnumerationStep::Failed
+                    };
                 }
-                Some(Port::Unavailable) | None => incomplete = true,
-            }
-            let Some(next) = index.checked_add(1) else {
-                incomplete = true;
-                break;
-            };
-            index = next;
-        }
+                match interface_path(set, &interface) {
+                    Some(path) => EnumerationStep::Path(path),
+                    None => EnumerationStep::InvalidInterface,
+                }
+            },
+            read_port,
+        );
         // SAFETY: set was successfully created and is destroyed exactly once.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
-        let availability = match (batteries.is_empty(), incomplete) {
-            (true, true) => BatteryAvailability::Unavailable,
-            (true, false) => BatteryAvailability::NoBattery,
-            (false, true) => BatteryAvailability::Partial,
-            (false, false) => BatteryAvailability::Available,
-        };
-        BatterySnapshot {
-            batteries,
-            availability,
-            charger_watts: None,
-        }
+        snapshot
     }
 }
 

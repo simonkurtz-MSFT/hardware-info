@@ -1,11 +1,16 @@
 #![allow(unsafe_code)]
 
-use super::platform::{Port, Query, read_port_with, terminated_path};
+use super::platform::{
+    EnumerationStep, Port, Query, collect_ports, read_port_with, read_port_with_open,
+    terminated_path,
+};
 use super::*;
 use std::ffi::c_void;
+use std::fs::File;
 use std::mem::size_of;
+use std::os::windows::io::IntoRawHandle;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE,
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Power::{
     BATTERY_QUERY_INFORMATION, BATTERY_WAIT_STATUS, BatteryInformation,
@@ -26,6 +31,22 @@ fn status(flags: u32, capacity: u32, rate: i32) -> BATTERY_STATUS {
         Capacity: capacity,
         Voltage: u32::MAX,
         Rate: rate,
+    }
+}
+
+fn fixture_battery() -> Battery {
+    Battery {
+        label: String::new(),
+        charge_percent: Some(50),
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: BatteryPowerState::Unknown,
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes: None,
     }
 }
 
@@ -51,6 +72,30 @@ fn charging_and_discharging_use_individual_capacities_and_signed_rates() {
         Some(&status(BATTERY_POWER_ON_LINE, 45_000, 0)),
     );
     assert_eq!(charged.power_state, BatteryPowerState::Charged);
+}
+
+#[test]
+fn time_estimates_include_only_the_supported_minute_and_week_range() {
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(99), Some(100), Some(60)),
+        Some(1)
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(100), Some(100), Some(60)),
+        None
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(0), Some(10_080), Some(60)),
+        Some(10_080)
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(0), Some(10_081), Some(60)),
+        None
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Discharging, Some(1), None, Some(-60)),
+        Some(1)
+    );
 }
 
 #[test]
@@ -128,6 +173,30 @@ fn battery_request_buffers_follow_the_windows_contract() {
 }
 
 #[test]
+fn battery_inventory_skips_empty_ports_and_labels_confirmed_batteries_in_order() {
+    let snapshot = collect_ports(
+        |index| match index {
+            0 => EnumerationStep::Path(vec![1, 0]),
+            1 => EnumerationStep::Path(vec![2, 0]),
+            _ => EnumerationStep::End,
+        },
+        |path| {
+            if path[0] == 1 {
+                Port::Empty
+            } else {
+                Port::Present(fixture_battery(), false)
+            }
+        },
+    );
+
+    assert_eq!(snapshot.availability, BatteryAvailability::Available);
+    assert_eq!(snapshot.batteries.len(), 1);
+    assert_eq!(snapshot.batteries[0].label, "Battery 1");
+    assert_eq!(snapshot.batteries[0].charge_percent, Some(50));
+    assert_eq!(snapshot.charger_watts, None);
+}
+
+#[test]
 fn device_path_preserves_the_terminator_for_the_windows_open_call() {
     assert_eq!(terminated_path(&[65, 66, 0, 67]), Some(vec![65, 66, 0]));
 }
@@ -153,6 +222,137 @@ fn empty_denied_stale_and_truncated_responses_are_distinct() {
         }
     };
     assert!(matches!(read_port_with(&mut stale), Port::Unavailable));
+}
+
+// Negative tests
+#[test]
+fn invalid_capacity_sentinels_do_not_become_measurements() {
+    let info = BATTERY_INFORMATION {
+        DesignedCapacity: 0,
+        FullChargedCapacity: u32::MAX,
+        CycleCount: u32::MAX,
+        ..Default::default()
+    };
+    let status = status(BATTERY_POWER_ON_LINE, u32::MAX, i32::MIN);
+    let battery = battery_from_readings(Some(&info), Some(&status));
+
+    assert_eq!(battery.design_mwh, None);
+    assert_eq!(battery.full_mwh, None);
+    assert_eq!(battery.remaining_mwh, None);
+    assert_eq!(battery.charge_percent, None);
+    assert_eq!(battery.cycle_count, None);
+    assert_eq!(battery.rate_mw, None);
+    assert_eq!(battery.power_state, BatteryPowerState::Unknown);
+    assert_eq!(battery.estimated_minutes, None);
+}
+
+#[test]
+fn zero_tag_is_empty_and_failed_information_keeps_the_current_status() {
+    let mut no_battery =
+        |kind: Query, _: *const c_void, _: u32, output: *mut c_void, output_len: u32| {
+            assert_eq!(kind, Query::Tag);
+            // SAFETY: the tag query supplies a writable u32 output of the checked size.
+            unsafe { output.cast::<u32>().write(0) };
+            Ok(output_len)
+        };
+    assert!(matches!(read_port_with(&mut no_battery), Port::Empty));
+
+    let mut partial =
+        |kind: Query, _: *const c_void, _: u32, output: *mut c_void, output_len: u32| match kind {
+            Query::Tag => {
+                // SAFETY: the tag query supplies a writable u32 output of the checked size.
+                unsafe { output.cast::<u32>().write(77) };
+                Ok(output_len)
+            }
+            Query::Information => Err(ERROR_ACCESS_DENIED),
+            Query::Status => {
+                // SAFETY: the status query supplies a writable BATTERY_STATUS output of the checked size.
+                unsafe {
+                    output.cast::<BATTERY_STATUS>().write(status(
+                        BATTERY_DISCHARGING,
+                        30_000,
+                        -10_000,
+                    ))
+                };
+                Ok(output_len)
+            }
+        };
+    let Port::Present(battery, incomplete) = read_port_with(&mut partial) else {
+        panic!("a failed static query must preserve a valid current status")
+    };
+    assert!(incomplete);
+    assert_eq!(battery.power_state, BatteryPowerState::Discharging);
+    assert_eq!(battery.charge_percent, None);
+    assert_eq!(battery.rate_mw, None);
+}
+
+#[test]
+fn failed_or_invalid_enumeration_preserves_partial_battery_results() {
+    let snapshot = collect_ports(
+        |index| match index {
+            0 => EnumerationStep::InvalidInterface,
+            1 => EnumerationStep::Path(vec![1, 0]),
+            2 => EnumerationStep::Path(vec![2, 0]),
+            _ => EnumerationStep::Failed,
+        },
+        |path| {
+            if path[0] == 1 {
+                Port::Present(fixture_battery(), true)
+            } else {
+                Port::Unavailable
+            }
+        },
+    );
+
+    assert_eq!(snapshot.availability, BatteryAvailability::Partial);
+    assert_eq!(snapshot.batteries.len(), 1);
+    assert_eq!(snapshot.batteries[0].label, "Battery 1");
+}
+
+// Positive tests
+#[test]
+fn battery_port_open_and_ioctl_boundaries_use_mocked_handles() {
+    let path = [65, 0];
+    let mut calls = Vec::new();
+    let result = read_port_with_open(
+        &path,
+        |actual, flags| {
+            assert_eq!(actual, path);
+            assert_eq!(flags, 0);
+            File::open("NUL")
+                .expect("open the Windows null device")
+                .into_raw_handle()
+        },
+        |handle, kind, _, _, output, output_len| {
+            assert!(!handle.is_null());
+            calls.push(kind);
+            assert_eq!(kind, Query::Tag);
+            // SAFETY: the mocked tag query receives a writable u32 output buffer.
+            unsafe { output.cast::<u32>().write(0) };
+            Ok(output_len)
+        },
+    );
+    assert!(matches!(result, Port::Empty));
+    assert_eq!(calls, [Query::Tag]);
+}
+
+// Negative tests
+#[test]
+fn battery_port_open_rejects_unterminated_paths_and_failed_handles() {
+    let path = [65, 0];
+    let unterminated = read_port_with_open(
+        &[65],
+        |_, _| panic!("an unterminated path must not be opened"),
+        |_, _, _, _, _, _| panic!("an unopened port must not be queried"),
+    );
+    assert!(matches!(unterminated, Port::Unavailable));
+
+    let failed_open = read_port_with_open(
+        &path,
+        |_, _| INVALID_HANDLE_VALUE,
+        |_, _, _, _, _, _| panic!("a failed open must not be queried"),
+    );
+    assert!(matches!(failed_open, Port::Unavailable));
 }
 
 #[test]

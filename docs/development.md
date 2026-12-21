@@ -127,15 +127,37 @@ recovery outcomes are tested with deterministic fakes in `src/ui/tests/handoff.r
 ### Rust coverage scope and rollout
 
 The eligible production universe is every `.rs` file recursively under `src/lib/`, `src/ui/` and `src/cli/`, except their `tests/` subdirectories. The reporter discovers that set from disk and
-requires a report entry for every file with executable code, including files with zero covered lines. The 33-file source universe currently includes 32 instrumented files; `src/lib/lib.rs` contains
+requires a report entry for every file with executable code, including files with zero covered lines. The 40-file source universe currently includes 39 instrumented files; `src/lib/lib.rs` contains
 only module declarations and a compile-time version constant, so LLVM has no executable records for it. The reporter marks that file as not instrumentable and fails if it later contains a function
 without a report entry. Rust unit-test modules under `src/*/tests/` and integration tests under `tests/` execute in the coverage run but are not part of production percentages. `build.rs` is excluded
 because it is build configuration, not shared-library, CLI or window production code. No generated or vendored Rust source is in the eligible set. Windows x64 coverage includes the platform-gated
 source compiled for that target; zero-coverage Win32 FFI files remain visible and are not excluded. Coverage is not native ARM64 runtime validation.
 
-The local Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and `nightly-2026-12-20` is 5,280/6,122 lines (86.25%), 585/659 functions (88.77%), and 771/1,104 branches (69.84%). The
-previous baseline before native UI tests was 49.84% lines and 36.56% branches. Hosted coverage differs because the runner does not have the same hardware. Line, function and branch coverage are
-informational, with no minimum required for a successful build. Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
+The historical whole-project Windows x64 baseline on 2026-12-20 with `cargo-llvm-cov` 0.9.4 and
+`nightly-2026-12-20` was 5,280/6,122 lines (86.25%), 585/659 functions (88.77%), and 771/1,104
+branches (69.84%). The previous baseline before native UI tests was 49.84% lines and 36.56%
+branches. Hosted coverage differs because the runner does not have the same hardware.
+
+Issue #81's local Windows x64 shared-library baseline, measured before its test changes on
+2026-12-21 with the same tool versions, was 2,114/2,343 lines (90.23%), 298/314 functions
+(94.90%), and 398/496 branches (80.24%). The initial changes reached 2,174/2,359 lines (92.16%),
+304/316 functions (96.20%), and 415/496 branches (83.67%). After adding deterministic mocks for
+hardware-facing boundaries, coverage is 2,260/2,431 lines (92.97%), 315/327 functions (96.33%),
+and 417/498 branches (83.73%). The line milestone is met; branch coverage remains 6.27 percentage
+points below the 90% goal. The report includes all 40 production files and does not exclude
+zero-coverage files. Tests mock battery enumeration results, device opens and IOCTL responses,
+storage opens and query results, and Surface hub overlapped I/O, including failures, timeouts,
+cancellation and malformed responses. They do not enumerate physical devices or communicate with
+sensor hardware; the native Windows API adapters and live device behavior remain unexercised.
+Line, function, and branch coverage are informational, with no minimum required for a successful
+build. Branch coverage uses LLVM's unstable option on the pinned nightly compiler.
+
+The least-covered library files at baseline were `storage.rs` at 141/222 lines (63.51%) and
+30/58 branches (51.72%), and `surface_fan.rs` at 104/165 lines (63.03%) and 19/28 branches
+(67.86%). After the initial changes, storage reached 198/238 lines (83.19%) and 43/58 branches
+(74.14%); Surface fan reached 106/165 lines (64.24%) and 19/28 branches (67.86%). With mocked
+hardware-facing boundaries, storage is 212/246 lines (86.18%) and 43/58 branches (74.14%);
+Surface fan is 144/193 lines (74.61%) and 20/28 branches (71.43%).
 
 The first milestone is at least 90% for both lines and branches in the shared Rust library (`src/lib/`). CI prints library line, function and branch totals separately from the same validated report.
 These totals exclude the UI, CLI and test files. The library milestone is an aspirational goal, not a gate. Prefer synthetic firmware and device responses for library tests so coverage does not depend
@@ -145,9 +167,13 @@ The default suite exercises native window and menu procedures in hidden windows,
 test process. It also tests startup privilege decisions and profile-read failures, the native startup watchdog and sampler attachment, and privilege launch arguments and polling against the test
 process and a hidden window. Failed handoff tests exercise privilege restoration and report simulated write failures without displaying dialogs. Native popups exercise menu switching and keyboard
 routing without showing or activating a window. Window placement tests intercept writes and verify errors without touching saved settings. Tray icon ownership, clock and thermal query errors, and
-Surface hub selection, reads and cancellation use fixtures that need neither Explorer nor sensor hardware. Most remaining uncovered branches are in `src/ui/window.rs`. Prioritize fixture-driven Win32
-failure paths there, then test Explorer tray integration, elevated handoff, and device failures in controlled Windows environments. Raise each floor after measuring it over the full source inventory.
-Coverage is not proof of correctness.
+Surface hub selection, reads and cancellation use fixtures that need neither Explorer nor sensor hardware. The tests also exercise storage request layouts, mocked storage open/query operations,
+malformed NVMe responses, battery enumeration decisions, mocked battery open/query operations, and mocked Surface hub event, overlapped submission, wait, cancellation and result handling through
+deterministic seams. The native Windows adapters and physical-device behavior are not exercised.
+Remaining uncovered branches include live Windows I/O paths as well as many in
+`src/ui/window.rs`. Prioritize fixture-driven Win32 failure paths there, then test Explorer tray
+integration, elevated handoff, and device failures in controlled Windows environments. Raise each
+floor after measuring it over the full source inventory. Coverage is not proof of correctness.
 
 The automation tests require Node.js 24 or later; CI uses Node.js 26 for both Node checks. They use mock API responses and local fixtures, without updating branches or publishing releases.
 `cargo test --locked` discovers the Rust unit tests through their `#[cfg(test)]` module declarations and the Rust integration tests under `tests/`; it does not discover or execute the Node suite. CI

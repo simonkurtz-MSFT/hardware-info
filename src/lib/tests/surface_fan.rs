@@ -14,17 +14,16 @@ fn only_known_elevated_tokens_may_query_the_hub() {
 // Positive tests
 #[test]
 fn queries_only_reported_instances_and_replaces_unmapped_acpi_rows() {
+    assert_eq!(Query::Count.frame(), [5, 1, 0, 1, 3, 0, 0]);
+    assert_eq!(Query::Fan1.frame(), [5, 1, 1, 1, 1, 0, 0]);
+    assert_eq!(Query::Fan2.frame(), [5, 1, 2, 1, 1, 0, 0]);
     let mut snapshot = Snapshot::default();
     snapshot.fans.push(Fan {
         label: "ACPI fan 1".into(),
         rpm: None,
     });
     let count = Query::Count.decode(&[1]).unwrap();
-    sample_fans(&mut snapshot, count, |q| {
-        assert_eq!(q.frame(), [5, 1, 1, 1, 1, 0, 0]);
-        Ok(q.decode(&[0x80, 0x0c]))
-    })
-    .unwrap();
+    sample_fans(&mut snapshot, count, |q| Ok(q.decode(&[0x80, 0x0c]))).unwrap();
     assert_eq!(
         snapshot.fans,
         [Fan {
@@ -84,12 +83,16 @@ fn rejects_malformed_or_unsupported_replies() {
 #[cfg(windows)]
 mod windows {
     use super::*;
-    use crate::surface_fan::platform::{TransferState, finish_submission};
+    use crate::surface_fan::platform::{
+        FAILED, HubIo, TIMEOUT, Transfer, TransferState, finish_submission, open_hub_with,
+        query_with,
+    };
     use crate::win::wide;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::fs::File;
-    use std::os::windows::io::OwnedHandle;
-    use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
+    use std::os::windows::io::{IntoRawHandle, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 
     const PATH: &str = r"\\?\acpi#mshw0084#fixture";
     const QUERY_ERROR: &str = "Fixture hub transaction failed";
@@ -103,6 +106,178 @@ mod windows {
         )
     }
 
+    #[derive(Debug, PartialEq, Eq)]
+    enum HubCall {
+        CreateEvent,
+        Submit,
+        Wait(u32),
+        Cancel,
+        Result,
+    }
+
+    struct FakeHubIo {
+        event_available: bool,
+        submission: Result<(), u32>,
+        waits: RefCell<Vec<bool>>,
+        result: Result<u32, u32>,
+        response: [u8; 2],
+        calls: RefCell<Vec<HubCall>>,
+    }
+
+    impl FakeHubIo {
+        fn new(
+            event_available: bool,
+            submission: Result<(), u32>,
+            waits: &[bool],
+            result: Result<u32, u32>,
+            response: [u8; 2],
+        ) -> Self {
+            Self {
+                event_available,
+                submission,
+                waits: RefCell::new(waits.to_vec()),
+                result,
+                response,
+                calls: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl HubIo for FakeHubIo {
+        fn create_event(&self) -> Option<OwnedHandle> {
+            self.calls.borrow_mut().push(HubCall::CreateEvent);
+            self.event_available.then(|| {
+                File::open("NUL")
+                    .expect("open the Windows null device")
+                    .into()
+            })
+        }
+
+        fn submit(
+            &self,
+            device: *mut std::ffi::c_void,
+            transfer: &mut Transfer,
+        ) -> Result<(), u32> {
+            assert!(!device.is_null());
+            assert_eq!(transfer.input, Query::Fan1.frame());
+            assert!(!transfer.overlapped.hEvent.is_null());
+            assert_eq!(transfer.output, [0xff; 2]);
+            transfer.output = self.response;
+            self.calls.borrow_mut().push(HubCall::Submit);
+            self.submission
+        }
+
+        fn wait(&self, _event: *mut std::ffi::c_void, timeout: u32) -> bool {
+            self.calls.borrow_mut().push(HubCall::Wait(timeout));
+            self.waits.borrow_mut().remove(0)
+        }
+
+        fn cancel(&self, device: *mut std::ffi::c_void, _transfer: &Transfer) {
+            assert!(!device.is_null());
+            self.calls.borrow_mut().push(HubCall::Cancel);
+        }
+
+        fn result(
+            &self,
+            device: *mut std::ffi::c_void,
+            _transfer: &mut Transfer,
+        ) -> Result<u32, u32> {
+            assert!(!device.is_null());
+            self.calls.borrow_mut().push(HubCall::Result);
+            self.result
+        }
+    }
+
+    fn query_with_fake(io: &FakeHubIo, request: Query) -> Result<Option<u16>, &'static str> {
+        let device = fixture_device(&wide(PATH)).expect("fixture device");
+        query_with(&device, request, io)
+    }
+
+    // Positive tests
+    #[test]
+    fn hub_open_uses_an_overlapped_handle_and_rejects_open_failure() {
+        let path = wide(PATH);
+        assert!(
+            open_hub_with(&path, |actual, flags| {
+                assert_eq!(actual, path);
+                assert_eq!(flags, FILE_FLAG_OVERLAPPED);
+                INVALID_HANDLE_VALUE
+            })
+            .is_none()
+        );
+
+        let handle = open_hub_with(&path, |actual, flags| {
+            assert_eq!(actual, path);
+            assert_eq!(flags, FILE_FLAG_OVERLAPPED);
+            File::open("NUL")
+                .expect("open the Windows null device")
+                .into_raw_handle()
+        });
+        assert!(handle.is_some());
+    }
+
+    #[test]
+    fn hub_query_mocks_event_submission_and_completed_response() {
+        let io = FakeHubIo::new(true, Ok(()), &[], Ok(2), [0x80, 0x0c]);
+
+        assert_eq!(query_with_fake(&io, Query::Fan1), Ok(Some(3200)));
+        assert_eq!(
+            *io.calls.borrow(),
+            [HubCall::CreateEvent, HubCall::Submit, HubCall::Result]
+        );
+    }
+
+    // Negative tests
+    #[test]
+    fn hub_query_reports_event_submission_and_result_errors() {
+        let no_event = FakeHubIo::new(false, Ok(()), &[], Ok(2), [0x80, 0x0c]);
+        assert_eq!(query_with_fake(&no_event, Query::Fan1), Err(FAILED));
+        assert_eq!(*no_event.calls.borrow(), [HubCall::CreateEvent]);
+
+        let rejected = FakeHubIo::new(true, Err(5), &[], Ok(2), [0x80, 0x0c]);
+        assert_eq!(query_with_fake(&rejected, Query::Fan1), Err(FAILED));
+        assert_eq!(
+            *rejected.calls.borrow(),
+            [HubCall::CreateEvent, HubCall::Submit]
+        );
+
+        let result_error = FakeHubIo::new(true, Ok(()), &[], Err(5), [0x80, 0x0c]);
+        assert_eq!(query_with_fake(&result_error, Query::Fan1), Err(FAILED));
+        assert_eq!(
+            *result_error.calls.borrow(),
+            [HubCall::CreateEvent, HubCall::Submit, HubCall::Result]
+        );
+    }
+
+    // Negative tests
+    #[test]
+    fn hub_query_cancels_timed_out_io_and_rejects_incomplete_results() {
+        let timed_out = FakeHubIo::new(
+            true,
+            Err(ERROR_IO_PENDING),
+            &[false, true],
+            Ok(2),
+            [0x80, 0x0c],
+        );
+        assert_eq!(query_with_fake(&timed_out, Query::Fan1), Err(TIMEOUT));
+        assert_eq!(
+            *timed_out.calls.borrow(),
+            [
+                HubCall::CreateEvent,
+                HubCall::Submit,
+                HubCall::Wait(1000),
+                HubCall::Cancel,
+                HubCall::Wait(250)
+            ]
+        );
+
+        for returned in [1, 3] {
+            let incomplete = FakeHubIo::new(true, Ok(()), &[], Ok(returned), [0x80, 0x0c]);
+            assert_eq!(query_with_fake(&incomplete, Query::Fan1), Ok(None));
+        }
+    }
+
+    // Negative tests
     #[test]
     fn discovery_never_opens_an_ambiguous_unsupported_or_unprivileged_hub() {
         let no_open: fn(&[u16]) -> Option<OwnedHandle> =
@@ -143,6 +318,7 @@ mod windows {
         assert!(matches!(unknown, SurfaceFans::Unavailable(note) if note.contains("not queried")));
     }
 
+    // Negative tests
     #[test]
     fn an_approved_hub_requires_a_readable_supported_fan_count() {
         let result =

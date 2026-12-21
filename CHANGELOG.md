@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
+
 ### Changed
 
 - Open the Settings menu on hover as well as by click or keyboard.

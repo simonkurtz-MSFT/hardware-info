@@ -307,15 +307,24 @@ mod platform {
     }
 
     fn read_device(path: &[u16], label: String) -> Option<StorageDevice> {
+        read_device_with(path, label, crate::fan::open_read_only, query_device)
+    }
+
+    pub(super) fn read_device_with(
+        path: &[u16],
+        label: String,
+        open: impl FnOnce(&[u16], u32) -> HANDLE,
+        mut run_query: impl FnMut(HANDLE, Query) -> Result<Vec<u8>, u32>,
+    ) -> Option<StorageDevice> {
         if path.last() != Some(&0) {
             return None;
         }
-        let handle = crate::fan::open_read_only(path, 0);
+        let handle = open(path, 0);
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             return None;
         }
         let handle = DiskHandle(handle);
-        let mut query = |kind| query_device(handle.0, kind);
+        let mut query = |kind| run_query(handle.0, kind);
         Some(super::device_from_queries(label, true, &mut query))
     }
 
@@ -362,7 +371,10 @@ mod platform {
         }
     }
 
-    fn query_device(handle: HANDLE, kind: Query) -> Result<Vec<u8>, u32> {
+    pub(super) fn query_device_with(
+        kind: Query,
+        mut control: impl FnMut(u32, &[u8], u32, &mut [u8], u32) -> Result<u32, u32>,
+    ) -> Result<Vec<u8>, u32> {
         let input = query_input(kind);
         let output_size = match kind {
             Query::Capacity => 8,
@@ -372,36 +384,49 @@ mod platform {
         let input_size = u32::try_from(input.len()).map_err(|_| ERROR_INVALID_PARAMETER)?;
         let output_size_u32 = u32::try_from(output_size).map_err(|_| ERROR_INVALID_PARAMETER)?;
         let mut output = vec![0; output_size];
-        let mut returned = 0;
-        let input_ptr = if input.is_empty() {
-            null()
-        } else {
-            input.as_ptr().cast::<c_void>()
-        };
-        // SAFETY: the handle is live and read-only; the fixed query enum selects
-        // only length or STORAGE_PROPERTY_QUERY requests, with bounded buffers.
-        if unsafe {
-            DeviceIoControl(
-                handle,
-                query_code(kind),
-                input_ptr,
-                input_size,
-                output.as_mut_ptr().cast(),
-                output_size_u32,
-                &mut returned,
-                null_mut(),
-            )
-        } == 0
-        {
-            // SAFETY: read the error immediately after the failed synchronous call.
-            return Err(unsafe { GetLastError() });
-        }
+        let returned = control(
+            query_code(kind),
+            &input,
+            input_size,
+            &mut output,
+            output_size_u32,
+        )?;
         let returned = usize::try_from(returned).map_err(|_| ERROR_INVALID_DATA)?;
         if returned > output.len() {
             return Err(ERROR_INVALID_DATA);
         }
         output.truncate(returned);
         Ok(output)
+    }
+
+    fn query_device(handle: HANDLE, kind: Query) -> Result<Vec<u8>, u32> {
+        query_device_with(kind, |code, input, input_size, output, output_size| {
+            let input_ptr = if input.is_empty() {
+                null()
+            } else {
+                input.as_ptr().cast::<c_void>()
+            };
+            let mut returned = 0;
+            // SAFETY: the handle is live and read-only; the fixed query enum selects
+            // only length or STORAGE_PROPERTY_QUERY requests, with bounded buffers.
+            if unsafe {
+                DeviceIoControl(
+                    handle,
+                    code,
+                    input_ptr,
+                    input_size,
+                    output.as_mut_ptr().cast(),
+                    output_size,
+                    &mut returned,
+                    null_mut(),
+                )
+            } == 0
+            {
+                // SAFETY: read the error immediately after the failed synchronous call.
+                return Err(unsafe { GetLastError() });
+            }
+            Ok(returned)
+        })
     }
 }
 

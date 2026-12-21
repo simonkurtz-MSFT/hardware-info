@@ -250,7 +250,7 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             )));
         }
         if battery {
-            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(compact.contains("read_port_with_open(path,crate::fan::open_read_only"));
             assert!(compact.contains("enumQuery{Tag,Information,Status,}"));
             assert!(compact.contains(
                 "matchself{Self::Tag=>IOCTL_BATTERY_QUERY_TAG,Self::Information=>IOCTL_BATTERY_QUERY_INFORMATION,Self::Status=>IOCTL_BATTERY_QUERY_STATUS,}"
@@ -266,7 +266,7 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
         }
         if storage {
             assert!(compact.contains("crate::fan::device_paths(&GUID_DEVINTERFACE_DISK)"));
-            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(compact.contains("read_device_with(path,label,crate::fan::open_read_only"));
             assert!(
                 compact.contains(
                     "enumQuery{Capacity,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
@@ -282,7 +282,7 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             assert!(!compact.contains("StorageDeviceUniqueIdProperty"));
         }
         if hub {
-            assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));
+            assert!(compact.contains("open_hub_with(path,open_read_only)"));
             assert!(compact.contains("constSEND_COMMAND:u32=0x0400_1c48;"));
             assert!(compact.contains(concat!(
                 "fnframe(self)->[u8;7]{matchself{",
@@ -291,9 +291,9 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
                 "Self::Fan2=>[5,1,2,1,1,0,0],}}"
             )));
             assert!(compact.contains("input:request.frame(),"));
-            assert_eq!(compact.matches("io.input").count(), 2);
+            assert_eq!(compact.matches("transfer.input").count(), 2);
             assert!(compact.contains(
-                "DeviceIoControl(handle,SEND_COMMAND,io.input.as_ptr().cast(),io.input.len()asu32,"
+                "DeviceIoControl(device,SEND_COMMAND,transfer.input.as_ptr().cast(),transfer.input.len()asu32,"
             ));
         }
     }
