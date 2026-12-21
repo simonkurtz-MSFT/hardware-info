@@ -4,7 +4,12 @@
   "config": {
     "default": true,
     "MD009": { "br_spaces": 0, "code_blocks": true, "list_item_empty_lines": false, "strict": true },
-    "MD013": false,
+    "MD013": {
+      "line_length": 200,
+      "strict": true,
+      "tables": false,
+      "code_blocks": false
+    },
     "MD024": { "siblings_only": true },
     "MD033": { "allowed_elements": ["details", "summary"] }
   }
