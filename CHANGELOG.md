@@ -6,16 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
+  interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
+
 ### Changed
 
 - About shows a green link to a newer release directly below the installed version instead of adding release details and a separate link at the bottom.
 - Align battery detail labels with the other cards and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
 - Use Windows regional grouping and decimal separators for window and terminal text; JSON numbers remain locale-independent. This uses the owner-approved Windows globalization API.
-
-### Added
-
-- A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
-  interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
 
 ### Fixed
 
