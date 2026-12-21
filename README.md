@@ -27,6 +27,10 @@ cd hardware-info
 cargo run --release --locked --bin hardware-info
 ```
 
+The release window executable is named `Hardware Info.exe`. Windows may show
+the extension depending on Explorer settings; a shortcut can be named
+`Hardware Info`.
+
 Requirements and source-build details are in
 [Development layout and tests](docs/development.md). For the window and terminal
 interfaces, including keyboard behavior and output examples, see the

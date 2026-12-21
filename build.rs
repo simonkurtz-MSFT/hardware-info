@@ -4,6 +4,12 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, process::Command};
 
+#[allow(dead_code)]
+#[path = "src/ui/icon.rs"]
+mod icon;
+#[path = "src/ui/icon_file.rs"]
+mod icon_file;
+
 fn resource_compiler() -> PathBuf {
     let path = env::var_os("PATH").unwrap_or_default();
     if let Some(rc) = env::split_paths(&path)
@@ -52,8 +58,16 @@ fn executable_metadata(out: &Path, bin: &str, description: &str) {
         2
     }; // VS_FF_PRERELEASE
     let author = env!("CARGO_PKG_AUTHORS");
+    let icon_resource = if bin == "hardware-info" {
+        fs::write(out.join("hardware-info.ico"), icon_file::encode())
+            .expect("write application icon");
+        "1 ICON \"hardware-info.ico\""
+    } else {
+        ""
+    };
     let source = format!(
         r#"
+{icon_resource}
 1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},0
 PRODUCTVERSION {major},{minor},{patch},0
@@ -132,6 +146,8 @@ fn layer(line: &str) -> Option<[u8; 8]> {
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
+    println!("cargo:rerun-if-changed=src/ui/icon.rs");
+    println!("cargo:rerun-if-changed=src/ui/icon_file.rs");
     if env::var("TARGET")
         .expect("Cargo target")
         .ends_with("-windows-msvc")
