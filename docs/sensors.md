@@ -62,6 +62,27 @@ This is an undocumented Windows interface. The driver may reject read-only acces
 [Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md) and the
 [Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation) for the access restrictions.
 
+## Batteries and power
+
+**Source:** battery-class ports enumerated by SetupAPI, opened read-only, and queried through `IOCTL_BATTERY_QUERY_TAG`,
+`IOCTL_BATTERY_QUERY_INFORMATION` and `IOCTL_BATTERY_QUERY_STATUS`. The window also reads `GetSystemPowerStatus` as a system-wide fallback for
+battery percentage and status sentinels. Neither operation requires elevation.
+
+Every inserted battery port with a valid current tag is listed. A port is not assumed to contain a battery, and tags are re-read on every sample so
+removal or replacement does not reuse stale data. Serial numbers and unique IDs are not queried or retained.
+
+Absolute capacities and rates are displayed with Windows' native units: mWh for capacity and mW for reported rate. The app does not relabel them as
+mAh or mA and does not derive instant current or charger wattage. When `BATTERY_CAPACITY_RELATIVE` is set, capacity and rate values are relative and
+the app leaves physical-unit fields unavailable. Relative comparable values may still produce an explicitly labeled capacity-retention estimate.
+
+Charge state is `Charging`, `Charged`, `Discharging`, or `Unknown` only when the reported flags and values permit that label. Charge percent is shown
+only from a valid 0-100 reading or a consistent remaining/full capacity pair. Unknown sentinels, zero, implausible combinations and unsupported fields
+remain unavailable.
+
+The charge/discharge rate is the reported mW rate, not instantaneous current. Time remaining or until full is estimated only from supported,
+consistent readings and is labeled as such. The app does not infer charger wattage or whole-computer power draw: charger wattage is shown only if a
+separate supported source supplies it, and no charger reading is persisted or transmitted.
+
 ## Device, CPU, GPU and NPU names
 
 These are read once at startup and are informational; none needs administrator rights or a driver.

@@ -54,6 +54,12 @@ impl Sampler {
         snapshot.fans = self.fans.read();
         snapshot.cpu_mhz = self.clock.as_mut().and_then(ProcessorClock::read);
         snapshot.memory = memory_use();
+        #[cfg(windows)]
+        {
+            let battery = crate::battery::read();
+            snapshot.batteries = battery.batteries;
+            snapshot.charger_watts = battery.charger_watts;
+        }
         snapshot
     }
 }

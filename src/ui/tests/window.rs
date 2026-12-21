@@ -163,6 +163,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         }),
         cpu_mhz: Some(2400),
         warnings: vec!["Some fixture readings are unavailable.".into()],
+        ..Snapshot::default()
     };
     app.rows = RefCell::new(DashboardRows::new(
         &app.info,

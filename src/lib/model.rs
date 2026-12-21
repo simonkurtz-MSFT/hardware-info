@@ -176,6 +176,10 @@ pub struct Snapshot {
     pub cpu_mhz: Option<u32>,
     /// Physical memory in use, when Windows reports it.
     pub memory: Option<MemoryUse>,
+    /// Batteries inserted in the Windows battery-class ports.
+    pub batteries: Vec<Battery>,
+    /// Charger wattage only when a supported source reports it.
+    pub charger_watts: Option<u32>,
     /// Human-readable problems encountered while sampling. Never contains
     /// anything beyond local diagnostic text.
     pub warnings: Vec<String>,
@@ -206,6 +210,8 @@ impl Snapshot {
         self.temperatures != other.temperatures
             || self.fans != other.fans
             || self.fan_note != other.fan_note
+            || self.batteries != other.batteries
+            || self.charger_watts != other.charger_watts
             || self.warnings != other.warnings
     }
 
@@ -213,6 +219,43 @@ impl Snapshot {
     pub fn has_fan_speed(&self) -> bool {
         self.fans.iter().any(|f| f.rpm.is_some())
     }
+}
+
+/// Battery power state reported by Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BatteryPowerState {
+    Unknown,
+    Charging,
+    Charged,
+    Discharging,
+}
+
+impl BatteryPowerState {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "Unknown",
+            Self::Charging => "Charging",
+            Self::Charged => "Charged",
+            Self::Discharging => "Discharging",
+        }
+    }
+}
+
+/// One present battery. Fields with no supported or plausible reading stay
+/// `None`; the reader never substitutes an identifying serial or unique ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Battery {
+    pub label: String,
+    pub charge_percent: Option<u32>,
+    pub remaining_mwh: Option<u32>,
+    pub design_mwh: Option<u32>,
+    pub full_mwh: Option<u32>,
+    pub cycle_count: Option<u32>,
+    pub retention_percent: Option<u32>,
+    pub power_state: BatteryPowerState,
+    pub rate_mw: Option<i32>,
+    pub temperature_tenth_kelvin: Option<u32>,
+    pub estimated_minutes: Option<u32>,
 }
 
 #[cfg(test)]

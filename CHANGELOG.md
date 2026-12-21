@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
+  interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
+
 ## [1.0.0-beta.4] - 2026-12-21
 
 ### Changed

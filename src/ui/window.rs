@@ -2754,6 +2754,13 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     if !rows.mainboard.is_empty() {
         board.rows(Card::Mainboard, &rows.mainboard, None);
     }
+    board.rows(
+        Card::Power,
+        &rows.power,
+        Some(
+            "Battery data comes from supported Windows interfaces. Capacity-retention is an estimate; charger wattage is shown only when Windows reports it.",
+        ),
+    );
 
     let row_height = s(26);
     let fans = &app.snapshot.fans;

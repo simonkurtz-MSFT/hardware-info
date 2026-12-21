@@ -1,7 +1,7 @@
 //! Presentation logic shared by the window and the terminal tool, so the two
 //! cannot disagree about what a snapshot means. Pure functions: no I/O.
 
-use crate::model::{Group, MemoryUse, Snapshot, SystemInfo};
+use crate::model::{BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo};
 use crate::smbios::MemoryModule;
 use crate::topology::{CacheGroup, CacheKind, Topology};
 
@@ -516,6 +516,85 @@ pub fn npu_rows(info: &SystemInfo) -> Vec<Row> {
     let mut rows = accelerator_rows("Accelerator", &info.npus, &info.npu_details);
     if !info.npus.is_empty() || !info.npu_details.is_empty() {
         rows.push(Row::found("Type", "Compute accelerator; NPU not confirmed"));
+    }
+    rows
+}
+
+fn estimate_time_text(state: BatteryPowerState, minutes: Option<u32>) -> String {
+    match (state, minutes) {
+        (_, None) => "unavailable".to_string(),
+        (BatteryPowerState::Charging, Some(minutes)) => {
+            format!("~{} min to full", minutes)
+        }
+        (BatteryPowerState::Discharging, Some(minutes)) => {
+            format!("~{} min remaining", minutes)
+        }
+        (_, Some(_)) => "unavailable".to_string(),
+    }
+}
+
+/// Power and battery details for the left-column card.
+pub fn battery_rows(snapshot: &Snapshot) -> Vec<Row> {
+    if snapshot.batteries.is_empty() {
+        return vec![
+            Row::missing("Battery", "No battery detected"),
+            Row::missing("Charger", "Wattage unavailable"),
+        ];
+    }
+    let mut rows = Vec::new();
+    if let Some(watts) = snapshot.charger_watts {
+        rows.push(Row::found("Charger", format!("{watts} W (reported)")));
+    } else {
+        rows.push(Row::missing("Charger", "Wattage unavailable"));
+    }
+    for battery in &snapshot.batteries {
+        rows.push(Row::found("Battery", &battery.label));
+        if let Some(percent) = battery.charge_percent {
+            rows.push(Row::found("", format!("{percent}% charge")));
+        } else {
+            rows.push(Row::missing("", "Charge unavailable"));
+        }
+        if let Some(remaining) = battery.remaining_mwh {
+            rows.push(Row::found("", format!("{remaining} mWh remaining")));
+        } else {
+            rows.push(Row::missing("", "Remaining capacity unavailable"));
+        }
+        if let Some(design) = battery.design_mwh {
+            rows.push(Row::found("", format!("Design: {design} mWh")));
+        } else {
+            rows.push(Row::missing("", "Design capacity unavailable"));
+        }
+        if let Some(full) = battery.full_mwh {
+            rows.push(Row::found("", format!("Full charge: {full} mWh")));
+        } else {
+            rows.push(Row::missing("", "Full-charge capacity unavailable"));
+        }
+        if let Some(cycles) = battery.cycle_count {
+            rows.push(Row::found("", format!("Cycles: {cycles}")));
+        } else {
+            rows.push(Row::missing("", "Cycle count unavailable"));
+        }
+        if let Some(retention) = battery.retention_percent {
+            rows.push(Row::found(
+                "",
+                format!("~{retention}% capacity-retention estimate"),
+            ));
+        } else {
+            rows.push(Row::missing("", "Capacity-retention estimate unavailable"));
+        }
+        rows.push(Row::found("", battery.power_state.name().to_string()));
+        if let Some(rate) = battery.rate_mw {
+            rows.push(Row::found(
+                "",
+                format!("{:.0} mW reported rate", rate.abs()),
+            ));
+        } else {
+            rows.push(Row::missing("", "Charge/discharge rate unavailable"));
+        }
+        rows.push(Row::found(
+            "",
+            estimate_time_text(battery.power_state, battery.estimated_minutes),
+        ));
     }
     rows
 }

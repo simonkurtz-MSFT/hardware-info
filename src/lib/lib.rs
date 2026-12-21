@@ -9,6 +9,8 @@
 
 #![deny(unsafe_code)]
 
+#[cfg(windows)]
+pub mod battery;
 pub mod device;
 pub mod fan;
 pub mod hardware;

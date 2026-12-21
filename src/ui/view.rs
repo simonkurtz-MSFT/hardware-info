@@ -3,8 +3,8 @@
 use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, cpu_rows, gpu_rows, mainboard_rows,
-    memory_rows, npu_rows, system_rows,
+    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, cpu_rows, gpu_rows,
+    mainboard_rows, memory_rows, npu_rows, system_rows,
 };
 
 /// Formatted dashboard content, refreshed when live readings or units change.
@@ -16,6 +16,7 @@ pub(crate) struct DashboardRows {
     pub(crate) memory: Vec<Row>,
     pub(crate) graphics: Vec<Row>,
     pub(crate) neural: Vec<Row>,
+    pub(crate) power: Vec<Row>,
 }
 
 impl DashboardRows {
@@ -36,6 +37,7 @@ impl DashboardRows {
             memory: Vec::new(),
             graphics: Vec::new(),
             neural: Vec::new(),
+            power: battery_rows(snapshot),
         };
         rows.update_live(info, snapshot, unit);
         rows
@@ -151,7 +153,7 @@ impl Columns {
 
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
-            Card::System | Card::Mainboard | Card::Temperatures | Card::Fans => false,
+            Card::System | Card::Mainboard | Card::Power | Card::Temperatures | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
@@ -176,6 +178,7 @@ impl Columns {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Card {
     System,
+    Power,
     Temperatures,
     Fans,
     Processor,
@@ -190,6 +193,7 @@ impl Card {
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
+            Self::Power => "Power & Battery",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
             Self::Processor => hardware_info::report::CPU_HEADING,

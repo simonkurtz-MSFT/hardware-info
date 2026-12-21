@@ -171,10 +171,14 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             .replace(",)", ")");
         let acpi = is_file_named(&file, "fan.rs");
         let hub = is_file_named(&file, "surface_fan.rs");
-        assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
+        let battery = is_file_named(&file, "battery.rs");
+        assert_eq!(
+            compact.matches("CreateFileW(").count(),
+            usize::from(acpi || battery)
+        );
         assert_eq!(
             compact.matches("DeviceIoControl(").count(),
-            usize::from(acpi || hub)
+            if battery { 5 } else { usize::from(acpi || hub) }
         );
         if acpi {
             assert!(compact.contains(concat!(
