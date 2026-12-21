@@ -10,7 +10,7 @@ their explanations immediately, without waiting for another sample. This display
 Available zero readings remain visible; absence never means zero or proof that a component is missing or healthy. Explicit operation warnings remain visible.
 
 The Displays card is read-only and updates when Windows reports a display configuration change. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or
-cannot perform the query, the card shows the Windows error code. Display details are local and are not saved.
+cannot perform the query, the card shows the Windows error code. A small vertical gap separates each display's details. Display details are local and are not saved.
 
 Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.

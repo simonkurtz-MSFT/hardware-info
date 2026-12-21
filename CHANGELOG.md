@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Add a small, DPI-scaled vertical gap between displays so each display's details form a distinct group.
 - The window hides unavailable readings, not-detected components and cards with no visible values by default, without leaving layout gaps. Available zero readings remain visible.
   The choice applies immediately and survives privilege restarts; Reset to defaults hides unavailable values again. CLI output is unchanged.
 

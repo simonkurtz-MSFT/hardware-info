@@ -86,6 +86,54 @@ fn dashboard() -> App {
 
 // Positive tests
 #[test]
+fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
+    let mut app = dashboard();
+    let dc = Canvas::new();
+    let painter = Painter {
+        dc: dc.0,
+        visible_height: 2400,
+    };
+    for dpi in [96, 144] {
+        app.dpi = dpi;
+        app.rebuild_resources();
+        let s = |value| scale(value, dpi);
+        for count in 0..=3 {
+            let inventory = DisplayInventory::available(
+                (0..count)
+                    .map(|index| Display {
+                        label: format!("Display {}", index + 1),
+                        resolution: None,
+                        refresh_rate: None,
+                        orientation: None,
+                        connection: None,
+                    })
+                    .collect(),
+            );
+            let rows = inventory.rows(&hardware_info::number_format::NumberFormat::invariant());
+            for show_unavailable in [false, true] {
+                let mut hints = Hints::default();
+                let mut board = Dashboard {
+                    painter: &painter,
+                    resources: app.resources.as_ref().unwrap(),
+                    palette: app.palette(),
+                    dpi,
+                    columns: Columns::new(s(1080), 0, s),
+                    hints: &mut hints,
+                    show_unavailable,
+                };
+                let body = board.rows(Card::Displays, &rows, None).unwrap();
+                let visible_count = visible_rows(&rows, show_unavailable).count();
+                assert_eq!(
+                    body.bottom - body.top,
+                    visible_count as i32 * s(26) + (count - 1).max(0) * s(8),
+                    "display count={count}, dpi={dpi}, show unavailable={show_unavailable}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn unavailable_cards_take_no_space_and_toggle_without_a_new_sample() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();

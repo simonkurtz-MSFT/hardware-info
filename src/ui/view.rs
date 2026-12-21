@@ -25,6 +25,16 @@ pub(crate) fn visible_rows(
         .filter(move |row| reading_visible(!row.missing, show_unavailable))
 }
 
+/// Extra space in 96-DPI pixels before subsequent display headings. `index`
+/// counts visible rows: the inventory count and first heading have no gap.
+pub(crate) fn row_top_gap(card: Card, index: usize, row: &Row) -> i32 {
+    if card == Card::Displays && index > 1 && row.label.is_empty() && !row.missing {
+        8
+    } else {
+        0
+    }
+}
+
 /// Formatted dashboard content, refreshed when live readings or units change.
 pub(crate) struct DashboardRows {
     pub(crate) numbers: NumberFormat,

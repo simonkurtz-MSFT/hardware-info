@@ -93,7 +93,7 @@ use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, proces
 use crate::view::{
     Area, Card, Columns, DashboardRows, Heat, Hint, Hints, MARGIN, ROW_COLUMN_GAP, bar_fraction,
     centered_origin, format_temperature, heat, hint_area, reading_visible, row_column_edges,
-    scroll_limit, shared_label_width, visible_rows,
+    row_top_gap, scroll_limit, shared_label_width, visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -3488,14 +3488,23 @@ impl Dashboard<'_> {
         };
         let heights: Vec<_> = rows
             .clone()
-            .map(|row| {
+            .enumerate()
+            .map(|(index, row)| {
                 let wrapped = p.wrapped_height(font, &row.value, value_width);
-                (wrapped + s(6)).max(s(26))
+                (
+                    (wrapped + s(6)).max(s(26)),
+                    s(row_top_gap(card, index, row)),
+                )
             })
             .collect();
-        let body = self.start(card, heights.iter().sum(), note);
+        let body = self.start(
+            card,
+            heights.iter().map(|(height, gap)| height + gap).sum(),
+            note,
+        );
         let mut top = body.top;
-        for (row, height) in rows.zip(heights) {
+        for (row, (height, gap)) in rows.zip(heights) {
+            top += gap;
             let (label_right, value_left) = row_column_edges(body.left, label_width, s);
             let mut label = RECT {
                 top: top + s(3),
