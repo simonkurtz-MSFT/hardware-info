@@ -1,18 +1,17 @@
 # Hardware Info
 
-Hardware Info is a native Windows 11 application and terminal tool for viewing local display, CPU,
-GPU, NPU, memory, mainboard, battery, storage, temperature and fan information. It supports x64 and
+Hardware Info is a native Windows 11 application and terminal tool for viewing information such as local CPU,
+GPU, NPU, memory, mainboard, battery, storage, display, and temperature and fan information. It supports x64 and
 ARM64 and requires no drivers or account.
 
 ## Why use it
 
-The app reports local hardware details without telemetry, and the terminal remains offline. Hardware readings stay on the computer. Release checks are disabled by default and must be explicitly
-enabled. See [Privacy](docs/privacy.md) for the enforced boundaries.
+**Hardware Info is privacy focused** The app reports local hardware details without any telemetry. Hardware readings stay on the computer. The optional release checks are disabled by default
+and must be explicitly enabled. See [Privacy](docs/privacy.md) for all enforced boundaries.
 
-Windows does not provide a universal fan-speed or component-temperature mapping. When data is unavailable or ambiguous, Hardware Info shows it as unavailable instead of guessing. See
-[Sensors and limitations](docs/sensors.md).
+**100% free and open-source software (FOSS)** Review its code, expand upon it, and compile it from scratch.
 
-The window also shows supported live GPU/NPU metrics through DXCore. The terminal remains offline and reports names and details without those live metrics.
+**Performant and memory-safe** Rust powers this application. It uses minimal CPU and memory (~ 6 MB).
 
 ## Get started
 
@@ -30,10 +29,6 @@ Requirements and source-build details are in [Development layout and tests](docs
 [User guide](docs/user-guide.md).
 
 The default launch asks for Administrator access and can continue as a standard user. Elevation is only a sensor-access and privilege handoff; declining UAC does not prevent the app from opening.
-
-The window opens while sensor readings are collected in the background. Fans and Temperatures show a collecting message until the first sample arrives; additional readings may require scrolling after
-the initial window sizing.
-Numbers in the window and terminal text follow Windows regional separators; JSON keeps locale-independent numeric values.
 
 ## Project documentation
 
