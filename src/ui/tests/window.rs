@@ -1,7 +1,7 @@
 use super::*;
-use crate::settings::{RefreshInterval, Theme};
+use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use hardware_info::device::DeviceInfo;
-use hardware_info::model::{Arch, Fan, MemoryUse, Temperature};
+use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
 };
@@ -67,7 +67,6 @@ fn dashboard() -> App {
         release_check_pending: false,
         release_last_checked: None,
         release_tag: None,
-        release_log: Vec::new(),
     }
 }
 
