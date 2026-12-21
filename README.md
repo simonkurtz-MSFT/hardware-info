@@ -36,6 +36,10 @@ The default launch asks for Administrator access and can continue as a standard
 user. Elevation is only a sensor-access and privilege handoff; declining UAC
 does not prevent the app from opening.
 
+The window opens while sensor readings are collected in the background. Fans
+and Temperatures show a collecting message until the first sample arrives;
+additional readings may require scrolling after the initial window sizing.
+
 ## Project documentation
 
 - [User guide](docs/user-guide.md) - window and terminal usage.

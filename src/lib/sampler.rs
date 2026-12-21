@@ -1,8 +1,8 @@
 //! Coordinates sensor reads into one [`Snapshot`].
 //!
 //! `Sampler` keeps open handles between passes and separates the initial
-//! standard reads from slower elevated-only fallbacks. The standard pass must
-//! remain independent of Surface Serial Hub access so startup stays responsive.
+//! standard reads from slower elevated-only fallbacks. The standard pass does
+//! not access Surface Serial Hub.
 
 use crate::fan::AcpiFans;
 use crate::live::{ProcessorClock, memory_use};
@@ -39,7 +39,7 @@ impl Sampler {
         snapshot
     }
 
-    /// The window's initial layout must not wait on a Serial Hub request.
+    /// Reads standard sources without querying the Surface Serial Hub.
     pub fn sample_standard(&mut self) -> Snapshot {
         let mut snapshot = Snapshot::default();
 

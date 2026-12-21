@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The window opens without waiting for its first sensor sample, shows a
+  collecting state, and reuses formatted dashboard rows between repaints.
+  Additional readings may require scrolling after the initial window sizing.
+
 ## [1.0.0-beta.3] - 2026-12-20
 
 ### Added

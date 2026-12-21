@@ -3,7 +3,7 @@
 //! freeze the window, and it pauses while the window is minimized.
 #![allow(unsafe_code)]
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref, RefCell};
 use std::ffi::OsString;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
@@ -78,8 +78,8 @@ use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::release_check;
 use crate::settings::{
-    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
-    transition_decision,
+    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TemperatureUnit,
+    TransitionDecision, transition_decision,
 };
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
@@ -263,9 +263,65 @@ struct Shared {
     interval_secs: AtomicU32,
 }
 
+struct DashboardRows {
+    system: Vec<Row>,
+    system_note: Option<&'static str>,
+    mainboard: Vec<Row>,
+    cpu: Vec<Row>,
+    memory: Vec<Row>,
+    graphics: Vec<Row>,
+    neural: Vec<Row>,
+}
+
+impl DashboardRows {
+    fn new(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> Self {
+        let mut system = system_rows(info);
+        let system_note = system
+            .iter()
+            .position(|row| row.missing && row.value == PLACEHOLDER_NOTE)
+            .map(|index| {
+                system.remove(index);
+                PLACEHOLDER_NOTE
+            });
+        let mut rows = Self {
+            system,
+            system_note,
+            mainboard: mainboard_rows(info),
+            cpu: Vec::new(),
+            memory: Vec::new(),
+            graphics: Vec::new(),
+            neural: Vec::new(),
+        };
+        rows.update_live(info, snapshot, unit);
+        rows
+    }
+
+    fn update_live(&mut self, info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) {
+        self.cpu = cpu_rows(info, snapshot);
+        self.memory = memory_rows(info, snapshot);
+        self.graphics = gpu_rows(info);
+        if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
+            self.graphics
+                .extend(accelerator_monitor_rows(snapshot, Group::Gpu, |value| {
+                    format_temperature(value, unit)
+                }));
+        }
+        self.neural = npu_rows(info);
+        if !info.npus.is_empty() || !info.npu_details.is_empty() {
+            self.neural
+                .extend(accelerator_monitor_rows(snapshot, Group::Npu, |value| {
+                    format_temperature(value, unit)
+                }));
+        }
+    }
+}
+
 struct App {
     info: SystemInfo,
     snapshot: Snapshot,
+    rows: RefCell<DashboardRows>,
+    rows_dirty: Cell<bool>,
+    sampling_pending: bool,
     process: Option<ProcessUsage>,
     shared: Arc<Shared>,
     worker: Option<Thread>,
@@ -312,6 +368,16 @@ struct App {
 }
 
 impl App {
+    fn dashboard_rows(&self) -> Ref<'_, DashboardRows> {
+        if self.rows_dirty.get() {
+            self.rows
+                .borrow_mut()
+                .update_live(&self.info, &self.snapshot, self.settings.unit);
+            self.rows_dirty.set(false);
+        }
+        self.rows.borrow()
+    }
+
     fn palette(&self) -> &'static Palette {
         if self.dark { &DARK } else { &LIGHT }
     }
@@ -329,12 +395,16 @@ impl App {
     }
 
     fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
+        let was_pending = std::mem::replace(&mut self.sampling_pending, false);
         let structural =
             sample.snapshot.differs_beyond_live(&self.snapshot) || sample.process != self.process;
         let live_changed = sample.snapshot != self.snapshot;
         self.snapshot = sample.snapshot;
         self.process = sample.process;
-        structural || (live_changed && live_visible(self))
+        if live_changed {
+            self.rows_dirty.set(true);
+        }
+        was_pending || structural || (live_changed && live_visible(self))
     }
 }
 
@@ -408,12 +478,14 @@ pub fn run() -> i32 {
     });
     let info = system::detect();
     let logical_processors = info.logical_processors;
-    // Reading once before the window exists lets it open already filled in,
-    // and lets `initial_placement` size it to its real content.
-    let first_snapshot = Sampler::new().sample_standard();
+    let first_snapshot = Snapshot::default();
+    let rows = DashboardRows::new(&info, &first_snapshot, settings.unit);
     let app = Box::new(App {
         info,
         snapshot: first_snapshot,
+        rows: RefCell::new(rows),
+        rows_dirty: Cell::new(false),
+        sampling_pending: true,
         process: None,
         shared: Arc::clone(&shared),
         worker: None,
@@ -461,7 +533,12 @@ pub fn run() -> i32 {
     }
     place_dashboard(hwnd);
     apply_title_bar_theme(hwnd, dark);
-    start_dashboard_worker(hwnd, &shared, logical_processors, sampling_loop);
+    if let Err(error) = start_dashboard_worker(hwnd, &shared, logical_processors, sampling_loop) {
+        show_startup_error(&format!("Hardware Info could not start sampling: {error}"));
+        // SAFETY: hwnd belongs to this thread and the worker did not start.
+        unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd) };
+        return 1;
+    }
     if !activate_dashboard(hwnd, startup_action, settings) {
         return 1;
     }
@@ -519,18 +596,25 @@ fn start_dashboard_worker(
     shared: &Arc<Shared>,
     logical_processors: u32,
     run_worker: fn(usize, &Shared, u32),
-) {
+) -> std::io::Result<()> {
     let hwnd_value = hwnd as usize;
     let worker_shared = Arc::clone(shared);
     let spawned = thread::Builder::new()
         .name("sampler".into())
         .stack_size(256 * 1024)
         .spawn(move || run_worker(hwnd_value, &worker_shared, logical_processors));
-    if let Ok(handle) = spawned
-        && let Some(app) = app_from_window(hwnd)
-    {
+    attach_dashboard_worker(hwnd, spawned)
+}
+
+fn attach_dashboard_worker(
+    hwnd: HWND,
+    spawned: std::io::Result<thread::JoinHandle<()>>,
+) -> std::io::Result<()> {
+    let handle = spawned?;
+    if let Some(app) = app_from_window(hwnd) {
         app.worker = Some(handle.thread().clone());
     }
+    Ok(())
 }
 
 fn checked_date() -> Option<String> {
@@ -917,6 +1001,9 @@ fn apply_settings_with(
     }
 
     app.settings = new;
+    if new.unit != old.unit {
+        app.rows_dirty.set(true);
+    }
     let profile_token = app
         .profile
         .as_ref()
@@ -2729,19 +2816,11 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         hints,
         columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
     };
+    let rows = app.dashboard_rows();
     let row_label_width = board.row_label_width();
-    let mut system = system_rows(&app.info);
-    let placeholder = system
-        .iter()
-        .position(|row| row.missing && row.value == PLACEHOLDER_NOTE);
-    let note = placeholder.map(|i| {
-        system.remove(i);
-        PLACEHOLDER_NOTE
-    });
-    board.rows(Card::System, &system, note);
-    let mainboard = mainboard_rows(&app.info);
-    if !mainboard.is_empty() {
-        board.rows(Card::Mainboard, &mainboard, None);
+    board.rows(Card::System, &rows.system, rows.system_note);
+    if !rows.mainboard.is_empty() {
+        board.rows(Card::Mainboard, &rows.mainboard, None);
     }
 
     let row_height = s(26);
@@ -2749,13 +2828,19 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     let mut row = board.start(
         Card::Fans,
         row_height * fans.len().max(1) as i32,
-        fan_explanation(&app.snapshot),
+        (!app.sampling_pending)
+            .then(|| fan_explanation(&app.snapshot))
+            .flatten(),
     );
     if fans.is_empty() {
         painter.text(
             resources.body,
             palette.muted,
-            "Fan speed unavailable.",
+            if app.sampling_pending {
+                "Collecting fan readings..."
+            } else {
+                "Fan speed unavailable."
+            },
             &mut row,
             SINGLE_LINE,
         );
@@ -2807,7 +2892,11 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         painter.text(
             resources.body,
             palette.muted,
-            "No temperature sensors were found.",
+            if app.sampling_pending {
+                "Collecting temperature readings..."
+            } else {
+                "No temperature sensors were found."
+            },
             &mut body,
             SINGLE_LINE,
         );
@@ -2888,43 +2977,27 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         }
     }
 
-    let mut graphics = gpu_rows(&app.info);
-    if !app.info.gpus.is_empty() || !app.info.gpu_details.is_empty() {
-        graphics.extend(accelerator_monitor_rows(
-            &app.snapshot,
-            Group::Gpu,
-            |value| format_temperature(value, app.settings.unit),
-        ));
-    }
-    let mut neural = npu_rows(&app.info);
-    if !app.info.npus.is_empty() || !app.info.npu_details.is_empty() {
-        neural.extend(accelerator_monitor_rows(
-            &app.snapshot,
-            Group::Npu,
-            |value| format_temperature(value, app.settings.unit),
-        ));
-    }
     let mut live_span = (i32::MAX, i32::MIN);
     for (card, rows, note) in [
-        (Card::Processor, cpu_rows(&app.info, &app.snapshot), None),
+        (Card::Processor, &rows.cpu, None),
         (
             Card::Graphics,
-            graphics,
+            &rows.graphics,
             Some(
                 "Firmware zone names are not proof of a GPU temperature and cannot be matched to an adapter. Fan speeds and clocks are not attributed.",
             ),
         ),
         (
             Card::NeuralProcessing,
-            neural,
+            &rows.neural,
             Some(
                 "Windows lists compute accelerators, which are not necessarily NPUs. Firmware zones are not per-device readings; fan speeds and clocks are not attributed.",
             ),
         ),
-        (Card::Memory, memory_rows(&app.info, &app.snapshot), None),
+        (Card::Memory, &rows.memory, None),
     ] {
         if !rows.is_empty() {
-            let body = board.rows(card, &rows, note);
+            let body = board.rows(card, rows, note);
             if matches!(
                 card,
                 Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory
