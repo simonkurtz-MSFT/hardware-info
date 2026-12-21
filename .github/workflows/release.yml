@@ -119,8 +119,8 @@ jobs:
           fi
           release_flags=()
           case "$PRERELEASE" in
-            true) release_flags+=(--prerelease) ;;
-            false) ;;
+            true) release_flags+=(--prerelease); latest=false ;;
+            false) latest=true ;;
             *) echo "Invalid prerelease designation; stop and investigate." >&2; exit 1 ;;
           esac
           gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft --latest=false "${release_flags[@]}" \
@@ -135,4 +135,4 @@ jobs:
           node .github/scripts/release.cjs verify "$VERSION" "$RUNNER_TEMP/downloaded"
           cmp release-input/release-assets/SHA256SUMS.txt "$RUNNER_TEMP/downloaded/SHA256SUMS.txt"
           check_tag
-          gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest=false
+          gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest="$latest"

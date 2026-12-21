@@ -25,9 +25,8 @@ cargo run --release --locked --bin hardware-info
 
 The release executables are named `Hardware Info.exe` and `Hardware Info CLI.exe`. Windows may show the extension depending on Explorer settings; shortcuts can use either application name.
 
-The downloaded executables are not code-signed. Windows may show a security warning when you first run one;
-select **More info**, then **Run anyway** to continue. Signing Windows releases requires a paid code-signing
-certificate, which is why these releases are unsigned.
+The downloaded executables are not code-signed. Windows may warn that the publisher is unknown. A malware or potentially unwanted software detection is a different warning: do not bypass it;
+record the detection name and product and investigate it. Signing Windows releases requires a code-signing certificate.
 
 Requirements and source-build details are in [Development layout and tests](docs/development.md). For the window and terminal interfaces, including keyboard behavior and output examples, see the
 [User guide](docs/user-guide.md).
