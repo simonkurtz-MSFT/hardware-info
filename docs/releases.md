@@ -15,7 +15,8 @@ GitHub permissions, branch protections and human review remain necessary control
 
 1. Review the changes and release notes. Set `package.version` in `Cargo.toml` to the intended `major.minor.patch` or prerelease such as `major.minor.patch-beta.1`, update `Cargo.lock` using Cargo,
    and add exactly one dated `## [<version>] - YYYY-MM-DD` section to `CHANGELOG.md`. Use Keep a Changelog categories with nonempty entries. Include applicable fixes, limitations and upgrade guidance;
-   automation cannot decide whether those notes are complete.
+   automation cannot decide whether those notes are complete. Order populated category headings as Added, Changed, Deprecated, Removed, Fixed, Security. Release-note bodies must not contain
+   an h1 (`#`) title because GitHub shows the release title separately.
 2. Merge the reviewed preparation into `main`. Run the checks in [development.md](development.md), and run `cargo test --locked` on native ARM64 hardware before release when available. CI only
    cross-lints ARM64; the release packaging job cross-builds it.
 3. After approval, identify and verify the exact commit on `main`, confirm that the version tag and release do not already exist, then create and push the tag. For example, substituting the approved
@@ -39,16 +40,17 @@ identifiers cannot have leading zeroes. Each core component must also fit the Wi
 Cargo version records. The workflow reuses CI for that commit, builds both architectures, checks executable architecture and version metadata, and smoke-tests the unpacked x64 CLI. The ARM64 archive
 is inspected but not run. Pull request CI does not build distributable release executables, and a merge to `main` does not start CI or release packaging. Tests can still compile test executables.
 
-The assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `hardware-info-cli.exe`,
+The assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `Hardware Info CLI.exe`,
 `LICENSE`, `README.md`, `docs/privacy.md`, and `docs/sensors.md`. Verify the downloaded archives against the checksums before use. The release notes are copied from the version's reviewed changelog
 section.
 
-The window executable has an embedded thermometer icon. Explorer shows its `.exe` extension when file-name extensions are enabled; a desktop shortcut can be named `Hardware Info` regardless of that
-setting. Cargo source builds retain the `hardware-info.exe` filename.
+Both executables have the embedded thermometer icon. Explorer shows `.exe` extensions when file-name extensions are enabled. A desktop shortcut can be named `Hardware Info` regardless of that setting.
+The release archives name the terminal executable `Hardware Info CLI.exe`. Cargo source builds retain the `hardware-info.exe` and `hardware-info-cli.exe` filenames.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and downloads the assets for byte verification, and publishes only after all gates succeed. Builds use read-only
 permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication. The workflow explicitly opts out of setting GitHub's Latest
-designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Any Latest change requires a separate deliberate decision.
+designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Release titles are exactly `v<version>`, without the product name.
+Any Latest change requires a separate deliberate decision.
 
 ## Failure and retry
 
@@ -63,4 +65,4 @@ The private best-practices collection's `docs/guides/release-management.md` and 
 release and validation guidance is adapted here and in `.github/workflows/release.yml`; no template code was copied. This project uses Cargo as its version authority and Windows archives rather than
 the collection's example packaging. The prerelease extension adapts the same guidance in `.github/scripts/release.cjs`, `.github/workflows/release.yml` and `tests/automation/release.test.cjs`. The
 collection's `docs/guides/copilot-customization.md` also informs `.github/agents/release-preparer.agent.md`: the local profile adapts its task-specific role, approval boundaries and validation
-guidance to this repository's release workflow. No agent template was copied.
+guidance to this repository's release workflow, including the `v<version>` title convention. No agent template was copied.

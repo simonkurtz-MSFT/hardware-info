@@ -6,6 +6,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod display;
+mod dxcore;
 mod glyph;
 mod icon;
 #[cfg(test)]

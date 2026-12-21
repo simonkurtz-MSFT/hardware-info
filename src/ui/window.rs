@@ -64,10 +64,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use hardware_info::model::{Snapshot, SystemInfo};
 use hardware_info::report::{Row, fan_explanation, format_rpm, group_explanation, visible_groups};
 use hardware_info::sampler::Sampler;
+use hardware_info::storage::{self, StorageSnapshot};
 use hardware_info::system;
 use hardware_info::win::wide;
 
 use crate::display::{self, Display, Inventory as DisplayInventory};
+use crate::dxcore;
 use crate::elevation;
 use crate::gdi::{
     DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
@@ -119,6 +121,7 @@ const MIN_HEIGHT: i32 = 320;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
+const STORAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
@@ -374,6 +377,8 @@ impl Drop for Resources {
 /// window measures.
 struct Sample {
     snapshot: Snapshot,
+    storage: StorageSnapshot,
+    dxcore: dxcore::Snapshot,
     process: Option<ProcessUsage>,
 }
 
@@ -390,6 +395,8 @@ struct App {
     info: SystemInfo,
     displays: DisplayInventory,
     snapshot: Snapshot,
+    storage: StorageSnapshot,
+    dxcore: dxcore::Snapshot,
     rows: RefCell<DashboardRows>,
     rows_dirty: Cell<bool>,
     sampling_pending: bool,
@@ -434,7 +441,6 @@ struct App {
     release_status: Arc<Mutex<release_check::ReleaseStatus>>,
     release_check_pending: bool,
     release_last_checked: Option<String>,
-    release_tag: Option<String>,
 }
 
 impl App {
@@ -449,9 +455,15 @@ impl App {
 
     fn dashboard_rows(&self) -> Ref<'_, DashboardRows> {
         if self.rows_dirty.get() {
+            self.rows.borrow_mut().update_live_with_dxcore(
+                &self.info,
+                &self.snapshot,
+                self.settings.unit,
+                &self.dxcore,
+            );
             self.rows
                 .borrow_mut()
-                .update_live(&self.info, &self.snapshot, self.settings.unit);
+                .update_storage(&self.storage, self.settings.unit);
             self.rows_dirty.set(false);
         }
         self.rows.borrow()
@@ -475,12 +487,16 @@ impl App {
 
     fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
         let was_pending = std::mem::replace(&mut self.sampling_pending, false);
-        let structural =
-            sample.snapshot.differs_beyond_live(&self.snapshot) || sample.process != self.process;
-        let live_changed = sample.snapshot != self.snapshot;
+        let structural = sample.snapshot.differs_beyond_live(&self.snapshot)
+            || sample.storage != self.storage
+            || sample.process != self.process;
+        let live_changed = sample.snapshot != self.snapshot || sample.dxcore != self.dxcore;
+        let storage_changed = sample.storage != self.storage;
         self.snapshot = sample.snapshot;
+        self.storage = sample.storage;
+        self.dxcore = sample.dxcore;
         self.process = sample.process;
-        if live_changed {
+        if live_changed || storage_changed {
             self.rows_dirty.set(true);
         }
         was_pending || structural || (live_changed && live_visible(self))
@@ -559,6 +575,7 @@ pub fn run() -> i32 {
     let info = system::detect();
     let logical_processors = info.logical_processors;
     let first_snapshot = Snapshot::default();
+    let first_storage = StorageSnapshot::default();
     let profile_token = profile
         .as_ref()
         .map_or(0, elevation::UserProfile::impersonation_handle);
@@ -579,6 +596,8 @@ pub fn run() -> i32 {
         info,
         displays,
         snapshot: first_snapshot,
+        storage: first_storage,
+        dxcore: dxcore::Snapshot::default(),
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
         sampling_pending: true,
@@ -612,7 +631,6 @@ pub fn run() -> i32 {
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
         release_check_pending: false,
         release_last_checked: None,
-        release_tag: None,
     });
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
@@ -888,19 +906,695 @@ fn place_dashboard(hwnd: HWND) {
     }
 }
 
+mod dxcore_reader {
+    use std::ffi::c_void;
+    use std::ptr::{NonNull, null_mut};
+    use std::time::Instant;
+
+    use hardware_info::device::clean_text;
+    use windows_sys::core::GUID;
+
+    use crate::dxcore::{self, Adapter, Engine, HardwareType, MemoryUsage, PhysicalAdapter};
+
+    type HResult = i32;
+
+    const IID_FACTORY: GUID = GUID {
+        data1: 0x78ee_5945,
+        data2: 0xc36e,
+        data3: 0x4b13,
+        data4: [0xa6, 0x69, 0x00, 0x5d, 0xd1, 0x1c, 0x0f, 0x06],
+    };
+    const IID_ADAPTER_LIST: GUID = GUID {
+        data1: 0x526c_7776,
+        data2: 0x40e9,
+        data3: 0x459b,
+        data4: [0xb7, 0x11, 0xf3, 0x2a, 0xd7, 0x6d, 0xfc, 0x28],
+    };
+    const IID_ADAPTER: GUID = GUID {
+        data1: 0xf0db_4c7f,
+        data2: 0xfe5a,
+        data3: 0x42a2,
+        data4: [0xbd, 0x62, 0xf2, 0xa6, 0xcf, 0x6f, 0xc8, 0x3e],
+    };
+    const IID_ADAPTER1: GUID = GUID {
+        data1: 0xa078_3366,
+        data2: 0xcfa3,
+        data3: 0x43be,
+        data4: [0x9d, 0x79, 0x55, 0xb2, 0xda, 0x97, 0xc6, 0x3c],
+    };
+    const ATTRIBUTE_GPU: GUID = GUID {
+        data1: 0xb69e_b219,
+        data2: 0x3ded,
+        data3: 0x4464,
+        data4: [0x97, 0x9f, 0xa0, 0x0b, 0xd4, 0x68, 0x70, 0x06],
+    };
+    const ATTRIBUTE_NPU: GUID = GUID {
+        data1: 0xd461_40c4,
+        data2: 0xadd7,
+        data3: 0x451b,
+        data4: [0x9e, 0x56, 0x06, 0xfe, 0x8c, 0x3b, 0x58, 0xed],
+    };
+
+    const PROPERTY_DRIVER_DESCRIPTION: u32 = 2;
+    const PROPERTY_DEDICATED_MEMORY: u32 = 7;
+    const PROPERTY_SHARED_MEMORY: u32 = 9;
+    const PROPERTY_IS_INTEGRATED: u32 = 12;
+    const PROPERTY_PHYSICAL_ADAPTER_COUNT: u32 = 15;
+    const PROPERTY_ENGINE_COUNT: u32 = 16;
+    const STATE_MEMORY_USAGE: u32 = 2;
+    const STATE_ENGINE_RUNNING_TIME: u32 = 4;
+    const STATE_TEMPERATURE: u32 = 6;
+    const STATE_ENGINE_FREQUENCY: u32 = 9;
+    const STATE_MEMORY_FREQUENCY: u32 = 10;
+
+    const MAX_PHYSICAL_ADAPTERS: u32 = 8;
+    const MAX_ENGINES: u32 = 128;
+    const MAX_PROPERTY_BYTES: usize = 4096;
+
+    #[link(name = "dxcore")]
+    unsafe extern "system" {
+        fn DXCoreCreateAdapterFactory(riid: *const GUID, factory: *mut *mut c_void) -> HResult;
+    }
+
+    #[repr(C)]
+    struct Unknown {
+        vtable: *const UnknownVtable,
+    }
+
+    #[repr(C)]
+    struct UnknownVtable {
+        query_interface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HResult,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+    }
+
+    #[repr(C)]
+    struct Factory {
+        vtable: *const FactoryVtable,
+    }
+
+    #[repr(C)]
+    struct FactoryVtable {
+        query_interface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HResult,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        create_adapter_list: unsafe extern "system" fn(
+            *mut Factory,
+            u32,
+            *const GUID,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> HResult,
+    }
+
+    #[repr(C)]
+    struct AdapterList {
+        vtable: *const AdapterListVtable,
+    }
+
+    #[repr(C)]
+    struct AdapterListVtable {
+        query_interface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HResult,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        get_adapter: unsafe extern "system" fn(
+            *mut AdapterList,
+            u32,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> HResult,
+        get_adapter_count: unsafe extern "system" fn(*mut AdapterList) -> u32,
+    }
+
+    #[repr(C)]
+    struct AdapterInterface {
+        vtable: *const AdapterVtable,
+    }
+
+    #[repr(C)]
+    struct AdapterInterface1 {
+        vtable: *const Adapter1Vtable,
+    }
+
+    #[repr(C)]
+    struct AdapterVtable {
+        query_interface:
+            unsafe extern "system" fn(*mut c_void, *const GUID, *mut *mut c_void) -> HResult,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        is_valid: unsafe extern "system" fn(*mut AdapterInterface) -> bool,
+        is_attribute_supported:
+            unsafe extern "system" fn(*mut AdapterInterface, *const GUID) -> bool,
+        is_property_supported: unsafe extern "system" fn(*mut AdapterInterface, u32) -> bool,
+        get_property:
+            unsafe extern "system" fn(*mut AdapterInterface, u32, usize, *mut c_void) -> HResult,
+        get_property_size:
+            unsafe extern "system" fn(*mut AdapterInterface, u32, *mut usize) -> HResult,
+        is_query_state_supported: unsafe extern "system" fn(*mut AdapterInterface, u32) -> bool,
+        query_state: unsafe extern "system" fn(
+            *mut AdapterInterface,
+            u32,
+            usize,
+            *const c_void,
+            usize,
+            *mut c_void,
+        ) -> HResult,
+        is_set_state_supported: unsafe extern "system" fn(*mut AdapterInterface, u32) -> bool,
+        set_state: unsafe extern "system" fn(
+            *mut AdapterInterface,
+            u32,
+            usize,
+            *const c_void,
+            usize,
+            *const c_void,
+        ) -> HResult,
+        get_factory: unsafe extern "system" fn(
+            *mut AdapterInterface,
+            *const GUID,
+            *mut *mut c_void,
+        ) -> HResult,
+    }
+
+    #[repr(C)]
+    struct Adapter1Vtable {
+        base: AdapterVtable,
+        get_property_with_input: unsafe extern "system" fn(
+            *mut AdapterInterface1,
+            u32,
+            usize,
+            *const c_void,
+            usize,
+            *mut c_void,
+        ) -> HResult,
+    }
+
+    struct ComPtr<T> {
+        raw: NonNull<T>,
+    }
+
+    impl<T> ComPtr<T> {
+        fn from_raw(raw: *mut T) -> Option<Self> {
+            NonNull::new(raw).map(|raw| Self { raw })
+        }
+
+        fn as_ptr(&self) -> *mut T {
+            self.raw.as_ptr()
+        }
+    }
+
+    impl<T> Drop for ComPtr<T> {
+        fn drop(&mut self) {
+            let unknown = self.raw.as_ptr().cast::<Unknown>();
+            // SAFETY: each pointer is a live COM interface and its first
+            // three vtable slots implement IUnknown.
+            let vtable = unsafe { (*unknown).vtable };
+            if !vtable.is_null() {
+                // SAFETY: this reference is released exactly once while its
+                // COM interface pointer and IUnknown vtable remain valid.
+                unsafe { ((*vtable).release)(unknown.cast()) };
+            }
+        }
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MemoryQueryInput {
+        physical_adapter_index: u32,
+        memory_type: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct MemoryQueryOutput {
+        committed: u64,
+        resident: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct EngineIndex {
+        physical_adapter_index: u32,
+        engine_index: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct FrequencyQueryOutput {
+        frequency: u64,
+        max_frequency: u64,
+        max_overclocked_frequency: u64,
+    }
+
+    struct NativeAdapter {
+        interface: ComPtr<AdapterInterface>,
+        hardware_type: HardwareType,
+        index: u32,
+        driver_description: Option<String>,
+        integrated: Option<bool>,
+        dedicated_memory_bytes: Option<u64>,
+        shared_memory_bytes: Option<u64>,
+        physical_adapter_count: Option<u32>,
+        engine_counts: Vec<Option<u32>>,
+        supports_memory: bool,
+        supports_engine_time: bool,
+        supports_temperature: bool,
+        supports_engine_frequency: bool,
+        supports_memory_frequency: bool,
+        previous_engine_times: Vec<Vec<Option<u64>>>,
+    }
+
+    impl NativeAdapter {
+        fn new(
+            interface: ComPtr<AdapterInterface>,
+            hardware_type: HardwareType,
+            index: u32,
+        ) -> Option<Self> {
+            // SAFETY: `interface` owns a live IDXCoreAdapter reference and
+            // `is_valid` is the first method after IUnknown in its vtable.
+            let is_valid =
+                unsafe { ((*(*interface.as_ptr()).vtable).is_valid)(interface.as_ptr()) };
+            if !is_valid {
+                return None;
+            }
+
+            let physical_adapter_count =
+                read_property::<u32>(&interface, PROPERTY_PHYSICAL_ADAPTER_COUNT)
+                    .filter(|count| (1..=MAX_PHYSICAL_ADAPTERS).contains(count));
+            let interface1 = query_adapter1(&interface);
+            let engine_counts: Vec<_> = (0..physical_adapter_count.unwrap_or(0))
+                .map(|index| {
+                    interface1
+                        .as_ref()
+                        .and_then(|adapter| {
+                            read_property_with_input(adapter, PROPERTY_ENGINE_COUNT, &index)
+                        })
+                        .filter(|count: &u32| *count <= MAX_ENGINES)
+                })
+                .collect();
+
+            Some(Self {
+                driver_description: read_property_bytes(&interface, PROPERTY_DRIVER_DESCRIPTION)
+                    .and_then(|bytes| {
+                        let end = bytes
+                            .iter()
+                            .position(|byte| *byte == 0)
+                            .unwrap_or(bytes.len());
+                        std::str::from_utf8(&bytes[..end]).ok().and_then(clean_text)
+                    }),
+                integrated: read_property(&interface, PROPERTY_IS_INTEGRATED),
+                dedicated_memory_bytes: read_property(&interface, PROPERTY_DEDICATED_MEMORY),
+                shared_memory_bytes: read_property(&interface, PROPERTY_SHARED_MEMORY),
+                previous_engine_times: engine_counts
+                    .iter()
+                    .map(|count| vec![None; count.unwrap_or(0) as usize])
+                    .collect(),
+                supports_memory: query_state_supported(&interface, STATE_MEMORY_USAGE),
+                supports_engine_time: query_state_supported(&interface, STATE_ENGINE_RUNNING_TIME),
+                supports_temperature: query_state_supported(&interface, STATE_TEMPERATURE),
+                supports_engine_frequency: query_state_supported(
+                    &interface,
+                    STATE_ENGINE_FREQUENCY,
+                ),
+                supports_memory_frequency: query_state_supported(
+                    &interface,
+                    STATE_MEMORY_FREQUENCY,
+                ),
+                interface,
+                hardware_type,
+                index,
+                physical_adapter_count,
+                engine_counts,
+            })
+        }
+
+        fn sample(&mut self, elapsed_microseconds: u128) -> Adapter {
+            // SAFETY: the owned adapter remains live for this call; DXCore
+            // reports false after the adapter becomes invalid.
+            let valid =
+                unsafe { ((*(*self.interface.as_ptr()).vtable).is_valid)(self.interface.as_ptr()) };
+            let physical_count = if valid {
+                self.physical_adapter_count.unwrap_or(0)
+            } else {
+                0
+            };
+            let mut physical = Vec::new();
+            for physical_index in 0..physical_count {
+                let temperature_celsius = query_state::<_, f32>(
+                    &self.interface,
+                    STATE_TEMPERATURE,
+                    &physical_index,
+                    self.supports_temperature,
+                )
+                .and_then(dxcore::plausible_temperature);
+                let dedicated_memory = self.memory_usage(physical_index, 0);
+                let shared_memory = self.memory_usage(physical_index, 1);
+                let engine_count = self.engine_counts[physical_index as usize];
+                let engines = self.engines(physical_index, engine_count, elapsed_microseconds);
+                let memory_frequency_hertz = query_state::<_, FrequencyQueryOutput>(
+                    &self.interface,
+                    STATE_MEMORY_FREQUENCY,
+                    &physical_index,
+                    self.supports_memory_frequency,
+                )
+                .and_then(|frequency| (frequency.frequency > 0).then_some(frequency.frequency));
+                physical.push(PhysicalAdapter {
+                    index: physical_index,
+                    engine_count,
+                    temperature_celsius,
+                    dedicated_memory,
+                    shared_memory,
+                    memory_frequency_hertz,
+                    engines,
+                });
+            }
+            Adapter {
+                hardware_type: self.hardware_type,
+                index: self.index,
+                driver_description: self.driver_description.clone(),
+                integrated: self.integrated,
+                dedicated_memory_bytes: self.dedicated_memory_bytes,
+                shared_memory_bytes: self.shared_memory_bytes,
+                physical,
+            }
+        }
+
+        fn memory_usage(
+            &self,
+            physical_adapter_index: u32,
+            memory_type: u32,
+        ) -> Option<MemoryUsage> {
+            let input = MemoryQueryInput {
+                physical_adapter_index,
+                memory_type,
+            };
+            query_state::<_, MemoryQueryOutput>(
+                &self.interface,
+                STATE_MEMORY_USAGE,
+                &input,
+                self.supports_memory,
+            )
+            .map(|usage| MemoryUsage {
+                committed_bytes: usage.committed,
+                resident_bytes: usage.resident,
+            })
+        }
+
+        fn engines(
+            &mut self,
+            physical_adapter_index: u32,
+            engine_count: Option<u32>,
+            elapsed_microseconds: u128,
+        ) -> Vec<Engine> {
+            let Some(engine_count) = engine_count else {
+                return Vec::new();
+            };
+            let mut engines = Vec::with_capacity(engine_count as usize);
+            for engine_index in 0..engine_count {
+                let input = EngineIndex {
+                    physical_adapter_index,
+                    engine_index,
+                };
+                let counter = query_state::<_, u64>(
+                    &self.interface,
+                    STATE_ENGINE_RUNNING_TIME,
+                    &input,
+                    self.supports_engine_time,
+                );
+                let previous = &mut self.previous_engine_times[physical_adapter_index as usize]
+                    [engine_index as usize];
+                let previous_value = std::mem::replace(previous, counter);
+                let utilization_percent = counter.and_then(|current| {
+                    dxcore::utilization_percent(previous_value, current, elapsed_microseconds)
+                });
+                let frequency_hertz = query_state::<_, FrequencyQueryOutput>(
+                    &self.interface,
+                    STATE_ENGINE_FREQUENCY,
+                    &input,
+                    self.supports_engine_frequency,
+                )
+                .and_then(|frequency| (frequency.frequency > 0).then_some(frequency.frequency));
+                engines.push(Engine {
+                    index: engine_index,
+                    utilization_percent,
+                    frequency_hertz,
+                });
+            }
+            engines
+        }
+    }
+
+    pub(super) struct Reader {
+        adapters: Vec<NativeAdapter>,
+        last_sample: Option<Instant>,
+    }
+
+    impl Reader {
+        pub(super) fn new() -> Option<Self> {
+            let mut raw_factory = null_mut();
+            // SAFETY: `IID_FACTORY` is the documented IDXCoreAdapterFactory
+            // IID, and `raw_factory` is a writable interface out-pointer.
+            let result = unsafe { DXCoreCreateAdapterFactory(&IID_FACTORY, &mut raw_factory) };
+            if result < 0 {
+                return None;
+            }
+            let factory = ComPtr::from_raw(raw_factory.cast::<Factory>())?;
+            let mut adapters = enumerate(&factory, &ATTRIBUTE_GPU, HardwareType::Gpu);
+            adapters.extend(enumerate(&factory, &ATTRIBUTE_NPU, HardwareType::Npu));
+            Some(Self {
+                adapters,
+                last_sample: None,
+            })
+        }
+
+        pub(super) fn sample(&mut self) -> dxcore::Snapshot {
+            let now = Instant::now();
+            let elapsed_microseconds = self
+                .last_sample
+                .replace(now)
+                .map_or(0, |previous| now.duration_since(previous).as_micros());
+            dxcore::Snapshot {
+                adapters: self
+                    .adapters
+                    .iter_mut()
+                    .map(|adapter| adapter.sample(elapsed_microseconds))
+                    .collect(),
+            }
+        }
+    }
+
+    fn enumerate(
+        factory: &ComPtr<Factory>,
+        attribute: &GUID,
+        hardware_type: HardwareType,
+    ) -> Vec<NativeAdapter> {
+        let mut raw_list = null_mut();
+        // SAFETY: the factory is live, both GUIDs are valid, and `raw_list`
+        // is a writable out-pointer for the returned adapter-list interface.
+        let result = unsafe {
+            ((*(*factory.as_ptr()).vtable).create_adapter_list)(
+                factory.as_ptr(),
+                1,
+                attribute,
+                &IID_ADAPTER_LIST,
+                &mut raw_list,
+            )
+        };
+        if result < 0 {
+            return Vec::new();
+        }
+        let Some(list) = ComPtr::from_raw(raw_list.cast::<AdapterList>()) else {
+            return Vec::new();
+        };
+        // SAFETY: `list` owns a live IDXCoreAdapterList; this method takes no
+        // pointers other than its valid interface receiver.
+        let count = unsafe { ((*(*list.as_ptr()).vtable).get_adapter_count)(list.as_ptr()) };
+        let mut adapters = Vec::new();
+        for index in 0..count {
+            let mut raw_adapter = null_mut();
+            // SAFETY: `list` remains live, the IID requests IDXCoreAdapter,
+            // and `raw_adapter` is a writable out-pointer.
+            let result = unsafe {
+                ((*(*list.as_ptr()).vtable).get_adapter)(
+                    list.as_ptr(),
+                    index,
+                    &IID_ADAPTER,
+                    &mut raw_adapter,
+                )
+            };
+            if result < 0 {
+                continue;
+            }
+            if let Some(adapter) = ComPtr::from_raw(raw_adapter.cast::<AdapterInterface>())
+                && let Some(adapter) = NativeAdapter::new(adapter, hardware_type, index)
+            {
+                adapters.push(adapter);
+            }
+        }
+        adapters
+    }
+
+    fn property_size(adapter: &ComPtr<AdapterInterface>, property: u32) -> Option<usize> {
+        // SAFETY: `adapter` owns a live IDXCoreAdapter and `property` is a
+        // documented DXCoreAdapterProperty value.
+        let supported = unsafe {
+            ((*(*adapter.as_ptr()).vtable).is_property_supported)(adapter.as_ptr(), property)
+        };
+        if !supported {
+            return None;
+        }
+        let mut size = 0usize;
+        // SAFETY: `adapter` remains live and `size` is a writable size_t out-pointer.
+        let result = unsafe {
+            ((*(*adapter.as_ptr()).vtable).get_property_size)(adapter.as_ptr(), property, &mut size)
+        };
+        (result >= 0).then_some(size)
+    }
+
+    fn query_adapter1(adapter: &ComPtr<AdapterInterface>) -> Option<ComPtr<AdapterInterface1>> {
+        let mut raw = null_mut();
+        // SAFETY: `adapter` owns a live IDXCoreAdapter and `raw` is a
+        // writable out-pointer for the requested IDXCoreAdapter1 interface.
+        let result = unsafe {
+            ((*(*adapter.as_ptr()).vtable).query_interface)(
+                adapter.as_ptr().cast(),
+                &IID_ADAPTER1,
+                &mut raw,
+            )
+        };
+        (result >= 0)
+            .then(|| ComPtr::from_raw(raw.cast()))
+            .flatten()
+    }
+
+    fn read_property<T: Copy + Default>(
+        adapter: &ComPtr<AdapterInterface>,
+        property: u32,
+    ) -> Option<T> {
+        if property_size(adapter, property)? != std::mem::size_of::<T>() {
+            return None;
+        }
+        let mut value = T::default();
+        // SAFETY: the adapter and property were validated above, and `value`
+        // is writable for exactly the property size reported by DXCore.
+        let result = unsafe {
+            ((*(*adapter.as_ptr()).vtable).get_property)(
+                adapter.as_ptr(),
+                property,
+                std::mem::size_of::<T>(),
+                (&mut value as *mut T).cast(),
+            )
+        };
+        (result >= 0).then_some(value)
+    }
+
+    fn read_property_with_input<I, T: Copy + Default>(
+        adapter: &ComPtr<AdapterInterface1>,
+        property: u32,
+        input: &I,
+    ) -> Option<T> {
+        // SAFETY: `adapter` owns a live IDXCoreAdapter1 interface.
+        let vtable = unsafe { (*adapter.as_ptr()).vtable };
+        // SAFETY: the base vtable is shared by IDXCoreAdapter1, and
+        // `property` is the documented AdapterEngineCount property.
+        let supported =
+            unsafe { ((*vtable).base.is_property_supported)(adapter.as_ptr().cast(), property) };
+        if !supported {
+            return None;
+        }
+        let mut value = T::default();
+        // SAFETY: `input` and `value` are initialized repr(C) values with
+        // sizes matching AdapterEngineCount's query contract.
+        let result = unsafe {
+            ((*vtable).get_property_with_input)(
+                adapter.as_ptr(),
+                property,
+                std::mem::size_of::<I>(),
+                (input as *const I).cast(),
+                std::mem::size_of::<T>(),
+                (&mut value as *mut T).cast(),
+            )
+        };
+        (result >= 0).then_some(value)
+    }
+
+    fn read_property_bytes(adapter: &ComPtr<AdapterInterface>, property: u32) -> Option<Vec<u8>> {
+        let size = property_size(adapter, property)?;
+        if !(1..=MAX_PROPERTY_BYTES).contains(&size) {
+            return None;
+        }
+        let mut value = vec![0u8; size];
+        // SAFETY: `value` has the exact bounded size reported by DXCore and
+        // remains writable for the duration of the call.
+        let result = unsafe {
+            ((*(*adapter.as_ptr()).vtable).get_property)(
+                adapter.as_ptr(),
+                property,
+                value.len(),
+                value.as_mut_ptr().cast(),
+            )
+        };
+        (result >= 0).then_some(value)
+    }
+
+    fn query_state_supported(adapter: &ComPtr<AdapterInterface>, state: u32) -> bool {
+        // SAFETY: `adapter` owns a live IDXCoreAdapter and `state` is a
+        // documented DXCoreAdapterState value.
+        unsafe { ((*(*adapter.as_ptr()).vtable).is_query_state_supported)(adapter.as_ptr(), state) }
+    }
+
+    fn query_state<I, O: Copy + Default>(
+        adapter: &ComPtr<AdapterInterface>,
+        state: u32,
+        input: &I,
+        supported: bool,
+    ) -> Option<O> {
+        if !supported {
+            return None;
+        }
+        let mut output = O::default();
+        // SAFETY: `input` and `output` are initialized repr(C) values with
+        // sizes matching their DXCore query contracts; the adapter owns the
+        // interface and the state was checked for support.
+        let result = unsafe {
+            ((*(*adapter.as_ptr()).vtable).query_state)(
+                adapter.as_ptr(),
+                state,
+                std::mem::size_of::<I>(),
+                (input as *const I).cast(),
+                std::mem::size_of::<O>(),
+                (&mut output as *mut O).cast(),
+            )
+        };
+        (result >= 0).then_some(output)
+    }
+}
+
 fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
     // Created here because the sensor handles must stay on one thread.
     let mut sampler = Sampler::new();
-    sample_on_worker(hwnd, shared, logical_processors, || sampler.sample());
+    let mut dxcore = dxcore_reader::Reader::new();
+    sample_on_worker(hwnd, shared, logical_processors, || {
+        (
+            sampler.sample(),
+            dxcore
+                .as_mut()
+                .map_or_else(dxcore::Snapshot::default, dxcore_reader::Reader::sample),
+        )
+    });
 }
 
 fn sample_on_worker(
     hwnd: usize,
     shared: &Shared,
     logical_processors: u32,
-    mut sample: impl FnMut() -> Snapshot,
+    mut sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
 ) {
     let mut meter = ProcessMeter::new(logical_processors);
+    let mut storage_snapshot = StorageSnapshot::default();
+    let mut next_storage_refresh = Instant::now();
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
             thread::park();
@@ -908,10 +1602,18 @@ fn sample_on_worker(
             meter.reset();
             continue;
         }
-        let snapshot = sample();
+        let (snapshot, dxcore) = sample();
+        if Instant::now() >= next_storage_refresh {
+            storage_snapshot = storage::read();
+            next_storage_refresh = Instant::now() + STORAGE_REFRESH_INTERVAL;
+        }
         let process = meter.read();
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(Sample { snapshot, process });
+        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Sample {
+            snapshot,
+            storage: storage_snapshot.clone(),
+            dxcore,
+            process,
+        });
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
         let seconds = shared.interval_secs.load(Ordering::Relaxed);
@@ -960,6 +1662,7 @@ fn menu_colors(palette: &Palette) -> menu_window::Colors {
         text: palette.text,
         muted: palette.muted,
         hover: palette.track,
+        link: palette.cool,
     }
 }
 
@@ -2098,7 +2801,15 @@ unsafe extern "system" fn window_proc(
     }
 
     if message == WM_COMMAND && wparam == menu::ID_OPEN_RELEASE as usize && lparam == 0 {
-        if let Some(tag) = app.release_tag.clone()
+        let tag = match &*app
+            .release_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
+            _ => None,
+        };
+        if let Some(tag) = tag
             && let Err(code) = crate::github_links::open_release(hwnd, &tag)
         {
             let title = wide("Hardware Info");
@@ -2113,15 +2824,6 @@ unsafe extern "system" fn window_proc(
 
     if message == WM_RELEASE_RESULT {
         app.release_check_pending = false;
-        let status = app
-            .release_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        app.release_tag = match &status {
-            release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
-            _ => None,
-        };
         invalidate(hwnd);
         return 0;
     }
@@ -2920,7 +3622,6 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
         ),
     );
-
     let row_height = s(26);
     let fans = &app.snapshot.fans;
     let mut row = board.start(
@@ -3075,6 +3776,13 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             row_top += row_height;
         }
     }
+    board.rows(
+        Card::Storage,
+        &rows.storage,
+        Some(
+            "Missing values mean unsupported or failed queries, not zero or a healthy drive. Endurance used is an estimate, not a universal health score, and can exceed 100%. Storage is refreshed every five minutes while the window is active; a query may wake an idle drive.",
+        ),
+    );
 
     let mut live_span = (i32::MAX, i32::MIN);
     for (card, rows, note) in [

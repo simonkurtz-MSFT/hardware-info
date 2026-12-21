@@ -405,6 +405,48 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
     );
 }
 
+// Positive tests
+#[test]
+fn newer_release_is_a_selectable_link_directly_below_the_installed_version() {
+    let status = crate::release_check::ReleaseStatus::Newer {
+        tag: "v2.0.0".to_string(),
+        published_at: Some("2026-01-01".to_string()),
+    };
+    let entries = about_entries_with_status(&status, Some("2026-01-02"));
+    assert!(matches!(entries[1], Entry::Text(text) if text.starts_with("Version ")));
+    assert_eq!(
+        entries[2],
+        Entry::Link {
+            id: ID_OPEN_RELEASE,
+            label: "New version available: v2.0.0".to_string(),
+        }
+    );
+    assert_eq!(entries[2].id(), Some(ID_OPEN_RELEASE));
+    assert_eq!(step(&entries, None, true), Some(2));
+    assert_eq!(entries.len(), about_entries().len() + 1);
+}
+
+// Negative tests
+#[test]
+fn no_release_link_is_shown_without_a_newer_release() {
+    use crate::release_check::ReleaseStatus;
+    for status in [
+        ReleaseStatus::NeverChecked,
+        ReleaseStatus::Checking,
+        ReleaseStatus::UpToDate,
+        ReleaseStatus::Failed("Check failed".to_string()),
+    ] {
+        let entries = about_entries_with_status(&status, None);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.id() != Some(ID_OPEN_RELEASE))
+        );
+        assert!(matches!(entries[2], Entry::Separator));
+    }
+}
+
+// Positive tests
 #[test]
 fn each_bar_menu_opens_its_own_rows_at_its_own_width() {
     let settings = Settings::default();

@@ -41,7 +41,7 @@ fn resource_compiler() -> PathBuf {
         .expect("Windows SDK rc.exe not found; try a Visual Studio Developer shell")
 }
 
-fn executable_metadata(out: &Path, bin: &str, description: &str) {
+fn executable_metadata(out: &Path, bin: &str, description: &str, original_filename: &str) {
     let version = env!("CARGO_PKG_VERSION");
     let [major, minor, patch] = [
         env!("CARGO_PKG_VERSION_MAJOR"),
@@ -58,7 +58,7 @@ fn executable_metadata(out: &Path, bin: &str, description: &str) {
         2
     }; // VS_FF_PRERELEASE
     let author = env!("CARGO_PKG_AUTHORS");
-    let icon_resource = if bin == "hardware-info" {
+    let icon_resource = if bin == "hardware-info" || bin == "hardware-info-cli" {
         fs::write(out.join("hardware-info.ico"), icon_file::encode())
             .expect("write application icon");
         "1 ICON \"hardware-info.ico\""
@@ -84,7 +84,7 @@ BEGIN
             VALUE "FileDescription", "{description}"
             VALUE "FileVersion", "{version}"
             VALUE "InternalName", "{bin}"
-            VALUE "OriginalFilename", "{bin}.exe"
+            VALUE "OriginalFilename", "{original_filename}"
             VALUE "ProductName", "Hardware Info"
             VALUE "ProductVersion", "{version}"
         END
@@ -152,11 +152,17 @@ fn main() {
         .expect("Cargo target")
         .ends_with("-windows-msvc")
     {
-        executable_metadata(&out, "hardware-info", "Hardware Info");
-        executable_metadata(&out, "hardware-info-cli", "Hardware Info CLI");
+        executable_metadata(&out, "hardware-info", "Hardware Info", "hardware-info.exe");
+        executable_metadata(
+            &out,
+            "hardware-info-cli",
+            "Hardware Info CLI",
+            "Hardware Info CLI.exe",
+        );
     }
     for name in [
         "system",
+        "storage",
         "temperatures",
         "fans",
         "processor",

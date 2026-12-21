@@ -70,8 +70,9 @@ cargo build --release --locked --target aarch64-pc-windows-msvc
 
 The release build commands above are local validation; GitHub runs them only as part of release packaging.
 
-The window's executable icon is generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames Cargo's
-`hardware-info.exe` to `Hardware Info.exe`; this does not change the Cargo target or CLI filename. The icon encoding has fixed inputs and therefore no invalid-input test category. The private
+Both executable icons are generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames
+Cargo's `hardware-info.exe` to `Hardware Info.exe` and `hardware-info-cli.exe` to `Hardware Info CLI.exe`; this does not change the Cargo targets. The icon encoding has fixed
+inputs and therefore no invalid-input test category. The private
 best-practices `docs/guides/iconography.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` informed this reuse of the existing maintained artwork; no reference asset was copied.
 
 Coverage prerequisites on Windows x64 are Rust 1.91.0 from `rust-toolchain.toml`, the separately pinned `nightly-2026-12-20` compiler with `llvm-tools-preview`, and `cargo-llvm-cov` 0.9.4. Install the
@@ -156,6 +157,11 @@ changes are the Rust unit-test modules in `src/lib/*.rs`, `src/ui/*.rs`, and `sr
 For saved window placement, CODE-001's separation of pure decisions from platform calls maps to `docs/guides/style-and-coding.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`, implemented in
 `src/ui/placement.rs` and `src/ui/tests/placement.rs`, with registry access kept in `src/ui/settings_store.rs`. The local adaptation uses deterministic geometry tests and existing Windows APIs; no
 shared code or assets were copied.
+
+Storage reporting adapts CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to
+`src/lib/storage.rs`, `src/lib/tests/storage.rs`, and `src/ui/tests/view.rs`. The local boundary uses fixed read-only
+Windows property requests and synthetic response buffers; no reference code or assets were copied.
 
 For menu interaction, the same collection commit's `docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md` inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and
 their tests. The browser-specific appearance guidance is adapted to the existing Win32 palette and drawing code; no reference assets or code were copied.

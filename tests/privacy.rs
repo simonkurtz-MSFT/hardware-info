@@ -237,10 +237,11 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
         let acpi = is_file_named(&file, "fan.rs");
         let hub = is_file_named(&file, "surface_fan.rs");
         let battery = is_file_named(&file, "battery.rs");
+        let storage = is_file_named(&file, "storage.rs");
         assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
         assert_eq!(
             compact.matches("DeviceIoControl(").count(),
-            usize::from(acpi || hub || battery)
+            usize::from(acpi || hub || battery || storage)
         );
         if acpi {
             assert!(compact.contains(concat!(
@@ -262,6 +263,23 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             assert!(compact.contains("InformationLevel:BatteryInformation"));
             assert_eq!(compact.matches("query(control,Query::").count(), 3);
             assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
+        }
+        if storage {
+            assert!(compact.contains("crate::fan::device_paths(&GUID_DEVINTERFACE_DISK)"));
+            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(
+                compact.contains(
+                    "enumQuery{Capacity,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
+                )
+            );
+            assert!(compact.contains("Query::Capacity=>IOCTL_DISK_GET_LENGTH_INFO"));
+            assert!(compact.contains("IOCTL_STORAGE_QUERY_PROPERTY"));
+            assert!(compact.contains("STORAGE_DEVICE_TEMPERATURE_PROPERTY"));
+            assert!(compact.contains("STORAGE_ADAPTER_TEMPERATURE_PROPERTY"));
+            assert!(compact.contains("STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY"));
+            assert!(!compact.contains("IOCTL_STORAGE_SET_PROPERTY"));
+            assert!(!compact.contains("IOCTL_STORAGE_PROTOCOL_COMMAND"));
+            assert!(!compact.contains("StorageDeviceUniqueIdProperty"));
         }
         if hub {
             assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));
@@ -1063,6 +1081,50 @@ fn window_executable_imports_no_network_libraries() {
 #[test]
 fn console_executable_imports_no_network_libraries() {
     assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"), false);
+}
+
+// Positive test: only the window uses DXCore, without identifiers or process metrics.
+#[test]
+fn dxcore_access_is_confined_to_the_window() {
+    let root = manifest_dir();
+    let window = read(&root.join("src/ui/window.rs"));
+    assert!(window.contains("DXCoreCreateAdapterFactory"));
+    let reader_start = window.find("mod dxcore_reader {").unwrap();
+    let reader_end = window[reader_start..].find("\nfn sampling_loop").unwrap() + reader_start;
+    let reader = &window[reader_start..reader_end];
+    for forbidden in [
+        "InstanceLuid",
+        "HardwareID",
+        "ByProcess",
+        "AdapterInUseProcess",
+        "GetAdapterByLuid",
+    ] {
+        assert!(
+            !reader.contains(forbidden),
+            "DXCore reader must not query identifying or process-specific data: {forbidden}"
+        );
+    }
+    for directory in ["src/lib", "src/cli"] {
+        let mut files = Vec::new();
+        rust_sources(&root.join(directory), &mut files);
+        for file in files {
+            assert!(
+                !read(&file).contains("DXCore"),
+                "DXCore access must remain window-only: {}",
+                file.display()
+            );
+        }
+    }
+
+    let window_dlls = imported_dlls(&fs::read(env!("CARGO_BIN_EXE_hardware-info")).unwrap());
+    let cli_dlls = imported_dlls(&fs::read(env!("CARGO_BIN_EXE_hardware-info-cli")).unwrap());
+    assert!(window_dlls.iter().any(|dll| dll == "dxcore.dll"));
+    assert!(!window_dlls.iter().any(|dll| dll == "dxgi.dll"));
+    assert!(
+        !cli_dlls
+            .iter()
+            .any(|dll| dll == "dxcore.dll" || dll == "dxgi.dll")
+    );
 }
 
 #[test]

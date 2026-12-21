@@ -1,6 +1,12 @@
 use super::*;
+use crate::dxcore::{
+    Adapter as DxCoreAdapter, Engine as DxCoreEngine, HardwareType as DxCoreHardwareType,
+    MemoryUsage as DxCoreMemoryUsage, PhysicalAdapter as DxCorePhysicalAdapter,
+    Snapshot as DxCoreSnapshot,
+};
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
+use hardware_info::storage::{NvmeHealth, StorageAvailability, StorageDevice, StorageSnapshot};
 
 fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
     DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
@@ -169,6 +175,81 @@ fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
     );
 }
 
+// Positive tests
+#[test]
+fn dashboard_shows_dxcore_gpu_metrics_without_attributing_them_to_the_npu() {
+    let mut info = fixture_system();
+    info.gpus.push("Fixture GPU".into());
+    info.npus.push("Fixture NPU".into());
+    let dxcore = DxCoreSnapshot {
+        adapters: vec![DxCoreAdapter {
+            hardware_type: DxCoreHardwareType::Gpu,
+            index: 0,
+            driver_description: Some("Fixture driver".into()),
+            integrated: Some(false),
+            dedicated_memory_bytes: Some(8 * 1024 * 1024 * 1024),
+            shared_memory_bytes: Some(2 * 1024 * 1024 * 1024),
+            physical: vec![DxCorePhysicalAdapter {
+                index: 0,
+                engine_count: Some(1),
+                temperature_celsius: Some(56.5),
+                dedicated_memory: Some(DxCoreMemoryUsage {
+                    committed_bytes: 1024 * 1024 * 1024,
+                    resident_bytes: 512 * 1024 * 1024,
+                }),
+                shared_memory: None,
+                memory_frequency_hertz: Some(1_200_000_000),
+                engines: vec![DxCoreEngine {
+                    index: 0,
+                    utilization_percent: Some(42.0),
+                    frequency_hertz: Some(1_800_000_000),
+                }],
+            }],
+        }],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_live_with_dxcore(
+        &info,
+        &Snapshot::default(),
+        TemperatureUnit::Celsius,
+        &dxcore,
+    );
+
+    assert!(rows.graphics.iter().any(|row| row.value == "56.5 °C"));
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.value == "Engine 1: 42.0%")
+    );
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.value == "Engine 1: 1800 MHz")
+    );
+    assert!(rows.graphics.iter().any(|row| row.value == "1200 MHz"));
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.label == "Engine count" && row.value == "1" && !row.missing)
+    );
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.label == "Shared use" && row.value == "unavailable" && row.missing)
+    );
+    assert!(
+        rows.neural
+            .iter()
+            .any(|row| row.label == "DXCore" && row.missing)
+    );
+    assert!(
+        !rows
+            .neural
+            .iter()
+            .any(|row| row.label == "DXCore temperature")
+    );
+}
+
 // Negative tests: a missing adapter must not acquire a temperature card row.
 #[test]
 fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
@@ -206,6 +287,81 @@ fn dashboard_distinguishes_unavailable_inventory_from_confirmed_empty() {
     );
 }
 
+// Positive test: drive-specific health and temperatures remain attached to ordinal labels.
+#[test]
+fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
+    let info = fixture_system();
+    let snapshot = StorageSnapshot {
+        availability: StorageAvailability::Available,
+        devices: vec![
+            StorageDevice {
+                label: "Drive 1".into(),
+                handle_opened: true,
+                capacity_bytes: Some(512 * 1024 * 1024 * 1024),
+                device_temperature_celsius: Some(48),
+                nvme_health: Some(NvmeHealth {
+                    critical_warning: 0,
+                    temperature_celsius: Some(46),
+                    available_spare_percent: Some(92),
+                    available_spare_threshold_percent: Some(10),
+                    percentage_used: 125,
+                    media_errors: Some(0),
+                    power_on_hours: Some(360),
+                }),
+                ..StorageDevice::default()
+            },
+            StorageDevice {
+                label: "Drive 2".into(),
+                handle_opened: true,
+                capacity_bytes: Some(1024 * 1024 * 1024),
+                ..StorageDevice::default()
+            },
+        ],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_storage(&snapshot, TemperatureUnit::Celsius);
+
+    assert!(rows.storage.iter().any(|row| row.value == "Drive 1"));
+    assert!(rows.storage.iter().any(|row| row.value == "Drive 2"));
+    assert!(rows.storage.iter().any(|row| row.value == "512.0 GiB"));
+    assert!(rows.storage.iter().any(|row| row.value == "48.0 \u{b0}C"));
+    assert!(rows.storage.iter().any(|row| row.value == "125% estimate"));
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Media errors" && row.value == "0" && !row.missing })
+    );
+    assert!(rows.storage.iter().any(|row| {
+        row.label == "NVMe health"
+            && row.value == "Unavailable (unsupported or query failed)"
+            && row.missing
+    }));
+}
+
+// Negative test: missing properties remain unavailable rather than becoming zero or healthy.
+#[test]
+fn storage_rows_do_not_treat_missing_queries_as_healthy_values() {
+    let info = fixture_system();
+    let snapshot = StorageSnapshot {
+        availability: StorageAvailability::Available,
+        devices: vec![StorageDevice {
+            label: "Drive 1".into(),
+            handle_opened: true,
+            ..StorageDevice::default()
+        }],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_storage(&snapshot, TemperatureUnit::Celsius);
+
+    assert!(rows.storage.iter().all(|row| row.value != "0"));
+    assert!(rows.storage.iter().any(|row| {
+        row.label == "Readings"
+            && row.value == "Unavailable (unsupported or query failed)"
+            && row.missing
+    }));
+    assert!(!rows.storage.iter().any(|row| row.value.contains("healthy")));
+}
+
 // Positive tests
 #[test]
 fn stacks_share_a_cursor_only_below_the_scaled_breakpoint() {
@@ -238,13 +394,15 @@ fn displays_and_mainboard_follow_system_before_other_left_column_cards() {
         let system = columns.place(Card::System, 100);
         let displays = columns.place(Card::Displays, 140);
         let mainboard = columns.place(Card::Mainboard, 80);
+        let storage = columns.place(Card::Storage, 70);
         let fans = columns.place(Card::Fans, 60);
         let cpu = columns.place(Card::Processor, 100);
         assert_eq!(displays.left, system.left);
         assert_eq!(displays.top, system.bottom + 12);
         assert_eq!(mainboard.left, system.left);
         assert_eq!(mainboard.top, displays.bottom + 12);
-        assert_eq!(fans.top, mainboard.bottom + 12);
+        assert_eq!(storage.top, mainboard.bottom + 12);
+        assert_eq!(fans.top, storage.bottom + 12);
         if width == 900 {
             assert!(cpu.left > system.right);
         } else {

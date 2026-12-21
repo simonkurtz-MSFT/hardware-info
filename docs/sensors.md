@@ -89,6 +89,29 @@ Local Windows x64 validation detected a battery and an available remaining-capac
 multiple-battery, denied-access and hot-swap behavior are covered by synthetic tests or remain hardware-dependent; native ARM64 hardware was not
 available for validation.
 
+## Storage temperatures and NVMe health
+
+The window enumerates present disk interfaces with SetupAPI and opens each path read-only on its background sampling thread. Paths are used only for
+local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. Capacity comes from
+`IOCTL_DISK_GET_LENGTH_INFO`. The reader does not request device descriptors, model strings or persistent identifiers.
+
+Windows storage property queries request `StorageDeviceTemperatureProperty` for drive sensors and `StorageAdapterTemperatureProperty` for controller
+sensors. Values are in Celsius and follow the selected temperature unit in the window. Multiple temperature sensors are supported; the first plausible
+reading is shown for each category. Unavailable properties remain `n/a`.
+
+For devices and drivers that support NVMe protocol-specific property queries, the window requests only the standard SMART/health log page. It displays
+the critical-warning flags, NVMe composite temperature, available spare and its threshold, percentage used, media errors and power-on hours. Missing
+fields remain unavailable. A missing query is not zero or proof of a healthy drive; critical-warning flags are reported data, not a diagnosis.
+Percentage used is an estimate and can exceed 100%; it is not a universal health score or a prediction of failure.
+
+SATA, RAID, USB bridges and vendor drivers may not expose temperature or NVMe health properties. Access can be denied, and a device can disappear
+during enumeration; the window reports partial or unavailable results rather than treating a failed query as a healthy device. It never elevates
+automatically. Queries run in the background and refresh every five minutes while the window is active; a controller or drive may wake to answer.
+The terminal and its JSON output do not collect or include storage data.
+
+Storage parsers and dashboard formatting use synthetic fixtures. Hardware, transport and driver support have not yet been verified on Windows 11 x64 or
+ARM64 in this change.
+
 ## Device, CPU, GPU and NPU names
 
 These are read once at startup and are informational; none needs administrator rights or a driver.
@@ -119,15 +142,18 @@ adapter, when available. Names and details are read within the same present-devi
 **NPU source:** present devices in the Windows `ComputeAccelerator` setup class. Windows calls this a compute accelerator, not every member is known to be a neural processing unit. The app shows the
 name, manufacturer and driver version and provider only when Windows reports them. It does not infer TOPS or capabilities from a marketing name or CPU model.
 
-These setup properties do not include live clocks, fan speed, power, utilization or memory usage. Windows provides GPU performance counters and
-[DXGI memory information](https://learn.microsoft.com/windows-hardware/drivers/display/retrieving-graphics-memory-numbers) on supported systems. Their per-adapter use needs further privacy review:
-DXGI adds a DLL outside the current allowlist and its descriptor includes adapter identifiers. The app does not use either source to infer NPU activity or per-device results. Other GPU/NPU clocks and
-sensors can depend on vendor interfaces and drivers; availability varies by hardware and Windows version.
+The window uses DXCore (`dxcore.dll`) to enumerate adapters classified by Windows as GPU or NPU and to query supported aggregate adapter properties and states. It may show the driver description,
+integrated status, dedicated/shared memory capacity, physical-node and per-node engine counts, and live per-node temperature, dedicated/shared committed and resident memory, memory frequency, engine
+activity and engine frequency. Each property/state is checked for support before use; failed or unsupported readings remain unavailable, as do temperatures outside -40 to 200 °C and zero frequencies.
+Engine activity is calculated from the change in DXCore's cumulative engine-running-time counter over the sample interval. It is bounded to 0–100%, and is unavailable for the first sample or after a
+counter reset. DXCore enumeration is independent of SetupAPI's names.
+The app does not read adapter identifiers or match a DXCore index to a SetupAPI device; the displayed index is only its enumeration order.
 
-The cards and terminal show clock, utilization, memory and power as unavailable from supported sources and fan speed as not attributable. The separately sampled firmware-name-grouped zones are shown
-under the relevant card too, but **are not guaranteed GPU/NPU temperatures or mapped to an individual device**. Generic zones and system fans are never substituted. When no adapter or accelerator is
-listed, the app says `not detected`; unavailable driver versions are marked unavailable. Multiple adapters are listed in Windows enumeration order. Multi-GPU systems, NPU vendors, named zones, and the
-new card layout have not been verified on all hardware or on ARM64.
+DXCore is used only by the window. The terminal's `gpus` and `npus` JSON arrays remain name lists, and its `gpuDetails` and `npuDetails` fields are unchanged; it does not collect these live metrics.
+The app never queries process-specific DXCore state, GPU power, or per-adapter fan speed. The separately sampled firmware-name-grouped zones are shown under the relevant window card too, but **are not
+guaranteed GPU/NPU temperatures or mapped to an individual device**. Generic zones and system fans are never substituted. When no adapter or accelerator is listed, the app says `not detected`;
+unavailable properties are shown as unavailable. Multi-GPU systems, NPU vendors, named zones and all metric states have not been verified on all hardware or on ARM64. A driver update or adapter change
+may require restarting the window to refresh the enumerated adapter list.
 
 The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and `npuDetails` arrays have one object per enumerated device, with `name`, `description`, `manufacturer`, `driverProvider`
 and `driverVersion`; missing optional values are `null`. Firmware zones remain in the separate `temperatures` array and are not linked to an individual device.

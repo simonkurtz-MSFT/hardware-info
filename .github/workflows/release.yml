@@ -124,7 +124,7 @@ jobs:
             *) echo "Invalid prerelease designation; stop and investigate." >&2; exit 1 ;;
           esac
           gh release create "$VERSION" --repo "$REPOSITORY" --verify-tag --draft --latest=false "${release_flags[@]}" \
-            --title "Hardware Info $VERSION" --notes-file release-input/notes.md
+            --title "v$VERSION" --notes-file release-input/notes.md
           gh release upload "$VERSION" release-input/release-assets/* --repo "$REPOSITORY"
           gh release view "$VERSION" --repo "$REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/uploaded-names"
           printf '%s\n' "hardware-info-$VERSION-windows-x64.zip" "hardware-info-$VERSION-windows-arm64.zip" 'SHA256SUMS.txt' | LC_ALL=C sort > "$RUNNER_TEMP/expected-names"

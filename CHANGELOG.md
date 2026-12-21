@@ -8,15 +8,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Align battery detail labels with the other cards and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
-- Use Windows regional grouping and decimal separators for window and terminal text; JSON numbers remain locale-independent. This uses the owner-approved Windows globalization API.
+- The CLI release executable is named `Hardware Info CLI.exe` and embeds the same thermometer icon as the window executable.
+- Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
+- Published GitHub release titles use only `v` followed by the version.
+
+## [1.0.0-beta.5] - 2026-12-21
 
 ### Added
 
 - A read-only Displays card showing Windows-reported active display count, desktop resolution, refresh rate and orientation. It also shows connection type, refreshes on display-configuration
   notifications, reports unavailable fields and query errors without guessing, and adds only the owner-approved `Win32_Devices_Display` feature; display data is not persisted.
+- A window-only Storage card with per-disk capacity, Windows-reported drive and controller
+  temperatures, selected NVMe health fields, and a dedicated hard-drive glyph. Unsupported or
+  failed queries remain unavailable; endurance used is an estimate, not a universal health rating.
+- Window-only DXCore GPU/NPU adapter classification and supported live memory, temperature and engine metrics. Unsupported values remain unavailable; the CLI output and privacy
+  allowlists are unchanged.
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
   interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
+
+### Changed
+
+- About shows a green link to a newer release directly below the installed version instead of adding release details and a separate link at the bottom.
+- Align battery detail labels with the other cards and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
+- Use Windows regional grouping and decimal separators for window and terminal text; JSON numbers remain locale-independent. This uses the owner-approved Windows globalization API.
 
 ### Fixed
 

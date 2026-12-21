@@ -41,6 +41,8 @@ fn dashboard() -> App {
         info,
         displays: DisplayInventory::default(),
         snapshot,
+        storage: StorageSnapshot::default(),
+        dxcore: dxcore::Snapshot::default(),
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
         sampling_pending: false,
@@ -79,7 +81,6 @@ fn dashboard() -> App {
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
         release_check_pending: false,
         release_last_checked: None,
-        release_tag: None,
     }
 }
 
@@ -432,6 +433,8 @@ fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
         snapshot.cpu_mhz = cpu_mhz;
         *shared.latest.lock().unwrap() = Some(Sample {
             snapshot: snapshot.clone(),
+            storage: StorageSnapshot::default(),
+            dxcore: dxcore::Snapshot::default(),
             process: None,
         });
         window.send(WM_APP_SAMPLE, 0, 0);
@@ -1090,9 +1093,14 @@ fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
 #[test]
 fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
     fn sample_fixture(hwnd: usize, shared: &Shared, logical_processors: u32) {
-        sample_on_worker(hwnd, shared, logical_processors, || Snapshot {
-            cpu_mhz: Some(2400),
-            ..Snapshot::default()
+        sample_on_worker(hwnd, shared, logical_processors, || {
+            (
+                Snapshot {
+                    cpu_mhz: Some(2400),
+                    ..Snapshot::default()
+                },
+                dxcore::Snapshot::default(),
+            )
         });
     }
 
@@ -1177,10 +1185,13 @@ fn sampler_worker_publishes_only_after_resume() {
         sample_on_worker(hwnd, &worker_shared, 1, || {
             worker_shared.stop.store(true, Ordering::Relaxed);
             thread::current().unpark();
-            Snapshot {
-                cpu_mhz: Some(2400),
-                ..Snapshot::default()
-            }
+            (
+                Snapshot {
+                    cpu_mhz: Some(2400),
+                    ..Snapshot::default()
+                },
+                dxcore::Snapshot::default(),
+            )
         });
     });
     let ready = receive.recv_timeout(Duration::from_secs(5));
@@ -1214,7 +1225,7 @@ fn dashboard_processes_messages_while_first_sample_is_pending() {
             started_tx.send(()).unwrap();
             release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
             worker_shared.stop.store(true, Ordering::Relaxed);
-            Snapshot::default()
+            (Snapshot::default(), dxcore::Snapshot::default())
         });
     });
     started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -1561,6 +1572,8 @@ fn sampling_invalidates_only_when_a_change_can_be_seen() {
                     warnings,
                     ..Snapshot::default()
                 },
+                storage: StorageSnapshot::default(),
+                dxcore: dxcore::Snapshot::default(),
                 process: None,
             },
             |_| visible,
@@ -1610,6 +1623,16 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
     assert!(app.accept_sample(
         Sample {
             snapshot,
+            storage: StorageSnapshot {
+                availability: hardware_info::storage::StorageAvailability::Available,
+                devices: vec![hardware_info::storage::StorageDevice {
+                    label: "Drive 1".into(),
+                    handle_opened: true,
+                    device_temperature_celsius: Some(44),
+                    ..hardware_info::storage::StorageDevice::default()
+                }],
+            },
+            dxcore: dxcore::Snapshot::default(),
             process: None,
         },
         |_| false,
@@ -1641,6 +1664,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .iter()
             .any(|row| row.value.contains("20.0"))
     );
+    assert!(
+        app.dashboard_rows()
+            .storage
+            .iter()
+            .any(|row| row.value == "44.0 \u{b0}C")
+    );
 
     let new = Settings {
         unit: TemperatureUnit::Fahrenheit,
@@ -1654,6 +1683,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .iter()
             .any(|row| row.value.contains("68.0"))
     );
+    assert!(
+        app.dashboard_rows()
+            .storage
+            .iter()
+            .any(|row| row.value == "111.2 \u{b0}F")
+    );
 }
 
 // Negative tests: an empty first result still dismisses loading; a failed
@@ -1665,6 +1700,8 @@ fn empty_first_sample_and_worker_start_failure_are_explicit() {
     assert!(app.accept_sample(
         Sample {
             snapshot: Snapshot::default(),
+            storage: StorageSnapshot::default(),
+            dxcore: dxcore::Snapshot::default(),
             process: None,
         },
         |_| false,

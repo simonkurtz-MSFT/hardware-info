@@ -28,6 +28,9 @@ pub mod live;
 #[cfg(windows)]
 pub mod sampler;
 
+#[cfg(windows)]
+pub mod storage;
+
 #[cfg(any(windows, test))]
 mod surface_fan;
 

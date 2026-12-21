@@ -3,7 +3,7 @@
 ## Window
 
 The window displays a System card, active Displays and their reported desktop resolution, refresh rate, orientation and connection type, optional Mainboard and BIOS details, Power & Battery, Fans,
-Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
 
 The Displays card is read-only and updates when Windows reports a display configuration change. Unsupported or unavailable values are shown as unavailable; if Windows denies or cannot perform the
 query, the card shows the Windows error code. Display details are local and are not saved.
@@ -12,8 +12,16 @@ Power & Battery shows each detected battery and its available readings. Capacity
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
 Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
 
+Storage lists each disk by an ordinal label, with supported capacity, temperature and NVMe health
+readings. Missing values are unavailable, not zero or proof of health. Storage refreshes every five
+minutes while the window is active; a query may wake an idle drive. See
+[Storage temperatures and NVMe health](sensors.md#storage-temperatures-and-nvme-health).
+
 The window opens while its first sensor sample is collected in the background. Fans and Temperatures show a collecting message until the sample arrives. Additional readings can require scrolling after
 the initial window sizing.
+
+The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties remain unavailable; the displayed DXCore adapter index is not matched
+to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
@@ -23,6 +31,9 @@ number preferences, the window reports the error and displays ungrouped numbers 
 
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
+
+About offers a manual release check. When a newer release is found, its green version link appears directly below the installed version the next time About opens. Select it with the mouse or keyboard
+to open that release on GitHub; the browser makes its own request. Automatic startup checks are off by default and can be enabled in Settings.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.

@@ -1,5 +1,7 @@
 ---
-name: Release preparer description: "Prepare a reviewed release PR for an explicitly requested version without independently tagging or publishing." disable-model-invocation: true
+name: Release preparer
+description: "Prepare a reviewed release PR for an explicitly requested version without independently tagging or publishing."
+disable-model-invocation: true
 ---
 
 # Release preparer
@@ -13,8 +15,9 @@ Prepare release changes for this repository. Follow `.github/copilot-instruction
 2. Check the requested version against the SemVer and Windows version limits enforced by `.github/scripts/release.cjs`, and compare it with relevant published versions. Stop on a collision, downgrade,
    ambiguous release scope, or any mismatch that needs an owner decision.
 3. Review the changes since the relevant release and the `Unreleased` changelog. Update `package.version` in `Cargo.toml`, regenerate `Cargo.lock` with Cargo, and prepare exactly one dated version
-   section with substantive, accurate Keep a Changelog entries. Retain `Unreleased`. Do not invent changes, dates, approvals or validation. Flag limitations and proposed notes for review. Verify that
-   the lockfile has no unrelated dependency changes.
+   section with substantive, accurate Keep a Changelog entries. Retain `Unreleased`. Order populated categories Added, Changed, Deprecated, Removed, Fixed, Security. Do not invent changes, dates,
+   approvals or validation. Flag limitations and proposed notes for review. Verify that the lockfile has no unrelated dependency changes. Do not include an h1 (`#`) title in the generated
+   release notes; set the GitHub release title to `v<version>` only, without the product name.
 4. Do not edit the displayed application version independently: the UI, CLI and Windows metadata derive it from `CARGO_PKG_VERSION`. Run the repository checks in `docs/development.md` and the release
    input validator `node .github/scripts/release.cjs prepare <version> <temporary-notes-path>`. Report missing tools, failed checks and any unverified platform behavior.
 5. Prepare a release PR for review if the user requested release preparation and the environment supports it; otherwise provide the exact changes and blocker. Do not merge it. Report the proposed
