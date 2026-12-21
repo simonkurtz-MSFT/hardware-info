@@ -1,5 +1,6 @@
 //! Display decisions for the window, kept free of any drawing code.
 
+use crate::display::Inventory as DisplayInventory;
 use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::number_format::NumberFormat;
@@ -13,6 +14,7 @@ pub(crate) struct DashboardRows {
     pub(crate) numbers: NumberFormat,
     pub(crate) system: Vec<Row>,
     pub(crate) system_note: Option<&'static str>,
+    pub(crate) displays: Vec<Row>,
     pub(crate) mainboard: Vec<Row>,
     pub(crate) cpu: Vec<Row>,
     pub(crate) memory: Vec<Row>,
@@ -40,6 +42,7 @@ impl DashboardRows {
             numbers,
             system,
             system_note,
+            displays: Vec::new(),
             mainboard: mainboard_rows(info),
             cpu: Vec::new(),
             memory: Vec::new(),
@@ -67,6 +70,7 @@ impl DashboardRows {
                     format_temperature(value, unit, &self.numbers)
                 }));
         }
+
         self.neural = npu_rows(info);
         if !info.npus.is_empty() || !info.npu_details.is_empty() {
             self.neural
@@ -74,6 +78,10 @@ impl DashboardRows {
                     format_temperature(value, unit, &self.numbers)
                 }));
         }
+    }
+
+    pub(crate) fn update_displays(&mut self, inventory: &DisplayInventory) {
+        self.displays = inventory.rows(&self.numbers);
     }
 }
 
@@ -162,7 +170,12 @@ impl Columns {
 
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
-            Card::System | Card::Mainboard | Card::Power | Card::Temperatures | Card::Fans => false,
+            Card::System
+            | Card::Displays
+            | Card::Mainboard
+            | Card::Power
+            | Card::Temperatures
+            | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
@@ -187,6 +200,7 @@ impl Columns {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Card {
     System,
+    Displays,
     Power,
     Temperatures,
     Fans,
@@ -202,6 +216,7 @@ impl Card {
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
+            Self::Displays => "Displays",
             Self::Power => "Power & Battery",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",

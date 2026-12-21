@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- A read-only Displays card showing Windows-reported active display count, desktop resolution, refresh rate and orientation. It also shows connection type, refreshes on display-configuration
+  notifications, reports unavailable fields and query errors without guessing, and adds only the owner-approved `Win32_Devices_Display` feature; display data is not persisted.
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
   interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
 

@@ -12,8 +12,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use windows_sys::Win32::Devices::Display::{
+    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+};
 use windows_sys::Win32::Foundation::{
-    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    COLORREF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, HINSTANCE, HWND, LPARAM, LRESULT,
+    POINT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -48,10 +55,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE,
-    WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
+    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
+    WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -60,6 +67,7 @@ use hardware_info::sampler::Sampler;
 use hardware_info::system;
 use hardware_info::win::wide;
 
+use crate::display::{self, Display, Inventory as DisplayInventory};
 use crate::elevation;
 use crate::gdi::{
     DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
@@ -114,6 +122,124 @@ const MAX_START_HEIGHT_PERCENT: i32 = 90;
 
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+const MAX_DISPLAY_PATHS: u32 = 64;
+const MAX_DISPLAY_MODES: u32 = 256;
+const DISPLAY_QUERY_ATTEMPTS: usize = 3;
+
+fn query_display_inventory() -> DisplayInventory {
+    match read_display_paths() {
+        Ok(displays) => DisplayInventory::available(displays),
+        Err(error) => DisplayInventory::unavailable(error),
+    }
+}
+
+fn read_display_paths() -> Result<Vec<Display>, u32> {
+    for _ in 0..DISPLAY_QUERY_ATTEMPTS {
+        let mut path_count = 0;
+        let mut mode_count = 0;
+        // SAFETY: both count pointers are writable and flags request only the
+        // current active display paths; no caller-owned data is modified.
+        let error = unsafe {
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+        };
+        if error != 0 {
+            return Err(error);
+        }
+        if path_count > MAX_DISPLAY_PATHS || mode_count > MAX_DISPLAY_MODES {
+            return Err(ERROR_INVALID_DATA);
+        }
+
+        let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+        let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+        let (mut returned_paths, mut returned_modes) = (path_count, mode_count);
+        // SAFETY: both vectors provide initialized storage matching the
+        // capacities passed in; QueryDisplayConfig fills no more than those
+        // capacities or returns ERROR_INSUFFICIENT_BUFFER.
+        let error = unsafe {
+            QueryDisplayConfig(
+                QDC_ONLY_ACTIVE_PATHS,
+                &mut returned_paths,
+                paths.as_mut_ptr(),
+                &mut returned_modes,
+                modes.as_mut_ptr(),
+                null_mut(),
+            )
+        };
+        if error == ERROR_INSUFFICIENT_BUFFER {
+            continue;
+        }
+        if error != 0 {
+            return Err(error);
+        }
+        if returned_paths > path_count || returned_modes > mode_count {
+            return Err(ERROR_INVALID_DATA);
+        }
+        paths.truncate(returned_paths as usize);
+        modes.truncate(returned_modes as usize);
+        return Ok(paths
+            .iter()
+            .enumerate()
+            .map(|(index, path)| display_from_path(index, path, &modes))
+            .collect());
+    }
+    Err(ERROR_INSUFFICIENT_BUFFER)
+}
+
+fn display_from_path(
+    index: usize,
+    path: &DISPLAYCONFIG_PATH_INFO,
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+) -> Display {
+    let source_mode_index = {
+        // SAFETY: the query uses QDC_ONLY_ACTIVE_PATHS without virtual-mode
+        // awareness, so active sourceInfo.modeInfoIdx is the documented union member.
+        unsafe { path.sourceInfo.Anonymous.modeInfoIdx as usize }
+    };
+    let resolution = modes.get(source_mode_index).and_then(|mode| {
+        if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE {
+            return None;
+        }
+        // SAFETY: `infoType` confirms the active union member is sourceMode.
+        let source_mode = unsafe { mode.Anonymous.sourceMode };
+        (source_mode.width > 0 && source_mode.height > 0)
+            .then_some((source_mode.width, source_mode.height))
+    });
+
+    let label = display_source_label(path, index + 1);
+    Display {
+        label,
+        resolution,
+        refresh_rate: (path.targetInfo.refreshRate.Numerator > 0
+            && path.targetInfo.refreshRate.Denominator > 0)
+            .then_some((
+                path.targetInfo.refreshRate.Numerator,
+                path.targetInfo.refreshRate.Denominator,
+            )),
+        orientation: display::orientation(path.targetInfo.rotation),
+        connection: display::connection(path.targetInfo.outputTechnology),
+    }
+}
+
+fn display_source_label(path: &DISPLAYCONFIG_PATH_INFO, ordinal: usize) -> String {
+    let mut source = DISPLAYCONFIG_SOURCE_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+            size: size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32,
+            adapterId: path.sourceInfo.adapterId,
+            id: path.sourceInfo.id,
+        },
+        ..DISPLAYCONFIG_SOURCE_DEVICE_NAME::default()
+    };
+    // SAFETY: the request header is initialized with the source adapter and
+    // source ID from this active path, and the full source-name packet is writable.
+    let result = unsafe { DisplayConfigGetDeviceInfo(&mut source.header) };
+    if result == 0 {
+        display::source_label(ordinal, Some(&source.viewGdiDeviceName))
+    } else {
+        display::source_label(ordinal, None)
+    }
 }
 
 fn show_placement_error(hwnd: HWND, error: u32, reading: bool) {
@@ -262,6 +388,7 @@ struct Shared {
 
 struct App {
     info: SystemInfo,
+    displays: DisplayInventory,
     snapshot: Snapshot,
     rows: RefCell<DashboardRows>,
     rows_dirty: Cell<bool>,
@@ -311,6 +438,15 @@ struct App {
 }
 
 impl App {
+    fn update_displays(&mut self, displays: DisplayInventory) -> bool {
+        if self.displays == displays {
+            return false;
+        }
+        self.displays = displays;
+        self.rows.borrow_mut().update_displays(&self.displays);
+        true
+    }
+
     fn dashboard_rows(&self) -> Ref<'_, DashboardRows> {
         if self.rows_dirty.get() {
             self.rows
@@ -436,9 +572,12 @@ pub fn run() -> i32 {
             hardware_info::number_format::NumberFormat::invariant()
         }
     };
-    let rows = DashboardRows::new(&info, &first_snapshot, settings.unit, numbers);
+    let mut rows = DashboardRows::new(&info, &first_snapshot, settings.unit, numbers);
+    let displays = query_display_inventory();
+    rows.update_displays(&displays);
     let app = Box::new(App {
         info,
+        displays,
         snapshot: first_snapshot,
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
@@ -2005,6 +2144,12 @@ unsafe extern "system" fn window_proc(
             sync_scrollbar(hwnd);
             0
         }
+        WM_DISPLAYCHANGE => {
+            if app.update_displays(query_display_inventory()) {
+                invalidate(hwnd);
+            }
+            0
+        }
         WM_SHOWWINDOW if wparam != 0 => {
             if let Some(error) = app.placement_load_error.take() {
                 // SAFETY: defer the startup warning until the window is visible.
@@ -2764,6 +2909,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     let rows = app.dashboard_rows();
     let row_label_width = board.row_label_width();
     board.rows(Card::System, &rows.system, rows.system_note);
+    board.rows(Card::Displays, &rows.displays, None);
     if !rows.mainboard.is_empty() {
         board.rows(Card::Mainboard, &rows.mainboard, None);
     }

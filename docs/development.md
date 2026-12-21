@@ -160,6 +160,14 @@ shared code or assets were copied.
 For menu interaction, the same collection commit's `docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md` inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and
 their tests. The browser-specific appearance guidance is adapted to the existing Win32 palette and drawing code; no reference assets or code were copied.
 
+For display reporting, CODE-001's separation of pure decisions from platform calls maps to
+`docs/guides/style-and-coding.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`, implemented in
+`src/ui/display.rs` and the confined Windows boundary in `src/ui/window.rs`, with deterministic tests in
+`src/ui/tests/display.rs`. The local adaptation uses only allowlisted display configuration fields and
+keeps all display data in memory; no reference code or assets were copied. The tests use synthetic
+paths and do not verify live enumeration or monitor hot-plug on physical displays. The ARM64 build is
+cross-compiled and is not executed by the available test environment.
+
 For GitHub Actions, `docs/guides/github-workflows.md` and `.github/instructions/automation.instructions.md` from collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` inform the action pinning
 guidance in `.github/copilot-instructions.md` and the updates in `.github/workflows/ci.yml` and `.github/workflows/release.yml`. The local adaptation requires checking latest stable releases,
 verifying full commit hashes and release tags, and checking runtime compatibility; no reference workflow or code was copied.
