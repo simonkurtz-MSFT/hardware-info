@@ -1,25 +1,25 @@
 # Hardware Info
 
-Hardware Info is a native Windows 11 application and terminal tool for viewing
-local CPU, GPU, NPU, memory, mainboard, temperature and fan information. It
-supports x64 and ARM64 and requires no drivers or account.
+Hardware Info is a native Windows 11 app and terminal tool for checking
+CPU, GPU, NPU, memory, mainboard, temperature and fan information. It supports
+x64 and ARM64 and needs no account or drivers.
 
 ## Why use it
 
-The app reports local hardware details without telemetry, and the terminal
-remains offline. Hardware readings stay on the computer. Release checks are
-disabled by default and must be explicitly enabled. See [Privacy](docs/privacy.md)
-for the enforced boundaries.
+Hardware readings stay on the computer. The app sends no telemetry, and the
+terminal tool remains offline. Release checks are off by default and require
+explicit opt-in. See [Privacy](docs/privacy.md) for the enforced boundaries.
 
-Windows does not provide a universal fan-speed or component-temperature
-mapping. When data is unavailable or ambiguous, Hardware Info shows it as
-unavailable instead of guessing. See [Sensors and limitations](docs/sensors.md).
+Windows does not provide a universal mapping for fan speeds or component
+temperatures. When a reading is unavailable or ambiguous, Hardware Info shows
+it as unavailable instead of guessing. See
+[Sensors and limitations](docs/sensors.md).
 
 ## Get started
 
-Download a matching Windows executable from
+Download a Windows build that matches your system architecture from
 [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases), or build
-from source:
+it locally:
 
 ```powershell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
@@ -27,18 +27,18 @@ cd hardware-info
 cargo run --release --locked --bin hardware-info
 ```
 
-Requirements and source-build details are in
-[Development layout and tests](docs/development.md). For the window and terminal
-interfaces, including keyboard behavior and output examples, see the
+Find prerequisites and source-build details in
+[Development layout and tests](docs/development.md). For window and terminal
+usage, including keyboard shortcuts and output examples, see the
 [User guide](docs/user-guide.md).
 
-The default launch asks for Administrator access and can continue as a standard
-user. Elevation is only a sensor-access and privilege handoff; declining UAC
-does not prevent the app from opening.
+By default, the window asks for Administrator access but can continue as a
+standard user. Elevation is only a sensor-access and privilege handoff;
+declining the UAC prompt does not prevent the app from opening.
 
 The window opens while sensor readings are collected in the background. Fans
-and Temperatures show a collecting message until the first sample arrives;
-additional readings may require scrolling after the initial window sizing.
+and Temperatures show a collecting state until the first sample arrives.
+Additional readings may require scrolling after the window finishes sizing.
 
 ## Project documentation
 

@@ -9,31 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The right-column values in detail rows use a wider, consistent gap from their
-  labels across the dashboard sections.
-- The About menu makes the source repository clickable and no longer displays
+- Detail rows now leave more consistent space between labels and right-column
+  values across the dashboard.
+- The About menu links directly to the source repository and no longer displays
   release-check log entries. Surface fan rows are named "Fan 1" and "Fan 2".
-- The window opens without waiting for its first sensor sample, shows a
-  collecting state, and reuses formatted dashboard rows between repaints.
-  Additional readings may require scrolling after the initial window sizing.
+- The window opens before the first sensor sample arrives, shows a collecting
+  state, and reuses formatted dashboard rows between repaints. Additional
+  readings may require scrolling after the initial window sizing.
 
 ## [1.0.0-beta.3] - 2026-12-20
 
 ### Added
 
 - Repository-wide documentation guidance for source, tests, scripts and
-  automation, plus a concise root README and dedicated user guide.
-- Opt-in, one-shot GitHub release checks in the window, plus a manual About-menu
-  check and validated release-page link. Stable releases are compared with
-  local SemVer logic; prereleases are available only through a separate opt-in.
-  Startup checks are disabled by default, and transient status/log data stays
-  in memory.
+  automation, plus a shorter root README and a dedicated user guide.
+- Opt-in, one-shot GitHub release checks in the window, plus a manual check in
+  About and a validated release-page link. Stable releases use local SemVer
+  comparison; prerelease versions require a separate opt-in. Startup checks
+  remain disabled by default, and transient status and log data stay in memory.
 - Informational, full-source Rust coverage reporting with a pinned Windows x64
-  LLVM toolchain, machine-readable CI artifact and positive/negative test
-  guidance. Deterministic tests cover the window, menu, process meter, settings,
-  tray registration rollback, thermal counter errors, and Surface hub discovery
-  and read failures.
-- Separate coverage totals for the shared Rust library, with fixtures for
+  LLVM toolchain, a machine-readable CI artifact and positive/negative test
+  guidance. Deterministic tests now cover the window, menu, process meter,
+  settings, tray registration rollback, thermal counter errors, and Surface hub
+  discovery and read failures.
+- Separate coverage totals for the shared Rust library, including fixtures for
   SMBIOS, ACPI fan and thermal counter responses and invalid topology records.
 - Restores the window's last normal position and size after a move or resize,
   fitting it to available monitor work areas and current DPI. Reset to defaults
@@ -41,11 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Updated artifact actions to current Node.js 24 releases and documented
-  checking the latest stable action versions and pinning their verified commit
-  hashes.
-- Menu headings switch on hover or Left/Right keys, and menus dismiss when the
-  pointer leaves the connected menu surfaces.
+- Updated artifact actions to Node.js 24 releases and documented how to check
+  the latest stable action versions and pin verified commit hashes.
+- Menu headings switch on hover or with the Left/Right keys, and menus dismiss
+  when the pointer leaves the connected menu surfaces.
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This
   app cards, with left-aligned fan values, a little extra value inset, and a
   shared width-aware label column for narrower windows.
@@ -57,26 +55,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A manually selected release-preparation agent that drafts version and
-  changelog updates for review without independently tagging or publishing.
-- Graphics and neural-processing cards, with multiple display/compute
+  changelog updates for review, but does not tag or publish on its own.
+- Graphics and neural-processing cards now show multiple display or compute
   accelerators, Windows-reported manufacturer, driver provider and version, and
-  honest not-detected or unavailable states. The existing `gpus` and `npus` JSON
+  clear not-detected or unavailable states. The existing `gpus` and `npus` JSON
   name arrays remain unchanged; new `gpuDetails` and `npuDetails` objects add
   stable information without live vendor metrics or device-instance identifiers.
 - SemVer prerelease tags such as `1.2.3-beta.1` use the release workflow and
   publish as GitHub prereleases without selecting Latest.
-- A stable-tag release workflow that reuses CI, validates version-specific
+- The stable-tag release workflow reuses CI, validates version-specific
   changelog notes and main-branch ancestry, builds and checks x64 and ARM64
   archives, and publishes verified assets and checksums from a draft. ARM64 is
   cross-built, not executed on the hosted runner. See `docs/releases.md` for
   preparation, deliberate Latest handling and recovery.
 - Windows version metadata on the console executable, matching the package
   version already embedded in the window executable.
-- Immediate **Run as** switching between Administrator and Standard user using
-  a coordinated self-restart. The original window remains open until the
-  replacement executable and privilege token are verified and the replacement
-  is ready; cancellation or failure leaves the original running. The handoff
-  launches only this executable, uses the interactive shell token for a
+- **Run as** switching now takes effect immediately between Administrator and
+  Standard user through a coordinated self-restart. The original window remains
+  open until the replacement executable and privilege token are verified and
+  the replacement is ready; cancellation or failure leaves the original running.
+  The handoff launches only this executable, uses the interactive shell token for a
   standard-user launch, and reads or writes preferences in the interactive
   user's profile without transferring credentials. `tests/privacy.rs` pins the
   process, token, shell and registry boundaries. This approved exception adds
@@ -101,7 +99,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The owner approved `dxgi.dll` and `dxcore.dll` in the window's import
+- The owner approved `dxgi.dll` and `dxcore.dll` for the window import
   allowlist for future use; neither is used by this build. The CLI allowlist
   remains unchanged. See [Privacy](docs/privacy.md).
 - Moved the Mainboard and BIOS card directly below System when details are
@@ -133,10 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hardware-info-cli` terminal tool with text and `--json` output.
 - Temperatures from the ACPI thermal-zone performance counters, requiring no
   administrator rights or driver.
-- Fan speed from standard ACPI fan devices. When ACPI provides no RPM and a
+- Fan speeds from standard ACPI fan devices. If ACPI provides no RPM and a
   Surface Serial Hub is present, an elevated process can try a read-only
   tachometer query. Standard users see that running as Administrator may help.
-  The window, CLI and JSON flag potentially stale firmware readings. No fan
+  Firmware fan readings may be stale in the window, CLI and JSON output. No fan
   controls, new drivers, libraries or network access were added.
 - Temperatures grouped under System, CPU, GPU and NPU in the window and in the
   terminal text, with a `group` field per sensor in `--json`. A zone is placed
@@ -253,9 +251,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window now opens centered on the primary screen instead of on the area
   above the taskbar, so with a taskbar along the bottom the gaps above and below
   are equal. It is moved only as far as needed to stay clear of the taskbar.
-- The source tree is split by who needs the code: `src/lib/` for what the window
-  and the terminal tool share, `src/ui/` for the window and `src/cli/` for the
-  terminal tool, which can no longer depend on each other. Behavior, binary
+- Code is now grouped by which executable uses it: `src/lib/` holds shared
+  logic, `src/ui/` holds the window, and `src/cli/` holds the terminal tool.
+  The window and terminal tool no longer depend on each other. Behavior, binary
   sizes and the privacy allowlists are unchanged.
 - The centered dashboard now defaults to 1,080 logical pixels wide and the
   window uses up to 90% of the screen's usable height. The privacy and refresh
@@ -264,8 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The window no longer repeats the "Hardware Info" title inside its content (it
   stays in the title bar) and no longer shows a "Hottest" summary beside
   Temperatures. The terminal tool keeps its one-line "Hottest" summary.
-- A temperature group with no identified sensor (typically CPU, GPU and NPU) is
-  left out of the window and the terminal text instead of showing a "no sensor
+- Temperature groups without an identified sensor, usually CPU, GPU and NPU,
+  are left out of the window and terminal text instead of showing a "no sensor
   identified" line. The explanatory note remains. `--json` is unchanged.
 - The Settings drop-down gained a **Minimize to** group, so it is taller. On a
   screen too short for it, its rows are squeezed (to at most 70% of their height)
@@ -285,8 +283,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The dashboard no longer shows a nearly immovable scrollbar when only the
-  blank margin below the last card or warning extends past the window.
+- The dashboard no longer leaves a nearly immovable scrollbar caused only by
+  blank margin below the last card or warning.
 - If Windows hides the tray icon, launching Hardware Info again with the same
   privileges restores the hidden window. Settings calls the option **System
   tray**. The icon accepts both mouse-button release and selection events.
@@ -308,9 +306,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arguments, own path only) and rejects any other process launch or Shell API
   use. No library loading, driver, network access or new crate was added; see
   `docs/privacy.md`.
-- A second, narrow use of the Shell API, for the **Minimize to** tray icon
-  (requested by the owner as a feature; it widens the Shell API allowlist in
-  `tests/privacy.rs`, so the owner should confirm it). `src/ui/tray.rs` may
+- A second narrow use of the Shell API supports the **Minimize to** tray icon.
+  The owner requested this feature even though it widens the Shell API allowlist
+  in `tests/privacy.rs`. `src/ui/tray.rs` may
   import only the names that add, set the version of and delete one
   notification-area icon (`Shell_NotifyIconW` with `NIM_ADD`, `NIM_SETVERSION`
   and `NIM_DELETE`), and the test pins that exact list, the four calls, the fixed
