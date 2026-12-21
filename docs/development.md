@@ -52,23 +52,41 @@ reviewed through code review and the objective Rustdoc/link and Markdown lint ga
 ## Local and CI commands
 
 CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; a separate informational job collects coverage
-after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints but does not run tests because a hosted ARM64 Windows runner is unavailable. Tests may
-compile test executables; GitHub builds distributable release executables only in the tag-triggered release packaging job. Markdown lint limits prose and headings to 200 characters per line; tables,
+after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints all targets but cannot run them without a hosted ARM64 Windows runner. Tests may compile
+test executables; GitHub builds distributable release executables only in the tag-triggered release packaging job. Markdown lint limits prose and headings to 200 characters per line; tables,
 fenced code blocks and lines containing links are exempt.
 
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
+$env:RUSTDOCFLAGS = "-D warnings"
+cargo doc --locked --no-deps
+Remove-Item Env:\RUSTDOCFLAGS
 cargo test --locked
 node .github/scripts/rust-coverage.cjs
 npx --yes markdownlint-cli2@0.24.2 --no-modules
 node --test tests/automation
-cargo clippy --locked --lib --bins --target aarch64-pc-windows-msvc -- -D warnings
+cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc -- -D warnings
 cargo build --release --locked
 cargo build --release --locked --target aarch64-pc-windows-msvc
 ```
 
 The release build commands above are local validation; GitHub runs them only as part of release packaging.
+
+### Rust lint and formatting policy
+
+`Cargo.toml` is the shared lint policy for the library, binaries, build script and tests. The pinned toolchain supplies rustfmt, rustc and Clippy. Rustfmt checks formatting separately; Clippy retains
+its default lint groups and compiler lints, and CI promotes warnings to errors. The manifest denies unsafe operations inside unsafe functions unless explicitly scoped, ignored must-use results and
+unsafe blocks without adjacent safety explanations. It also denies `dbg!` (which can disclose values and locations), unfinished `todo!` and `unimplemented!` paths, and float literals whose precision
+would be silently lost. Fix findings rather than disabling rules; any exception must be as narrow as possible and explain why it is necessary.
+
+The audit evaluated individual restriction lints rather than enabling a whole group. `print_stdout` is unsuitable because terminal output is the CLI's purpose. `mem_forget` is unsuitable for a
+stuck Surface hub request: the driver may still own the transfer buffer and event, so the existing failure path deliberately retains them until process exit.
+
+`cargo fmt --all` checks Cargo's source tree, including test modules; it does not lint macro expansions. On x64, `--all-targets` checks the library, both binaries, the host build script, unit tests
+and integration tests, including Windows and x64 conditional code. ARM64 cross-lint checks the same target categories with ARM64 conditional code, but the build script itself runs on the x64 host.
+There are currently no examples or benches. Neither supported CI target checks non-Windows alternatives, the unsupported-architecture fallback, or ARM64-only host build-script branches. Conditional
+code is checked only when selected, and linting cannot establish runtime behavior; native ARM64 tests and validation of physical devices remain separate release checks.
 
 Both executable icons are generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames
 Cargo's `hardware-info.exe` to `Hardware Info.exe` and `hardware-info-cli.exe` to `Hardware Info CLI.exe`; this does not change the Cargo targets. The icon encoding has fixed
@@ -177,3 +195,6 @@ cross-compiled and is not executed by the available test environment.
 For GitHub Actions, `docs/guides/github-workflows.md` and `.github/instructions/automation.instructions.md` from collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` inform the action pinning
 guidance in `.github/copilot-instructions.md` and the updates in `.github/workflows/ci.yml` and `.github/workflows/release.yml`. The local adaptation requires checking latest stable releases,
 verifying full commit hashes and release tags, and checking runtime compatibility; no reference workflow or code was copied.
+
+The Rust lint policy adapts `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` at the same commit to `Cargo.toml`, `.github/workflows/ci.yml` and this guide. It uses
+Cargo's existing lint configuration and separates formatting, lint and tests; no reference asset was copied.
