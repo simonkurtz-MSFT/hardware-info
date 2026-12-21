@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0-beta.5] - 2026-12-21
+
 ### Changed
 
 - About shows a green link to a newer release directly below the installed version instead of adding release details and a separate link at the bottom.
