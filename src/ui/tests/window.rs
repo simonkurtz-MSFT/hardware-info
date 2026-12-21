@@ -66,7 +66,6 @@ fn dashboard() -> App {
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
         release_check_pending: false,
         release_last_checked: None,
-        release_tag: None,
     }
 }
 
