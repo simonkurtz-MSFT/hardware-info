@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Release archives name the window executable `Hardware Info.exe` and embed
   the thermometer icon so Explorer can display it before the app is launched.
+- Clarified the Copilot engineering priorities for security, privacy,
+  performance, memory use and maintainable, testable code.
+- Separated dashboard row preparation from the native window and removed unused
+  in-memory release-check log entries.
 - The right-column values in detail rows use a wider, consistent gap from their
   labels across the dashboard sections.
 - The About menu makes the source repository clickable and no longer displays

@@ -13,6 +13,9 @@
 | `tests/automation/` | Node.js tests for repository automation, including `sync-main.test.cjs`. |
 | `docs/` | Project documentation and contributor guidance. |
 
+`src/ui/view.rs` prepares dashboard rows and makes layout decisions without
+Win32 calls; `src/ui/window.rs` owns native window state and drawing.
+
 Rust unit-test files are included by their parent source module with
 `#[cfg(test)]` and `#[path = "tests/<module>.rs"]`. This keeps tests out of
 production builds while preserving access to private implementation. They are
@@ -210,6 +213,12 @@ was reviewed at full commit
 informs the responsibility-based layout documented here. Its
 [`templates/instructions/javascript.instructions.md`](https://github.com/simonkurtz-MSFT/best-practices/blob/dd47d8962eeb21d6b3e151dcebfafcad4b5712cc/templates/instructions/javascript.instructions.md)
 informs the automation test naming and discovery guidance.
+
+The collection's `docs/guides/style-and-coding.md` and
+`docs/guides/copilot-customization.md` at that same commit also inform the
+engineering priorities in `.github/copilot-instructions.md`. The local
+adaptation emphasizes privacy-safe measurement and the application's Windows
+and security boundaries; no reference text or assets were copied.
 
 The collection's `docs/guides/style-and-coding.md` and
 `docs/guides/validation-and-releases.md` also inform the handoff's pure
