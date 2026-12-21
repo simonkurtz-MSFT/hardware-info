@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The window opens without waiting for its first sensor sample, shows a
+  collecting state, and reuses formatted dashboard rows between repaints.
+  Additional readings may require scrolling after the initial window sizing.
+
+## [1.0.0-beta.3] - 2026-12-20
+
 ### Added
 
+- Repository-wide documentation guidance for source, tests, scripts and
+  automation, plus a concise root README and dedicated user guide.
 - Opt-in, one-shot GitHub release checks in the window, plus a manual About-menu
   check and validated release-page link. Stable releases are compared with
   local SemVer logic; prereleases are available only through a separate opt-in.
@@ -27,9 +37,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The window opens without waiting for its first sensor sample, shows a
-  collecting state, and reuses formatted dashboard rows between repaints.
-  Additional readings may require scrolling after the initial window sizing.
 - Updated artifact actions to current Node.js 24 releases and documented
   checking the latest stable action versions and pinning their verified commit
   hashes.
