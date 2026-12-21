@@ -2,13 +2,15 @@
 
 use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
+use hardware_info::number_format::NumberFormat;
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, cpu_rows, gpu_rows, mainboard_rows,
-    memory_rows, npu_rows, system_rows,
+    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, cpu_rows, gpu_rows,
+    mainboard_rows, memory_rows, npu_rows, system_rows,
 };
 
 /// Formatted dashboard content, refreshed when live readings or units change.
 pub(crate) struct DashboardRows {
+    pub(crate) numbers: NumberFormat,
     pub(crate) system: Vec<Row>,
     pub(crate) system_note: Option<&'static str>,
     pub(crate) mainboard: Vec<Row>,
@@ -16,11 +18,17 @@ pub(crate) struct DashboardRows {
     pub(crate) memory: Vec<Row>,
     pub(crate) graphics: Vec<Row>,
     pub(crate) neural: Vec<Row>,
+    pub(crate) power: Vec<Row>,
 }
 
 impl DashboardRows {
-    pub(crate) fn new(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> Self {
-        let mut system = system_rows(info);
+    pub(crate) fn new(
+        info: &SystemInfo,
+        snapshot: &Snapshot,
+        unit: TemperatureUnit,
+        numbers: NumberFormat,
+    ) -> Self {
+        let mut system = system_rows(info, &numbers);
         let system_note = system
             .iter()
             .position(|row| row.missing && row.value == PLACEHOLDER_NOTE)
@@ -29,6 +37,7 @@ impl DashboardRows {
                 PLACEHOLDER_NOTE
             });
         let mut rows = Self {
+            numbers,
             system,
             system_note,
             mainboard: mainboard_rows(info),
@@ -36,6 +45,7 @@ impl DashboardRows {
             memory: Vec::new(),
             graphics: Vec::new(),
             neural: Vec::new(),
+            power: Vec::new(),
         };
         rows.update_live(info, snapshot, unit);
         rows
@@ -47,20 +57,21 @@ impl DashboardRows {
         snapshot: &Snapshot,
         unit: TemperatureUnit,
     ) {
-        self.cpu = cpu_rows(info, snapshot);
-        self.memory = memory_rows(info, snapshot);
+        self.power = battery_rows(snapshot, &self.numbers);
+        self.cpu = cpu_rows(info, snapshot, &self.numbers);
+        self.memory = memory_rows(info, snapshot, &self.numbers);
         self.graphics = gpu_rows(info);
         if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
             self.graphics
                 .extend(accelerator_monitor_rows(snapshot, Group::Gpu, |value| {
-                    format_temperature(value, unit)
+                    format_temperature(value, unit, &self.numbers)
                 }));
         }
         self.neural = npu_rows(info);
         if !info.npus.is_empty() || !info.npu_details.is_empty() {
             self.neural
                 .extend(accelerator_monitor_rows(snapshot, Group::Npu, |value| {
-                    format_temperature(value, unit)
+                    format_temperature(value, unit, &self.numbers)
                 }));
         }
     }
@@ -151,7 +162,7 @@ impl Columns {
 
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
-            Card::System | Card::Mainboard | Card::Temperatures | Card::Fans => false,
+            Card::System | Card::Mainboard | Card::Power | Card::Temperatures | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
@@ -176,6 +187,7 @@ impl Columns {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Card {
     System,
+    Power,
     Temperatures,
     Fans,
     Processor,
@@ -190,6 +202,7 @@ impl Card {
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
+            Self::Power => "Power & Battery",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
             Self::Processor => hardware_info::report::CPU_HEADING,
@@ -312,9 +325,17 @@ pub fn centered_origin(screen: Area, work: Area, width: i32, height: i32) -> (i3
 }
 
 /// Formats a Celsius reading in the chosen unit, or `n/a` when there is none.
-pub fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
+pub fn format_temperature(
+    celsius: Option<f64>,
+    unit: TemperatureUnit,
+    numbers: &NumberFormat,
+) -> String {
     match celsius {
-        Some(value) => format!("{:.1} {}", unit.convert_celsius(value), unit.symbol()),
+        Some(value) => format!(
+            "{} {}",
+            numbers.fixed(unit.convert_celsius(value), 1),
+            unit.symbol()
+        ),
         None => "n/a".to_string(),
     }
 }

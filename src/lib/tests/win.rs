@@ -1,5 +1,40 @@
 use super::*;
 
+// Positive tests: the Windows boundary requests only formatting preferences.
+#[test]
+fn regional_settings_are_read_in_order_and_applied() {
+    let mut seen = Vec::new();
+    let numbers = load_number_format(|kind| {
+        seen.push(kind);
+        Ok(match kind {
+            LOCALE_STHOUSAND => ".",
+            LOCALE_SDECIMAL => ",",
+            LOCALE_SGROUPING => "3;0",
+            _ => panic!("unexpected locale field"),
+        }
+        .into())
+    })
+    .unwrap();
+    assert_eq!(seen, [LOCALE_STHOUSAND, LOCALE_SDECIMAL, LOCALE_SGROUPING]);
+    assert_eq!(numbers.integer(12_345), "12.345");
+}
+
+// Negative tests: denied and malformed OS values propagate instead of silently
+// selecting a different locale.
+#[test]
+fn regional_settings_fail_on_os_errors_or_invalid_grouping() {
+    assert_eq!(load_number_format(|_| Err(5)), Err(5));
+    assert_eq!(
+        load_number_format(|kind| Ok(match kind {
+            LOCALE_SGROUPING => "3;;0",
+            LOCALE_STHOUSAND => ",",
+            _ => ".",
+        }
+        .into())),
+        Err(ERROR_INVALID_DATA)
+    );
+}
+
 // Positive tests
 #[test]
 fn wide_round_trips_through_a_pointer() {

@@ -1,14 +1,17 @@
 //! Presentation logic shared by the window and the terminal tool, so the two
 //! cannot disagree about what a snapshot means. Pure functions: no I/O.
 
-use crate::model::{Group, MemoryUse, Snapshot, SystemInfo};
+use crate::model::{
+    BatteryAvailability, BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo,
+};
+use crate::number_format::NumberFormat;
 use crate::smbios::MemoryModule;
 use crate::topology::{CacheGroup, CacheKind, Topology};
 
 /// Formats a fan speed for display.
-pub fn format_rpm(rpm: Option<u32>) -> String {
+pub fn format_rpm(rpm: Option<u32>, numbers: &NumberFormat) -> String {
     match rpm {
-        Some(value) => format!("{value} RPM"),
+        Some(value) => format!("{} RPM", numbers.integer(value)),
         None => "n/a".to_string(),
     }
 }
@@ -75,7 +78,7 @@ fn component_rows(label: &'static str, names: &[String]) -> Vec<Row> {
 
 /// The lines that describe the machine, shared by the text report and the
 /// window so they cannot disagree.
-pub fn system_rows(info: &SystemInfo) -> Vec<Row> {
+pub fn system_rows(info: &SystemInfo, numbers: &NumberFormat) -> Vec<Row> {
     let mut rows = Vec::new();
     match info.device.display_name() {
         Some(name) => {
@@ -89,7 +92,7 @@ pub fn system_rows(info: &SystemInfo) -> Vec<Row> {
     rows.push(Row::found("CPU", info.cpu_name.as_str()));
     rows.push(Row::found(
         "Processors",
-        format!("{} logical", info.logical_processors),
+        format!("{} logical", numbers.integer(info.logical_processors)),
     ));
     rows.extend(component_rows("GPU", &info.gpus));
     rows.extend(component_rows("NPU", &info.npus));
@@ -114,9 +117,13 @@ pub const NPU_HEADING: &str = "Neural Processing Unit (NPU)";
 /// The processor, memory and mainboard sections, in display order. A section
 /// with nothing to say is left out, and so is any line whose value the
 /// machine did not report, rather than shown empty.
-pub fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
+pub fn detail_sections(
+    info: &SystemInfo,
+    snapshot: &Snapshot,
+    numbers: &NumberFormat,
+) -> Vec<Section> {
     let celsius = |value: Option<f64>| match value {
-        Some(value) => format!("{value:.1} \u{b0}C"),
+        Some(value) => format!("{} \u{b0}C", numbers.fixed(value, 1)),
         None => "n/a".to_string(),
     };
     let mut gpu = gpu_rows(info);
@@ -128,10 +135,10 @@ pub fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
         npu.extend(accelerator_monitor_rows(snapshot, Group::Npu, celsius));
     }
     [
-        (CPU_HEADING, cpu_rows(info, snapshot), true),
+        (CPU_HEADING, cpu_rows(info, snapshot, numbers), true),
         (GPU_HEADING, gpu, true),
         (NPU_HEADING, npu, true),
-        ("Memory", memory_rows(info, snapshot), true),
+        ("Memory", memory_rows(info, snapshot, numbers), true),
         ("Mainboard and BIOS", mainboard_rows(info), false),
     ]
     .into_iter()
@@ -150,36 +157,37 @@ pub fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
     .collect()
 }
 
-fn plural(count: u32, noun: &str) -> String {
+fn plural(count: u32, noun: &str, numbers: &NumberFormat) -> String {
+    let value = numbers.integer(count);
     if count == 1 {
-        format!("{count} {noun}")
+        format!("{value} {noun}")
     } else {
-        format!("{count} {noun}s")
+        format!("{value} {noun}s")
     }
 }
 
 /// Formats a clock speed.
-pub fn format_mhz(mhz: u32) -> String {
-    format!("{mhz} MHz")
+pub fn format_mhz(mhz: u32, numbers: &NumberFormat) -> String {
+    format!("{} MHz", numbers.integer(mhz))
 }
 
 /// Formats a memory size given in MB.
-pub fn format_size_mb(mb: u32) -> String {
+pub fn format_size_mb(mb: u32, numbers: &NumberFormat) -> String {
     if mb < 1024 {
-        format!("{mb} MB")
+        format!("{} MB", numbers.integer(mb))
     } else if mb.is_multiple_of(1024) {
-        format!("{} GB", mb / 1024)
+        format!("{} GB", numbers.integer(mb / 1024))
     } else {
-        format!("{:.1} GB", f64::from(mb) / 1024.0)
+        format!("{} GB", numbers.fixed(f64::from(mb) / 1024.0, 1))
     }
 }
 
-fn format_cache_size(bytes: u32) -> String {
+fn format_cache_size(bytes: u32, numbers: &NumberFormat) -> String {
     const MB: u32 = 1024 * 1024;
     if bytes.is_multiple_of(MB) {
-        format!("{} MB", bytes / MB)
+        format!("{} MB", numbers.integer(bytes / MB))
     } else {
-        format!("{} KB", bytes.div_ceil(1024))
+        format!("{} KB", numbers.integer(bytes.div_ceil(1024)))
     }
 }
 
@@ -196,15 +204,15 @@ fn core_class_name(rank: usize, classes: usize, class: u8) -> String {
     }
 }
 
-fn cores_text(topology: &Topology) -> Option<String> {
+fn cores_text(topology: &Topology, numbers: &NumberFormat) -> Option<String> {
     let cores = topology.cores();
     if cores == 0 {
         return None;
     }
     let mut text = format!(
         "{}, {}",
-        plural(cores, "core"),
-        plural(topology.threads(), "thread")
+        plural(cores, "core", numbers),
+        plural(topology.threads(), "thread", numbers)
     );
     let classes = topology.core_groups.len();
     if classes > 1 {
@@ -215,7 +223,7 @@ fn cores_text(topology: &Topology) -> Option<String> {
             .map(|(rank, group)| {
                 format!(
                     "{} {}",
-                    group.cores,
+                    numbers.integer(group.cores),
                     core_class_name(rank, classes, group.efficiency_class)
                 )
             })
@@ -239,17 +247,17 @@ fn cache_label(cache: &CacheGroup) -> Option<&'static str> {
 
 /// One row per cache level and kind, such as `2 × 48 KB + 8 × 32 KB` for a
 /// processor whose cores have different L1 sizes.
-fn cache_rows(topology: &Topology) -> Vec<Row> {
+fn cache_rows(topology: &Topology, numbers: &NumberFormat) -> Vec<Row> {
     let mut rows: Vec<(&'static str, Vec<String>)> = Vec::new();
     for cache in &topology.caches {
         let Some(label) = cache_label(cache) else {
             continue;
         };
-        let size = format_cache_size(cache.size_bytes);
+        let size = format_cache_size(cache.size_bytes, numbers);
         let part = if cache.count == 1 {
             size
         } else {
-            format!("{} \u{d7} {size}", cache.count)
+            format!("{} \u{d7} {size}", numbers.integer(cache.count))
         };
         match rows.iter_mut().find(|(existing, _)| *existing == label) {
             Some((_, parts)) => parts.push(part),
@@ -263,7 +271,7 @@ fn cache_rows(topology: &Topology) -> Vec<Row> {
 
 /// The processor details. `Current clock` comes from the live snapshot, the
 /// rest from the static readings.
-pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
     let processor = &info.hardware.processor;
     let mut rows = Vec::new();
     if let Some(vendor) = &processor.vendor {
@@ -272,7 +280,7 @@ pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
     if let Some(identification) = &processor.identification {
         rows.push(Row::found("Identifier", identification.as_str()));
     }
-    if let Some(text) = cores_text(&processor.topology) {
+    if let Some(text) = cores_text(&processor.topology, numbers) {
         rows.push(Row::found("Cores", text));
     }
     for (label, mhz) in [
@@ -282,10 +290,10 @@ pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
         ("External clock", processor.external_mhz),
     ] {
         if let Some(mhz) = mhz {
-            rows.push(Row::found(label, format_mhz(mhz)));
+            rows.push(Row::found(label, format_mhz(mhz, numbers)));
         }
     }
-    rows.extend(cache_rows(&processor.topology));
+    rows.extend(cache_rows(&processor.topology, numbers));
     if !processor.instruction_sets.is_empty() {
         rows.push(Row::found(
             "Instruction sets",
@@ -296,9 +304,9 @@ pub fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
 }
 
 /// CPU model followed by its available processor details.
-pub fn cpu_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+pub fn cpu_rows(info: &SystemInfo, snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
     let mut rows = vec![Row::found("Model", &info.cpu_name)];
-    rows.extend(processor_rows(info, snapshot));
+    rows.extend(processor_rows(info, snapshot, numbers));
     rows
 }
 
@@ -318,14 +326,14 @@ fn distinct(
     seen
 }
 
-fn installed_text(populated: &[&MemoryModule]) -> Option<String> {
+fn installed_text(populated: &[&MemoryModule], numbers: &NumberFormat) -> Option<String> {
     if populated.is_empty() {
         return None;
     }
-    let count = plural(populated.len() as u32, "module");
+    let count = plural(populated.len() as u32, "module", numbers);
     let sizes: Option<Vec<u32>> = populated.iter().map(|m| m.size_mb).collect();
     Some(match sizes {
-        Some(sizes) => format!("{} in {count}", format_size_mb(sizes.iter().sum())),
+        Some(sizes) => format!("{} in {count}", format_size_mb(sizes.iter().sum(), numbers)),
         None => count,
     })
 }
@@ -338,31 +346,35 @@ fn memory_type_text(populated: &[&MemoryModule]) -> Option<String> {
 
 /// Transfer rates are shown in MT/s, the unit memory makers rate modules in.
 /// It is not the clock in MHz, which for double-data-rate memory is half.
-fn memory_speed_text(populated: &[&MemoryModule]) -> Option<String> {
+fn memory_speed_text(populated: &[&MemoryModule], numbers: &NumberFormat) -> Option<String> {
     let fastest =
         |pick: fn(&MemoryModule) -> Option<u32>| populated.iter().filter_map(|m| pick(m)).max();
     let configured = fastest(|m| m.configured_mts);
     let rated = fastest(|m| m.rated_mts);
     match (configured, rated) {
-        (Some(c), Some(r)) if c != r => Some(format!("{c} MT/s (rated {r} MT/s)")),
-        (Some(c), _) => Some(format!("{c} MT/s")),
-        (None, Some(r)) => Some(format!("{r} MT/s (rated)")),
+        (Some(c), Some(r)) if c != r => Some(format!(
+            "{} MT/s (rated {} MT/s)",
+            numbers.integer(c),
+            numbers.integer(r)
+        )),
+        (Some(c), _) => Some(format!("{} MT/s", numbers.integer(c))),
+        (None, Some(r)) => Some(format!("{} MT/s (rated)", numbers.integer(r))),
         (None, None) => None,
     }
 }
 
-fn memory_use_text(usage: MemoryUse) -> String {
+fn memory_use_text(usage: MemoryUse, numbers: &NumberFormat) -> String {
     format!(
         "{} of {} ({}%)",
-        format_size_mb(usage.used_mb),
-        format_size_mb(usage.total_mb),
-        usage.percent()
+        format_size_mb(usage.used_mb, numbers),
+        format_size_mb(usage.total_mb, numbers),
+        numbers.integer(usage.percent())
     )
 }
 
 /// How one kind of module reads, with its slot name when it stands alone and
 /// a count when several identical ones are listed together.
-fn module_text(module: &MemoryModule, count: u32) -> String {
+fn module_text(module: &MemoryModule, count: u32, numbers: &NumberFormat) -> String {
     let prefix = module
         .locator
         .as_deref()
@@ -373,12 +385,13 @@ fn module_text(module: &MemoryModule, count: u32) -> String {
         return if count == 1 {
             format!("{prefix}empty")
         } else {
-            format!("{count} empty slots")
+            format!("{} empty slots", numbers.integer(count))
         };
     }
-    let size = module
-        .size_mb
-        .map_or_else(|| "size not reported".to_string(), format_size_mb);
+    let size = module.size_mb.map_or_else(
+        || "size not reported".to_string(),
+        |size| format_size_mb(size, numbers),
+    );
     let make = [
         module.manufacturer.as_deref(),
         module.part_number.as_deref(),
@@ -395,13 +408,13 @@ fn module_text(module: &MemoryModule, count: u32) -> String {
     if count == 1 {
         format!("{prefix}{description}")
     } else {
-        format!("{count} \u{d7} {description}")
+        format!("{} \u{d7} {description}", numbers.integer(count))
     }
 }
 
 /// Lists modules that differ individually, by slot name, and merges
 /// identical ones, such as the eight memory devices of a soldered design.
-fn module_rows(modules: &[MemoryModule]) -> Vec<Row> {
+fn module_rows(modules: &[MemoryModule], numbers: &NumberFormat) -> Vec<Row> {
     let mut groups: Vec<(&MemoryModule, u32)> = Vec::new();
     for module in modules {
         let same = |other: &MemoryModule| {
@@ -420,30 +433,30 @@ fn module_rows(modules: &[MemoryModule]) -> Vec<Row> {
         .enumerate()
         .map(|(index, (module, count))| {
             let label = if index == 0 { "Modules" } else { "" };
-            Row::found(label, module_text(module, count))
+            Row::found(label, module_text(module, count, numbers))
         })
         .collect()
 }
 
 /// The memory details: what is installed, from the firmware, and what is in
 /// use now, from the live snapshot.
-pub fn memory_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+pub fn memory_rows(info: &SystemInfo, snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
     let modules = &info.hardware.memory;
     let populated: Vec<&MemoryModule> = modules.iter().filter(|m| m.populated).collect();
     let mut rows = Vec::new();
-    if let Some(text) = installed_text(&populated) {
+    if let Some(text) = installed_text(&populated, numbers) {
         rows.push(Row::found("Installed", text));
     }
     if let Some(text) = memory_type_text(&populated) {
         rows.push(Row::found("Type", text));
     }
-    if let Some(text) = memory_speed_text(&populated) {
+    if let Some(text) = memory_speed_text(&populated, numbers) {
         rows.push(Row::found("Speed", text));
     }
     if let Some(usage) = snapshot.memory {
-        rows.push(Row::found("In use", memory_use_text(usage)));
+        rows.push(Row::found("In use", memory_use_text(usage, numbers)));
     }
-    rows.extend(module_rows(modules));
+    rows.extend(module_rows(modules, numbers));
     rows
 }
 
@@ -516,6 +529,127 @@ pub fn npu_rows(info: &SystemInfo) -> Vec<Row> {
     let mut rows = accelerator_rows("Accelerator", &info.npus, &info.npu_details);
     if !info.npus.is_empty() || !info.npu_details.is_empty() {
         rows.push(Row::found("Type", "Compute accelerator; NPU not confirmed"));
+    }
+    rows
+}
+
+fn estimate_time_text(
+    state: BatteryPowerState,
+    minutes: Option<u32>,
+    numbers: &NumberFormat,
+) -> String {
+    match (state, minutes) {
+        (_, None) => "unavailable".to_string(),
+        (BatteryPowerState::Charging, Some(minutes)) => {
+            format!("Estimated: {} min to full", numbers.integer(minutes))
+        }
+        (BatteryPowerState::Discharging, Some(minutes)) => {
+            format!("Estimated: {} min remaining", numbers.integer(minutes))
+        }
+        (_, Some(_)) => "unavailable".to_string(),
+    }
+}
+
+/// Power and battery details for the left-column card.
+pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
+    if snapshot.batteries.is_empty() {
+        return vec![
+            Row::missing(
+                "Battery",
+                if snapshot.battery_availability == BatteryAvailability::NoBattery {
+                    "No battery detected"
+                } else {
+                    "Battery information unavailable"
+                },
+            ),
+            Row::missing("Charger", "Wattage unavailable"),
+        ];
+    }
+    let mut rows = Vec::new();
+    if snapshot.battery_availability == BatteryAvailability::Partial {
+        rows.push(Row::missing(
+            "Battery",
+            "Some battery information is unavailable",
+        ));
+    }
+    if let Some(watts) = snapshot.charger_watts {
+        rows.push(Row::found(
+            "Charger",
+            format!("{} W (reported)", numbers.integer(watts)),
+        ));
+    } else {
+        rows.push(Row::missing("Charger", "Wattage unavailable"));
+    }
+    for battery in &snapshot.batteries {
+        rows.push(Row::found("Battery", &battery.label));
+        if let Some(percent) = battery.charge_percent {
+            rows.push(Row::found(
+                "",
+                format!("{}% charge", numbers.integer(percent)),
+            ));
+        } else {
+            rows.push(Row::missing("", "Charge unavailable"));
+        }
+        if let Some(remaining) = battery.remaining_mwh {
+            rows.push(Row::found(
+                "",
+                format!("{} mWh remaining", numbers.integer(remaining)),
+            ));
+        } else {
+            rows.push(Row::missing("", "Remaining capacity unavailable"));
+        }
+        if let Some(design) = battery.design_mwh {
+            rows.push(Row::found(
+                "Design",
+                format!("{} mWh", numbers.integer(design)),
+            ));
+        } else {
+            rows.push(Row::missing("Design", "unavailable"));
+        }
+        if let Some(full) = battery.full_mwh {
+            rows.push(Row::found(
+                "Full charge",
+                format!("{} mWh", numbers.integer(full)),
+            ));
+        } else {
+            rows.push(Row::missing("Full charge", "unavailable"));
+        }
+        if let Some(cycles) = battery.cycle_count {
+            rows.push(Row::found("Cycles", numbers.integer(cycles)));
+        } else {
+            rows.push(Row::missing("Cycles", "unavailable"));
+        }
+        if let Some(retention) = battery.retention_percent {
+            rows.push(Row::found(
+                "",
+                format!(
+                    "~{}% capacity-retention estimate",
+                    numbers.integer(retention)
+                ),
+            ));
+        } else {
+            rows.push(Row::missing("", "Capacity-retention estimate unavailable"));
+        }
+        rows.push(Row::found("", battery.power_state.name().to_string()));
+        if let Some(rate) = battery.rate_mw {
+            rows.push(Row::found(
+                "",
+                format!(
+                    "{} W battery rate",
+                    numbers.fixed(f64::from(rate) / 1000.0, 2)
+                ),
+            ));
+        } else {
+            rows.push(Row::missing("", "Charge/discharge rate unavailable"));
+        }
+        if battery.estimated_minutes.is_some() {
+            rows.push(Row::found(
+                "",
+                estimate_time_text(battery.power_state, battery.estimated_minutes, numbers),
+            ));
+        } else {
+            rows.push(Row::missing("", "Time estimate unavailable"));
+        }
     }
     rows
 }

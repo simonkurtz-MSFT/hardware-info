@@ -1,10 +1,21 @@
 use super::*;
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use hardware_info::device::DeviceInfo;
-use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
+use hardware_info::model::{
+    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
 };
+
+fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
+    DashboardRows::new(
+        info,
+        snapshot,
+        unit,
+        hardware_info::number_format::NumberFormat::invariant(),
+    )
+}
 
 fn dashboard() -> App {
     let info = SystemInfo {
@@ -24,7 +35,7 @@ fn dashboard() -> App {
         hardware: Default::default(),
     };
     let snapshot = Snapshot::default();
-    let rows = DashboardRows::new(&info, &snapshot, Settings::default().unit);
+    let rows = fixture_rows(&info, &snapshot, Settings::default().unit);
     App {
         info,
         snapshot,
@@ -95,11 +106,7 @@ fn measure_synthetic_dashboard_repaints() {
     app.info.hardware.board.model = Some("Fixture board".into());
     app.info.gpus.push("Fixture display adapter".into());
     app.info.npus.push("Fixture compute adapter".into());
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     app.rebuild_resources();
     let dc = Canvas::new();
     let client = RECT {
@@ -162,12 +169,9 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         }),
         cpu_mhz: Some(2400),
         warnings: vec!["Some fixture readings are unavailable.".into()],
+        ..Snapshot::default()
     };
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     app.rebuild_resources();
     app.bar_hot = Some(BarMenu::Settings);
     let dc = Canvas::new();
@@ -184,6 +188,17 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         let span = app.live_span.get();
         assert!(span.0 < span.1 && span.1 <= height);
         assert!(hints.buttons.iter().any(|hint| hint.card == Card::App));
+        let power_hint = hints
+            .buttons
+            .iter()
+            .find(|hint| hint.card == Card::Power)
+            .unwrap();
+        assert!(power_hint.text.contains("Smart Charging"));
+        assert!(
+            power_hint
+                .text
+                .contains("whether it affects the reported capacity is unknown")
+        );
         assert!(hints.popup.is_some());
         let before = hints
             .buttons
@@ -1539,15 +1554,25 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
     let mut app = dashboard();
     app.sampling_pending = true;
     app.info.gpus.push("Fixture adapter".into());
-    app.rows = RefCell::new(DashboardRows::new(
-        &app.info,
-        &app.snapshot,
-        app.settings.unit,
-    ));
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
     let window = HiddenWindow::new(app);
     let app = app_from_window(window.0).unwrap();
     let snapshot = Snapshot {
         cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(10),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Charging,
+            rate_mw: Some(10_000),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(120),
+        }],
         temperatures: vec![Temperature {
             id: "gpu".into(),
             label: "Fixture zone".into(),
@@ -1577,6 +1602,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .cpu
             .iter()
             .any(|row| row.value == "2400 MHz")
+    );
+    assert!(
+        app.dashboard_rows()
+            .power
+            .iter()
+            .any(|row| row.value == "50% charge")
     );
     assert!(
         app.dashboard_rows()

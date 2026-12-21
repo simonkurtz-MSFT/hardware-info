@@ -1,7 +1,8 @@
 //! Saves the window's settings in one small registry key of the interactive
 //! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): display
 //! preferences and the normal window bounds, updated only after user changes
-//! and removed by reset.
+//! and removed by reset. It also reads regional number preferences under the
+//! intended user's existing profile scope without saving them.
 //!
 //! This is the only code in the program that writes anything, and
 //! `tests/privacy.rs` keeps registry writes confined to this file. Failures are
@@ -45,6 +46,15 @@ const DELETE_ACCESS: u32 = 0x0001_0000;
 /// The saved settings, or the defaults for anything not saved or not valid.
 pub fn load(profile_token: usize) -> Result<Settings, u32> {
     with_current_user(profile_token, KEY_READ, |root| Ok(load_at(root, KEY)))
+}
+
+/// Reads regional number preferences from the intended user's profile.
+pub fn load_number_format(
+    profile_token: usize,
+) -> Result<hardware_info::number_format::NumberFormat, u32> {
+    with_current_user(profile_token, KEY_READ, |_| {
+        hardware_info::win::user_number_format()
+    })
 }
 
 /// Saves `settings` to the interactive user's profile.

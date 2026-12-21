@@ -1,9 +1,19 @@
 use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::hardware::{Board, Hardware, Processor};
-use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
+use hardware_info::model::{
+    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
+};
 use hardware_info::smbios::MemoryModule;
 use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
+
+fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
+    super::render_text(info, snapshot, version, &NumberFormat::invariant())
+}
+
+fn format_celsius(value: Option<f64>) -> String {
+    super::format_celsius(value, &NumberFormat::invariant())
+}
 
 fn info() -> SystemInfo {
     SystemInfo {
@@ -90,6 +100,92 @@ fn grouped_snapshot() -> Snapshot {
         ],
         ..Snapshot::default()
     }
+}
+
+// Positive tests
+#[test]
+fn battery_inventory_state_is_visible_in_text_and_json() {
+    let snapshot = Snapshot {
+        battery_availability: BatteryAvailability::NoBattery,
+        ..Snapshot::default()
+    };
+    assert!(render_text(&info(), &snapshot, "test").contains("No battery detected"));
+    assert!(
+        render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"noBattery\"")
+    );
+}
+
+#[test]
+fn battery_details_have_separate_labels_and_values_in_text() {
+    let snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: None,
+            cycle_count: Some(10),
+            retention_percent: None,
+            power_state: BatteryPowerState::Unknown,
+            rate_mw: None,
+            temperature_tenth_kelvin: None,
+            estimated_minutes: None,
+        }],
+        ..Snapshot::default()
+    };
+    let text = render_text(&info(), &snapshot, "test");
+    for (label, value) in [
+        ("Design:", "50000 mWh"),
+        ("Full charge:", "unavailable"),
+        ("Cycles:", "10"),
+    ] {
+        assert!(
+            text.lines()
+                .any(|line| line.trim_start().starts_with(label) && line.ends_with(value))
+        );
+    }
+}
+
+#[test]
+fn text_uses_regional_separators_but_json_keeps_numeric_values() {
+    let snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(1200),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Discharging,
+            rate_mw: Some(-1470),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(1200),
+        }],
+        ..Snapshot::default()
+    };
+    let de = NumberFormat::new(".", ",", "3;0").unwrap();
+    let text = super::render_text(&info(), &snapshot, "test", &de);
+    assert!(text.contains("50.000 mWh"));
+    assert!(text.contains("2.400 MHz"));
+    assert!(text.contains("-1,47 W battery rate"));
+    let json = render_json(&info(), &snapshot, "test");
+    assert!(json.contains("\"designMwh\":50000"));
+    assert!(json.contains("\"rateMw\":-1470"));
+    assert!(!json.contains("50.000"));
+}
+
+// Negative tests
+#[test]
+fn unavailable_battery_inventory_is_not_reported_as_empty() {
+    let snapshot = Snapshot::default();
+    assert!(render_text(&info(), &snapshot, "test").contains("Battery information unavailable"));
+    assert!(
+        render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"unavailable\"")
+    );
 }
 
 // Positive tests
