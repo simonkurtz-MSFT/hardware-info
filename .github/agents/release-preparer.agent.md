@@ -36,6 +36,12 @@ permissions.
    Do not merge it. Report the proposed version, PR or local changes, validation
    results, and remaining approval-dependent steps.
 
+## Documentation review
+
+Documentation changes must accurately describe behavior and limits. Verify that
+new release notes match the implementation and that README and `docs/` links
+remain valid. Do not infer success or unavailable behavior from missing output.
+
 ## Tagging and publication boundary
 
 Preparing a PR is not approval to merge, create or push a tag, publish a release,

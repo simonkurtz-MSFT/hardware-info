@@ -1,3 +1,11 @@
+/**
+ * Collect and validate informational Rust source coverage.
+ *
+ * The script runs the pinned nightly LLVM coverage toolchain, validates the
+ * machine-readable report against the production source inventory and prints
+ * totals. Missing tools or malformed reports are errors; coverage counts are
+ * intentionally not treated as pass/fail thresholds.
+ */
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');

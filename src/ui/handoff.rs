@@ -1,3 +1,11 @@
+//! Pure privilege-handoff contracts and coordination helpers.
+//!
+//! The window's elevation boundary serializes a request in a restricted command
+//! line, validates the replacement process and token, and coordinates a
+//! coordinated restart. This module describes the wire format and outcome types;
+//! actual process creation and token inspection remain in platform-specific
+//! helpers in `src/ui/elevation.rs`.
+
 use std::time::Duration;
 
 use crate::settings::{RunAs, Settings};

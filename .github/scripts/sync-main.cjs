@@ -1,3 +1,10 @@
+/**
+ * Synchronize eligible same-repository pull request branches with main.
+ *
+ * Pull requests must have the sync-main label and target main. The script
+ * rechecks mergeability and head SHA around GitHub's update operation to avoid
+ * overwriting a changed branch. It only requests GitHub's branch update API.
+ */
 const { setTimeout: delay } = require('node:timers/promises');
 
 function eligible(pr) {

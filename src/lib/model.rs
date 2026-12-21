@@ -1,4 +1,8 @@
-//! Plain data types shared by the sensor readers and the renderers.
+//! Data types shared by sensor readers and renderers.
+//!
+//! These types use `Option` for unavailable readings and explicit strings for
+//! values that must remain understandable to users. They do not contain live
+//! identifiers or machine-unique data.
 
 use crate::device::DeviceInfo;
 use crate::hardware::Hardware;

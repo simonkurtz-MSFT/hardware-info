@@ -1,4 +1,8 @@
-//! One sampling pass over every sensor source.
+//! Coordinates sensor reads into one [`Snapshot`].
+//!
+//! `Sampler` keeps open handles between passes and separates the initial
+//! standard reads from slower elevated-only fallbacks. The standard pass must
+//! remain independent of Surface Serial Hub access so startup stays responsive.
 
 use crate::fan::AcpiFans;
 use crate::live::{ProcessorClock, memory_use};
