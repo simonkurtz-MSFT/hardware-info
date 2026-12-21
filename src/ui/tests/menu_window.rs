@@ -126,7 +126,11 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
 
     let about = popup(&owner, menu::about_entries(), false);
     let menu = about.menu();
-    let row = menu.entries.iter().position(Entry::is_selectable).unwrap();
+    let row = menu
+        .entries
+        .iter()
+        .position(|entry| entry.id() == Some(menu::ID_AUTHOR_WEBSITE))
+        .unwrap();
     let position = ((menu.tops[row] as LPARAM + 1) << 16) | 40;
     about.send(WM_PAINT, 0);
     about.send(WM_LBUTTONUP, position);

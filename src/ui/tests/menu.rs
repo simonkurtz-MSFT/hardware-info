@@ -53,7 +53,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Celsius (\u{b0}C)",
             "Match Windows",
             "Administrator",
-            "Taskbar"
+            "Taskbar",
+            "Off"
         ]
     );
     let changed = Settings {
@@ -62,6 +63,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         theme: Theme::Dark,
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: false,
     };
     assert_eq!(
         checked_labels(&changed),
@@ -70,7 +72,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Fahrenheit (\u{b0}F)",
             "Dark",
             "Standard user",
-            "System tray"
+            "System tray",
+            "Off"
         ]
     );
 }
@@ -103,6 +106,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         theme: Theme::Light,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::Taskbar,
+        check_for_updates: false,
     };
     let dark = settings_for_command(current, ID_THEME + 2).unwrap();
     assert_eq!(dark.theme, Theme::Dark);
@@ -299,15 +303,34 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
 }
 
 #[test]
-fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
+fn about_offers_release_check_and_author_website_for_mouse_and_keyboard_activation() {
     let entries = about_entries();
     let selectable: Vec<_> = entries
         .iter()
         .enumerate()
         .filter(|(_, entry)| entry.is_selectable())
         .collect();
-    assert_eq!(selectable.len(), 1);
-    let (index, entry) = selectable[0];
+    assert_eq!(selectable.len(), 2);
+    assert!(selectable.iter().any(|(_, entry)| matches!(
+        entry,
+        Entry::Command {
+            id: ID_CHECK_RELEASE,
+            label: "Check for a newer release"
+        }
+    )));
+    let (index, entry) = selectable
+        .iter()
+        .find(|(_, entry)| {
+            matches!(
+                entry,
+                Entry::Command {
+                    id: ID_AUTHOR_WEBSITE,
+                    ..
+                }
+            )
+        })
+        .copied()
+        .unwrap();
     assert_eq!(
         *entry,
         Entry::Command {
@@ -316,8 +339,8 @@ fn about_offers_only_the_author_website_for_mouse_and_keyboard_activation() {
         }
     );
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
-    assert_eq!(step(&entries, None, true), Some(index));
-    assert_eq!(step(&entries, None, false), Some(index));
+    assert!(step(&entries, None, true).is_some());
+    assert!(step(&entries, None, false).is_some());
     let tops = row_tops(&entries, identity);
     assert_eq!(row_at(&tops, tops[index]), Some(index));
     assert_eq!(entries[index].id(), Some(ID_AUTHOR_WEBSITE));

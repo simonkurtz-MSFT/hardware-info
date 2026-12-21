@@ -76,6 +76,7 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
                                     theme,
                                     run_as,
                                     minimize_to,
+                                    check_for_updates: false,
                                 },
                                 reset,
                             };
@@ -574,6 +575,7 @@ fn failed_transition_remembers_actual_mode_without_changing_other_preferences() 
                     RunAs::Administrator
                 },
                 minimize_to: MinimizeTo::SystemTray,
+                check_for_updates: false,
             };
             let mut settings = original;
             let mut saved = None;

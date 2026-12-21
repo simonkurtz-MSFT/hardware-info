@@ -10,7 +10,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Foundation::{
     COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
@@ -75,6 +75,7 @@ use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED};
 use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
+use crate::release_check;
 use crate::settings::{
     HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
     transition_decision,
@@ -95,6 +96,7 @@ const WM_RECOVER_TRAY: u32 = WM_APP + 6;
 const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
 const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
 const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
+const WM_RELEASE_RESULT: u32 = WM_APP + 11;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
@@ -301,6 +303,11 @@ struct App {
     tray_icon: HICON,
     /// The message Explorer sends when its taskbar is created again.
     taskbar_created: u32,
+    release_status: Arc<Mutex<release_check::ReleaseStatus>>,
+    release_check_pending: bool,
+    release_last_checked: Option<String>,
+    release_tag: Option<String>,
+    release_log: Vec<String>,
 }
 
 impl App {
@@ -433,6 +440,11 @@ pub fn run() -> i32 {
         bar_hot: None,
         tray_icon: null_mut(),
         taskbar_created: 0,
+        release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
+        release_check_pending: false,
+        release_last_checked: None,
+        release_tag: None,
+        release_log: Vec::new(),
     });
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
@@ -520,6 +532,54 @@ fn start_dashboard_worker(
     }
 }
 
+fn checked_date() -> Option<String> {
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let days = seconds / 86_400;
+    let z = days as i64 + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    if month <= 2 {
+        year += 1;
+    }
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+fn start_release_check(hwnd: HWND, app: &mut App) {
+    if app.release_check_pending {
+        return;
+    }
+    app.release_check_pending = true;
+    *app.release_status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = release_check::ReleaseStatus::Checking;
+    app.release_last_checked = checked_date();
+    app.release_log.push(format!(
+        "{}: Check started",
+        app.release_last_checked
+            .as_deref()
+            .unwrap_or("unknown date")
+    ));
+    app.release_log.truncate(20);
+    let status: Arc<Mutex<release_check::ReleaseStatus>> = Arc::clone(&app.release_status);
+    let owner = hwnd as usize;
+    thread::spawn(move || {
+        let result = release_check::check(env!("CARGO_PKG_VERSION"));
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => release_check::ReleaseStatus::Failed(error),
+        };
+        *status.lock().unwrap_or_else(PoisonError::into_inner) = result;
+        // SAFETY: owner is the live window handle that started this check.
+        unsafe { PostMessageW(owner as HWND, WM_RELEASE_RESULT, 0, 0) };
+    });
+}
+
 fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Settings) -> bool {
     match startup_action {
         StartupAction::WaitForHiddenCommit => {
@@ -538,6 +598,11 @@ fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Setti
         StartupAction::Show | StartupAction::ShowWithPrivilegeError => {
             // SAFETY: `hwnd` is a live window owned by this thread.
             unsafe { ShowWindow(hwnd, SW_SHOW) };
+            if let Some(app) = app_from_window(hwnd)
+                && app.settings.check_for_updates
+            {
+                start_release_check(hwnd, app);
+            }
             if startup_action == StartupAction::ShowWithPrivilegeError {
                 show_startup_error(
                     "Windows could not determine Hardware Info's active privilege level. \
@@ -762,11 +827,21 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
         x: item.left,
         y: scale(menu::BAR_HEIGHT, app.dpi),
     };
-    let (entries, colors, dpi) = (
-        menu.entries(&app.settings),
-        menu_colors(app.palette()),
-        app.dpi,
-    );
+    let entries = if menu == BarMenu::About {
+        let status = app
+            .release_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        menu::about_entries_with_status(
+            &status,
+            app.release_last_checked.as_deref(),
+            &app.release_log,
+        )
+    } else {
+        menu.entries(&app.settings)
+    };
+    let (colors, dpi) = (menu_colors(app.palette()), app.dpi);
     // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
     unsafe { ClientToScreen(hwnd, &mut anchor) };
     let popup = open(
@@ -1829,6 +1904,56 @@ unsafe extern "system" fn window_proc(
         // SAFETY: default handling for messages before/after the App exists.
         return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
     };
+
+    if message == WM_COMMAND && wparam == menu::ID_CHECK_RELEASE as usize && lparam == 0 {
+        start_release_check(hwnd, app);
+        invalidate(hwnd);
+        return 0;
+    }
+
+    if message == WM_COMMAND && wparam == menu::ID_OPEN_RELEASE as usize && lparam == 0 {
+        if let Some(tag) = app.release_tag.clone()
+            && let Err(code) = crate::github_links::open_release(hwnd, &tag)
+        {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the release page (Windows Shell error {code})."
+            ));
+            // SAFETY: hwnd is live and both strings are NUL-terminated.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
+    }
+
+    if message == WM_RELEASE_RESULT {
+        app.release_check_pending = false;
+        let status = app
+            .release_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        app.release_tag = match &status {
+            release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
+            _ => None,
+        };
+        let line = match &status {
+            release_check::ReleaseStatus::Newer { tag, .. } => {
+                format!("Newer release found: {tag}")
+            }
+            release_check::ReleaseStatus::UpToDate => "Check complete: up to date".to_string(),
+            release_check::ReleaseStatus::Failed(error) => format!("Check failed: {error}"),
+            _ => "Check complete".to_string(),
+        };
+        app.release_log.push(format!(
+            "{}: {line}",
+            app.release_last_checked
+                .as_deref()
+                .unwrap_or("unknown date")
+        ));
+        app.release_log.truncate(20);
+        invalidate(hwnd);
+        return 0;
+    }
 
     if message == app.taskbar_created && message != 0 {
         if !app.tray_icon.is_null() {

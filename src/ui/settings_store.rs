@@ -33,6 +33,7 @@ const WINDOW_TOP_VALUE: &str = "WindowTop";
 const WINDOW_WIDTH_VALUE: &str = "WindowWidth";
 const WINDOW_HEIGHT_VALUE: &str = "WindowHeight";
 const WINDOW_DPI_VALUE: &str = "WindowDpi";
+const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_PATH_NOT_FOUND: u32 = 3;
@@ -148,6 +149,7 @@ fn load_at(root: HKEY, key: &str) -> Settings {
         read_dword(root, key, THEME_VALUE),
         read_dword(root, key, RUN_AS_VALUE),
         read_dword(root, key, MINIMIZE_VALUE),
+        read_dword(root, key, CHECK_FOR_UPDATES_VALUE),
     )
 }
 
@@ -223,7 +225,7 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
     if status != 0 {
         return Err(status);
     }
-    let (refresh, unit, theme, run_as, minimize_to) = settings.to_stored();
+    let (refresh, unit, theme, run_as, minimize_to, check_for_updates) = settings.to_stored();
     let mut first_error = None;
     for (name, value) in [
         (REFRESH_VALUE, refresh),
@@ -231,6 +233,7 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         (THEME_VALUE, theme),
         (RUN_AS_VALUE, run_as),
         (MINIMIZE_VALUE, minimize_to),
+        (CHECK_FOR_UPDATES_VALUE, check_for_updates),
     ] {
         if let Err(error) = set_dword(handle, name, value) {
             first_error.get_or_insert(error);

@@ -12,9 +12,10 @@ pub struct HandoffRequest {
 }
 
 pub fn arguments(request: HandoffRequest) -> String {
-    let (refresh, unit, theme, run_as, minimize_to) = request.settings.to_stored();
+    let (refresh, unit, theme, run_as, minimize_to, check_for_updates) =
+        request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{}",
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{}",
         u8::from(request.reset)
     )
 }
@@ -26,7 +27,16 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         .map(str::parse)
         .collect::<Result<_, _>>()
         .ok()?;
-    let [refresh, unit, theme, run_as, minimize_to, reset] = values.as_slice() else {
+    let [
+        refresh,
+        unit,
+        theme,
+        run_as,
+        minimize_to,
+        check_for_updates,
+        reset,
+    ] = values.as_slice()
+    else {
         return None;
     };
     if *reset > 1 {
@@ -38,13 +48,21 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         Some(*theme),
         Some(*run_as),
         Some(*minimize_to),
+        Some(*check_for_updates),
     );
-    (settings.to_stored() == (*refresh, *unit, *theme, *run_as, *minimize_to)).then_some(
-        HandoffRequest {
+    (settings.to_stored()
+        == (
+            *refresh,
+            *unit,
+            *theme,
+            *run_as,
+            *minimize_to,
+            *check_for_updates,
+        ))
+        .then_some(HandoffRequest {
             settings,
             reset: *reset == 1,
-        },
-    )
+        })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

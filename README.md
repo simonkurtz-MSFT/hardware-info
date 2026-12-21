@@ -10,9 +10,11 @@ clock speeds and instruction sets, the installed memory and the mainboard and
 BIOS. It appears in a small window or as text/JSON in a terminal. It is built for
 x64 and ARM64, is a few hundred kilobytes, and uses a few megabytes of memory.
 
-**The application itself makes no network requests.** There is no telemetry, no
-update check, no account and no cloud. Everything is read locally and shown on
-screen. Selecting the author's website in About explicitly opens your browser;
+**Hardware readings remain on the computer.** There is no telemetry or account
+cloud. Release checks are opt-in and disabled by default. When enabled, the
+window makes one anonymous HTTPS request at startup or when manually selected
+in About. Everything else is read locally and shown on screen. Selecting the
+author's website in About explicitly opens your browser;
 the browser makes its own request, without any hardware readings or device
 details from the app.
 

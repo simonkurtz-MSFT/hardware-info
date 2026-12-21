@@ -9,6 +9,7 @@ fn defaults_match_the_original_behavior() {
     assert_eq!(settings.theme, Theme::System);
     assert_eq!(settings.run_as, RunAs::Administrator);
     assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
+    assert!(!settings.check_for_updates);
 }
 
 #[test]
@@ -24,10 +25,18 @@ fn every_choice_survives_a_round_trip() {
                             theme,
                             run_as,
                             minimize_to,
+                            check_for_updates: false,
                         };
-                        let (r, u, t, a, m) = settings.to_stored();
+                        let (r, u, t, a, m, c) = settings.to_stored();
                         assert_eq!(
-                            Settings::from_stored(Some(r), Some(u), Some(t), Some(a), Some(m)),
+                            Settings::from_stored(
+                                Some(r),
+                                Some(u),
+                                Some(t),
+                                Some(a),
+                                Some(m),
+                                Some(c)
+                            ),
                             settings
                         );
                     }
@@ -40,14 +49,14 @@ fn every_choice_survives_a_round_trip() {
 // Negative tests
 #[test]
 fn unknown_or_missing_values_fall_back_one_by_one() {
-    let restored = Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1));
+    let restored = Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1), Some(1));
     assert_eq!(restored.refresh, RefreshInterval::OneSecond);
     assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
     assert_eq!(restored.theme, Theme::System);
     assert_eq!(restored.run_as, RunAs::StandardUser);
     assert_eq!(restored.minimize_to, MinimizeTo::SystemTray);
     assert_eq!(
-        Settings::from_stored(None, Some(99), Some(99), Some(99), Some(99)),
+        Settings::from_stored(None, Some(99), Some(99), Some(99), Some(99), Some(99)),
         Settings::default()
     );
 }
@@ -74,6 +83,7 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
         theme: Theme::Dark,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: false,
     };
     assert_eq!(
         settings.with_active_mode(false),
@@ -106,15 +116,30 @@ fn minimize_to_is_saved_as_a_yes_or_no_value() {
 }
 
 #[test]
+fn automatic_release_checks_are_saved_as_a_yes_or_no_value() {
+    for enabled in [false, true] {
+        let settings = Settings {
+            check_for_updates: enabled,
+            ..Settings::default()
+        };
+        assert_eq!(settings.to_stored().5, u32::from(enabled));
+    }
+    assert_eq!(
+        Settings::from_stored(Some(1), Some(0), Some(0), Some(1), Some(0), Some(99)),
+        Settings::default()
+    );
+}
+
+#[test]
 fn settings_saved_before_run_as_existed_ask_for_administrator() {
-    let restored = Settings::from_stored(Some(2), Some(0), Some(1), None, None);
+    let restored = Settings::from_stored(Some(2), Some(0), Some(1), None, None, None);
     assert_eq!(restored.run_as, RunAs::Administrator);
     assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
 }
 
 #[test]
 fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
-    let restored = Settings::from_stored(Some(2), Some(0), Some(1), Some(0), None);
+    let restored = Settings::from_stored(Some(2), Some(0), Some(1), Some(0), None, None);
     assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
     assert_eq!(restored.run_as, RunAs::StandardUser);
 }
