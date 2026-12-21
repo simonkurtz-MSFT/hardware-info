@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Keep Settings open after choosing an option or resetting defaults, updating its checkmarks and colors immediately.
 - Restored the beta.7 changelog heading and expanded the 1.0.0 notes to cover the full stable release, not only the last beta's changes.
 
 ## [1.0.0] - 2026-12-21

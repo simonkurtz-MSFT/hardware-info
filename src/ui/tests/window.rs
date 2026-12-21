@@ -440,6 +440,65 @@ fn startup_fits_saved_bounds_to_a_monitor_and_ignores_invalid_bounds() {
 
 struct HiddenWindow(HWND);
 
+// Apply fixture settings without touching the registry or starting a handoff.
+#[test]
+fn open_settings_menu_reflects_applied_choices_and_reset() {
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let app = app_from_window(window.0).unwrap();
+    app.elevated = Some(true);
+    let changed = Settings {
+        unit: TemperatureUnit::Fahrenheit,
+        theme: Theme::Dark,
+        ..app.settings
+    };
+    apply_settings_with(window.0, app, changed, false, |_| Ok(()));
+    refresh_settings_menu(window.0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&changed)
+    );
+
+    let app = app_from_window(window.0).unwrap();
+    apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
+    refresh_settings_menu(window.0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&Settings::default())
+    );
+}
+
+// An already-active choice exercises the real command route without writing
+// the user's registry or launching a privilege handoff.
+#[test]
+fn settings_command_refreshes_the_open_popup() {
+    let mut app = dashboard();
+    app.elevated = Some(true);
+    let window = HiddenWindow::new(app);
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let mut entries = menu::settings_entries(&Settings::default());
+    let id = entries.iter().find_map(|entry| entry.id()).unwrap();
+    entries.retain(|entry| entry.id() != Some(id));
+    let app = app_from_window(window.0).unwrap();
+    assert!(menu_window::update(
+        popup,
+        (10, 36),
+        entries,
+        BarMenu::Settings.popup_width(),
+        menu_colors(app.palette()),
+    ));
+    window.send(WM_COMMAND, id as WPARAM, 0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&Settings::default())
+    );
+}
+
 // Exercise delivery without starting a network request. A completed check
 // updates only the About popup, including failure and newer-release states.
 #[test]
