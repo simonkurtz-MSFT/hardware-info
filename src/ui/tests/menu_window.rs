@@ -96,6 +96,58 @@ pub(crate) fn entries(popup: HWND) -> Vec<Entry> {
     menu_from_window(popup).unwrap().entries.clone()
 }
 
+// Positive tests: every Settings command, including Reset, stays open for
+// both input methods; the hidden owner never applies or persists the choices.
+#[test]
+fn settings_choices_keep_popup_open_for_mouse_and_keyboard() {
+    let owner = HiddenWindow::owner();
+    let entries = menu::settings_entries(&Settings::default());
+    for (row, entry) in entries.iter().enumerate() {
+        let Some(id) = entry.id() else { continue };
+        for keyboard in [false, true] {
+            let settings = popup(&owner, entries.clone(), keyboard);
+            if keyboard {
+                send_key(settings.0, VK_HOME);
+                for _ in entries[..row].iter().filter(|entry| entry.is_selectable()) {
+                    send_key(settings.0, VK_DOWN);
+                }
+                send_key(settings.0, VK_SPACE);
+            } else {
+                let position = ((settings.menu().tops[row] as LPARAM + 1) << 16) | 40;
+                settings.send(WM_LBUTTONDOWN, position);
+                settings.send(WM_LBUTTONUP, position);
+            }
+            assert_eq!(owner.take_message(WM_COMMAND).unwrap().wParam, id as WPARAM);
+            assert!(owner.take_message(WM_MENU_CLOSED).is_none());
+            assert!(menu_from_window(settings.0).is_some());
+            send_key(settings.0, VK_ESCAPE);
+            assert!(owner.take_message(WM_MENU_CLOSED).is_some());
+        }
+    }
+}
+
+// Changing a live popup's palette discards its cached GDI objects.
+#[test]
+fn updating_popup_recreates_objects_for_new_colors() {
+    let owner = HiddenWindow::owner();
+    let settings = popup(&owner, menu::settings_entries(&Settings::default()), true);
+    settings.send(WM_PAINT, 0);
+    assert!(settings.menu().objects.is_some());
+    let mut colors = settings.menu().colors;
+    colors.background ^= 0xffffff;
+    assert!(update(
+        settings.0,
+        (10, 36),
+        menu::settings_entries(&Settings::default()),
+        350,
+        colors,
+    ));
+    assert!(settings.menu().objects.is_none());
+    assert!(settings.menu().colors == colors);
+    settings.send(WM_PAINT, 0);
+    assert!(settings.menu().objects.is_some());
+}
+
 // Positive and negative: manual checks keep the popup open for both input
 // methods; other commands and Escape retain their usual dismissal behavior.
 #[test]
@@ -133,6 +185,7 @@ fn release_check_keeps_popup_open_for_mouse_and_keyboard() {
                 None,
             ),
             350,
+            about.menu().colors,
         ));
         assert_eq!(
             about.menu().hot.and_then(|i| about.menu().entries[i].id()),
@@ -148,7 +201,15 @@ fn release_check_keeps_popup_open_for_mouse_and_keyboard() {
         send_key(about.0, VK_ESCAPE);
         assert!(owner.take_message(WM_MENU_CLOSED).is_some());
     }
-    assert!(!update(null_mut(), (10, 36), Vec::new(), 350));
+    let colors = Colors {
+        background: 0,
+        border: 0,
+        text: 0,
+        muted: 0,
+        hover: 0,
+        link: 0,
+    };
+    assert!(!update(null_mut(), (10, 36), Vec::new(), 350, colors));
 }
 
 // Positive and negative: the real popup procedure paints both menus and posts
@@ -175,13 +236,15 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
     settings.send(WM_PAINT, 0);
     assert!(settings.menu().objects.is_some());
     send_key(settings.0, VK_SPACE);
-    assert_eq!(
-        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
-        settings.0 as LPARAM
-    );
+    assert!(owner.take_message(WM_MENU_CLOSED).is_none());
     assert_eq!(
         owner.take_message(WM_COMMAND).unwrap().wParam,
         menu::ID_RESET as WPARAM
+    );
+    send_key(settings.0, VK_ESCAPE);
+    assert_eq!(
+        owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
+        settings.0 as LPARAM
     );
 
     let about = popup(&owner, menu::about_entries(), false);

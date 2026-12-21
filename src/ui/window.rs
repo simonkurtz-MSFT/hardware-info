@@ -1682,7 +1682,6 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
         return;
     };
     app.hints.dismiss();
-    app.bar_hot = None;
     if !app.menu_popup.is_null() {
         let was_open = app.open_menu;
         menu_window::close(app.menu_popup);
@@ -1733,6 +1732,27 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
     invalidate(hwnd);
 }
 
+fn menu_bar_mouse_move(hwnd: HWND, x: i32, y: i32, open: OpenPopup) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
+    let open_settings =
+        hot == Some(BarMenu::Settings) && app.bar_hot != hot && app.menu_popup.is_null();
+    let over_content = y >= scale(menu::BAR_HEIGHT, app.dpi) && app.menu_popup.is_null();
+    let hint_changed = app.hints.hover(over_content.then_some((x, y)));
+    if hot != app.bar_hot || hint_changed {
+        app.bar_hot = hot;
+        invalidate(hwnd);
+        if hot.is_some() || app.hints.open.is_some() {
+            track_mouse_leave(hwnd);
+        }
+    }
+    if open_settings {
+        toggle_menu_with(hwnd, BarMenu::Settings, false, open);
+    }
+}
+
 fn refresh_about_menu(hwnd: HWND) {
     let Some(app) = app_from_window(hwnd) else {
         return;
@@ -1751,6 +1771,7 @@ fn refresh_about_menu(hwnd: HWND) {
         y: scale(menu::BAR_HEIGHT, app.dpi),
     };
     let popup = app.menu_popup;
+    let colors = menu_colors(app.palette());
     // SAFETY: hwnd is live and anchor is a writable point.
     if unsafe { ClientToScreen(hwnd, &mut anchor) } == 0
         || !menu_window::update(
@@ -1758,11 +1779,45 @@ fn refresh_about_menu(hwnd: HWND) {
             (anchor.x, anchor.y),
             entries,
             BarMenu::About.popup_width(),
+            colors,
         )
     {
         menu_window::close(popup);
         let title = wide("Hardware Info");
         let text = wide("Could not update the About menu. Reopen it to see the release status.");
+        // SAFETY: hwnd is live and both strings remain valid for the dialog.
+        unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+}
+
+fn refresh_settings_menu(hwnd: HWND) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    if app.open_menu != Some(BarMenu::Settings) || app.menu_popup.is_null() {
+        return;
+    }
+    let mut anchor = POINT {
+        x: menu::bar_item(BarMenu::Settings, |value| scale(value, app.dpi)).left,
+        y: scale(menu::BAR_HEIGHT, app.dpi),
+    };
+    let popup = app.menu_popup;
+    let entries = menu::settings_entries(&app.settings);
+    let colors = menu_colors(app.palette());
+    // SAFETY: hwnd is live and anchor is a writable point.
+    if unsafe { ClientToScreen(hwnd, &mut anchor) } == 0
+        || !menu_window::update(
+            popup,
+            (anchor.x, anchor.y),
+            entries,
+            BarMenu::Settings.popup_width(),
+            colors,
+        )
+    {
+        menu_window::close(popup);
+        let title = wide("Hardware Info");
+        let text =
+            wide("Could not update the Settings menu. Reopen it to see the current settings.");
         // SAFETY: hwnd is live and both strings remain valid for the dialog.
         unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
     }
@@ -3033,6 +3088,7 @@ unsafe extern "system" fn window_proc(
             let id = (wparam & 0xFFFF) as u32;
             if let Some(settings) = settings_for_command(app.settings, id) {
                 apply_settings(hwnd, app, settings, id == ID_RESET);
+                refresh_settings_menu(hwnd);
             }
             0
         }
@@ -3050,16 +3106,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEMOVE => {
             let (x, y) = client_point(lparam);
-            let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
-            let over_content = y >= scale(menu::BAR_HEIGHT, app.dpi) && app.menu_popup.is_null();
-            let hint_changed = app.hints.hover(over_content.then_some((x, y)));
-            if hot != app.bar_hot || hint_changed {
-                app.bar_hot = hot;
-                invalidate(hwnd);
-                if hot.is_some() || app.hints.open.is_some() {
-                    track_mouse_leave(hwnd);
-                }
-            }
+            menu_bar_mouse_move(hwnd, x, y, menu_window::open);
             0
         }
         WM_MOUSELEAVE => {
@@ -3074,7 +3121,6 @@ unsafe extern "system" fn window_proc(
             if app.menu_popup == lparam as HWND {
                 app.menu_popup = null_mut();
                 app.open_menu = None;
-                app.bar_hot = None;
                 invalidate(hwnd);
             }
             0

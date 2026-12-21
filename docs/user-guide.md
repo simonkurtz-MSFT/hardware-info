@@ -29,6 +29,7 @@ The DXCore adapter index is not matched to a SetupAPI device name. The terminal 
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
+Hover over Settings to open its menu without clicking. The menu remains open after a selection so you can change more than one option. A privilege change may restart the window.
 
 Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid
 number preferences, the window reports the error and displays ungrouped numbers with a decimal point.

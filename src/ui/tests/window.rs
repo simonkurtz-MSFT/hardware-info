@@ -440,6 +440,65 @@ fn startup_fits_saved_bounds_to_a_monitor_and_ignores_invalid_bounds() {
 
 struct HiddenWindow(HWND);
 
+// Apply fixture settings without touching the registry or starting a handoff.
+#[test]
+fn open_settings_menu_reflects_applied_choices_and_reset() {
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let app = app_from_window(window.0).unwrap();
+    app.elevated = Some(true);
+    let changed = Settings {
+        unit: TemperatureUnit::Fahrenheit,
+        theme: Theme::Dark,
+        ..app.settings
+    };
+    apply_settings_with(window.0, app, changed, false, |_| Ok(()));
+    refresh_settings_menu(window.0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&changed)
+    );
+
+    let app = app_from_window(window.0).unwrap();
+    apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
+    refresh_settings_menu(window.0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&Settings::default())
+    );
+}
+
+// An already-active choice exercises the real command route without writing
+// the user's registry or launching a privilege handoff.
+#[test]
+fn settings_command_refreshes_the_open_popup() {
+    let mut app = dashboard();
+    app.elevated = Some(true);
+    let window = HiddenWindow::new(app);
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let mut entries = menu::settings_entries(&Settings::default());
+    let id = entries.iter().find_map(|entry| entry.id()).unwrap();
+    entries.retain(|entry| entry.id() != Some(id));
+    let app = app_from_window(window.0).unwrap();
+    assert!(menu_window::update(
+        popup,
+        (10, 36),
+        entries,
+        BarMenu::Settings.popup_width(),
+        menu_colors(app.palette()),
+    ));
+    window.send(WM_COMMAND, id as WPARAM, 0);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+    assert_eq!(
+        menu_window::test_entries(popup),
+        menu::settings_entries(&Settings::default())
+    );
+}
+
 // Exercise delivery without starting a network request. A completed check
 // updates only the About popup, including failure and newer-release states.
 #[test]
@@ -782,6 +841,62 @@ fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
         null_mut()
     });
     assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
+}
+
+// Positive tests
+#[test]
+fn hovering_settings_opens_it_and_reentry_reopens_after_dismissal() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let settings = menu::bar_item(BarMenu::Settings, |value| value);
+    let x = settings.left + 1;
+    let y = settings.top + 1;
+
+    menu_bar_mouse_move(window.0, x, y, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    assert!(is_window(popup));
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::Settings)
+    );
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    menu_bar_mouse_move(window.0, 0, 100, open);
+    menu_bar_mouse_move(window.0, x, y, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    assert!(is_window(popup));
+    toggle_menu_with(window.0, BarMenu::Settings, false, open);
+    assert!(!is_window(popup));
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+    window.send(WM_MOUSELEAVE, 0, 0);
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(is_window(app_from_window(window.0).unwrap().menu_popup));
+}
+
+// Negative tests: hovering outside Settings, including About, does not open a
+// menu, and an existing popup is not replaced by an owner mouse move.
+#[test]
+fn hovering_elsewhere_or_over_an_open_menu_does_not_open_settings() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let about = menu::bar_item(BarMenu::About, |value| value);
+    menu_bar_mouse_move(window.0, about.left + 1, about.top + 1, open);
+    menu_bar_mouse_move(window.0, 0, 100, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    toggle_menu_with(window.0, BarMenu::About, false, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let settings = menu::bar_item(BarMenu::Settings, |value| value);
+    menu_bar_mouse_move(window.0, settings.left + 1, settings.top + 1, open);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
 }
 
 // Positive tests

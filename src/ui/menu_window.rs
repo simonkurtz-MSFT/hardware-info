@@ -59,7 +59,7 @@ pub const WM_MENU_HOVER: u32 = WM_APP + 7;
 const CLASS_NAME: &str = "HardwareInfoMenu";
 
 /// The colors the popup is drawn in, taken from the window's palette.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Colors {
     pub background: COLORREF,
     pub border: COLORREF,
@@ -337,7 +337,13 @@ pub fn close(popup: HWND) {
 
 /// Replaces a live popup's rows and refits it while retaining the selected command.
 /// Returns false if the popup is gone or Windows cannot resize it.
-pub fn update(popup: HWND, anchor: (i32, i32), entries: Vec<Entry>, width: i32) -> bool {
+pub fn update(
+    popup: HWND,
+    anchor: (i32, i32),
+    entries: Vec<Entry>,
+    width: i32,
+    colors: Colors,
+) -> bool {
     let Some(current) = menu_from_window(popup) else {
         return false;
     };
@@ -347,7 +353,7 @@ pub fn update(popup: HWND, anchor: (i32, i32), entries: Vec<Entry>, width: i32) 
         anchor,
         entries,
         width,
-        current.colors,
+        colors,
         current.dpi,
         false,
     );
@@ -357,6 +363,10 @@ pub fn update(popup: HWND, anchor: (i32, i32), entries: Vec<Entry>, width: i32) 
     current.tops = replacement.tops;
     current.width = replacement.width;
     current.height = replacement.height;
+    if current.colors != colors {
+        current.colors = colors;
+        current.objects = None;
+    }
     let (width, height) = (current.width, current.height);
     // SAFETY: the popup is owned by this thread, and the state borrow ends
     // before SetWindowPos can dispatch messages to the popup.
@@ -610,7 +620,9 @@ unsafe extern "system" fn menu_proc(
             unsafe { SendMessageW(owner, WM_MENU_HOVER, index, hwnd as LPARAM) };
         }
         Next::Choose { owner, id } => {
-            if id != menu::ID_CHECK_RELEASE {
+            if id != menu::ID_CHECK_RELEASE
+                && menu::settings_for_command(crate::settings::Settings::default(), id).is_none()
+            {
                 close(hwnd);
             }
             // SAFETY: posting to a window that may already be gone is harmless.

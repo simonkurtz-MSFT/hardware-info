@@ -8,12 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Open the Settings menu on hover as well as by click or keyboard.
 - Stable release preparation now accumulates changes since the previous stable release, including intervening prereleases, and preserves their changelog history.
 - Published stable releases are explicitly marked Latest; prereleases are not.
 - The README distinguishes an unsigned-publisher warning from a malware or potentially unwanted software detection and advises investigation rather than bypassing a detection.
 
 ### Fixed
 
+- Keep Settings open after choosing an option or resetting defaults, updating its checkmarks and colors immediately.
 - Restored the beta.7 changelog heading and expanded the 1.0.0 notes to cover the full stable release, not only the last beta's changes.
 
 ## [1.0.0] - 2026-12-21
