@@ -5,6 +5,22 @@ repository's formatting, lint, test and build checks before committing or
 opening a pull request, fix any failures, and do not bypass or suppress a rule
 without explicit approval.
 
+## Engineering priorities
+
+Assess changes and refactoring opportunities against security, privacy,
+startup and runtime performance, memory footprint, and code organization,
+readability and testability. Preserve the privacy and security boundaries below;
+do not trade them for speed or convenience.
+
+- Keep inputs, privileges, unsafe code and resource lifetimes narrowly scoped;
+  test boundary failures and recovery without exposing sensitive data.
+- Measure startup time, runtime CPU and memory before and after performance
+  changes where practical, using local, privacy-safe workloads. State what was
+  measured and any limitations; do not assume an optimization helps.
+- Prefer cohesive responsibilities, explicit ownership and small testable
+  units. Separate pure decisions from Windows and I/O boundaries without adding
+  abstractions solely to reduce file size or changing behavior unnecessarily.
+
 ## Project documentation
 
 Keep the README and primary documentation landing page in this order:

@@ -1,4 +1,64 @@
 use super::*;
+use hardware_info::device::DeviceInfo;
+use hardware_info::model::{Arch, Temperature};
+
+fn fixture_system() -> SystemInfo {
+    SystemInfo {
+        device: DeviceInfo::default(),
+        cpu_name: "Fixture processor".into(),
+        logical_processors: 4,
+        gpus: Vec::new(),
+        npus: Vec::new(),
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
+        build_arch: Arch::X64,
+        native_arch: Arch::X64,
+        hardware: Default::default(),
+    }
+}
+
+// Positive tests
+#[test]
+fn dashboard_rows_refresh_live_values_and_temperature_units() {
+    let mut info = fixture_system();
+    info.gpus.push("Fixture adapter".into());
+    let mut snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        temperatures: vec![Temperature {
+            id: "fixture".into(),
+            label: "Fixture zone".into(),
+            group: Group::Gpu,
+            celsius: Some(20.0),
+        }],
+        ..Snapshot::default()
+    };
+    let mut rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(rows.cpu.iter().any(|row| row.value == "2400 MHz"));
+    assert!(rows.graphics.iter().any(|row| row.value.contains("20.0")));
+
+    snapshot.cpu_mhz = Some(2800);
+    rows.update_live(&info, &snapshot, TemperatureUnit::Fahrenheit);
+    assert!(rows.cpu.iter().any(|row| row.value == "2800 MHz"));
+    assert!(rows.graphics.iter().any(|row| row.value.contains("68.0")));
+}
+
+// Negative tests: a missing adapter must not acquire a temperature card row.
+#[test]
+fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
+    let info = fixture_system();
+    let snapshot = Snapshot {
+        temperatures: vec![Temperature {
+            id: "fixture".into(),
+            label: "Fixture zone".into(),
+            group: Group::Gpu,
+            celsius: Some(20.0),
+        }],
+        ..Snapshot::default()
+    };
+    let rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(!rows.graphics.iter().any(|row| row.value.contains("20.0")));
+    assert!(!rows.cpu.iter().any(|row| row.label == "Current clock"));
+}
 
 // Positive tests
 #[test]

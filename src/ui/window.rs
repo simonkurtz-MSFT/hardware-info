@@ -54,12 +54,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
-use hardware_info::model::{Group, Snapshot, SystemInfo};
-use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, cpu_rows, fan_explanation, format_rpm,
-    gpu_rows, group_explanation, mainboard_rows, memory_rows, npu_rows, system_rows,
-    visible_groups,
-};
+use hardware_info::model::{Snapshot, SystemInfo};
+use hardware_info::report::{Row, fan_explanation, format_rpm, group_explanation, visible_groups};
 use hardware_info::sampler::Sampler;
 use hardware_info::system;
 use hardware_info::win::wide;
@@ -78,14 +74,14 @@ use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::release_check;
 use crate::settings::{
-    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TemperatureUnit,
-    TransitionDecision, transition_decision,
+    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
+    transition_decision,
 };
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
-    Area, Card, Columns, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
+    Area, Card, Columns, DashboardRows, Heat, Hint, Hints, MARGIN, bar_fraction, centered_origin,
     format_temperature, heat, hint_area, scroll_limit, shared_label_width,
 };
 
@@ -263,59 +259,6 @@ struct Shared {
     interval_secs: AtomicU32,
 }
 
-struct DashboardRows {
-    system: Vec<Row>,
-    system_note: Option<&'static str>,
-    mainboard: Vec<Row>,
-    cpu: Vec<Row>,
-    memory: Vec<Row>,
-    graphics: Vec<Row>,
-    neural: Vec<Row>,
-}
-
-impl DashboardRows {
-    fn new(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> Self {
-        let mut system = system_rows(info);
-        let system_note = system
-            .iter()
-            .position(|row| row.missing && row.value == PLACEHOLDER_NOTE)
-            .map(|index| {
-                system.remove(index);
-                PLACEHOLDER_NOTE
-            });
-        let mut rows = Self {
-            system,
-            system_note,
-            mainboard: mainboard_rows(info),
-            cpu: Vec::new(),
-            memory: Vec::new(),
-            graphics: Vec::new(),
-            neural: Vec::new(),
-        };
-        rows.update_live(info, snapshot, unit);
-        rows
-    }
-
-    fn update_live(&mut self, info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) {
-        self.cpu = cpu_rows(info, snapshot);
-        self.memory = memory_rows(info, snapshot);
-        self.graphics = gpu_rows(info);
-        if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
-            self.graphics
-                .extend(accelerator_monitor_rows(snapshot, Group::Gpu, |value| {
-                    format_temperature(value, unit)
-                }));
-        }
-        self.neural = npu_rows(info);
-        if !info.npus.is_empty() || !info.npu_details.is_empty() {
-            self.neural
-                .extend(accelerator_monitor_rows(snapshot, Group::Npu, |value| {
-                    format_temperature(value, unit)
-                }));
-        }
-    }
-}
-
 struct App {
     info: SystemInfo,
     snapshot: Snapshot,
@@ -364,7 +307,6 @@ struct App {
     release_check_pending: bool,
     release_last_checked: Option<String>,
     release_tag: Option<String>,
-    release_log: Vec<String>,
 }
 
 impl App {
@@ -518,7 +460,6 @@ pub fn run() -> i32 {
         release_check_pending: false,
         release_last_checked: None,
         release_tag: None,
-        release_log: Vec::new(),
     });
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
@@ -645,13 +586,6 @@ fn start_release_check(hwnd: HWND, app: &mut App) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = release_check::ReleaseStatus::Checking;
     app.release_last_checked = checked_date();
-    app.release_log.push(format!(
-        "{}: Check started",
-        app.release_last_checked
-            .as_deref()
-            .unwrap_or("unknown date")
-    ));
-    app.release_log.truncate(20);
     let status: Arc<Mutex<release_check::ReleaseStatus>> = Arc::clone(&app.release_status);
     let include_prereleases = app.settings.include_prereleases;
     let owner = hwnd as usize;
@@ -2035,21 +1969,6 @@ unsafe extern "system" fn window_proc(
             release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
             _ => None,
         };
-        let line = match &status {
-            release_check::ReleaseStatus::Newer { tag, .. } => {
-                format!("Newer release found: {tag}")
-            }
-            release_check::ReleaseStatus::UpToDate => "Check complete: up to date".to_string(),
-            release_check::ReleaseStatus::Failed(error) => format!("Check failed: {error}"),
-            _ => "Check complete".to_string(),
-        };
-        app.release_log.push(format!(
-            "{}: {line}",
-            app.release_last_checked
-                .as_deref()
-                .unwrap_or("unknown date")
-        ));
-        app.release_log.truncate(20);
         invalidate(hwnd);
         return 0;
     }

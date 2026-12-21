@@ -1,6 +1,70 @@
 //! Display decisions for the window, kept free of any drawing code.
 
 use crate::settings::TemperatureUnit;
+use hardware_info::model::{Group, Snapshot, SystemInfo};
+use hardware_info::report::{
+    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, cpu_rows, gpu_rows, mainboard_rows,
+    memory_rows, npu_rows, system_rows,
+};
+
+/// Formatted dashboard content, refreshed when live readings or units change.
+pub(crate) struct DashboardRows {
+    pub(crate) system: Vec<Row>,
+    pub(crate) system_note: Option<&'static str>,
+    pub(crate) mainboard: Vec<Row>,
+    pub(crate) cpu: Vec<Row>,
+    pub(crate) memory: Vec<Row>,
+    pub(crate) graphics: Vec<Row>,
+    pub(crate) neural: Vec<Row>,
+}
+
+impl DashboardRows {
+    pub(crate) fn new(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> Self {
+        let mut system = system_rows(info);
+        let system_note = system
+            .iter()
+            .position(|row| row.missing && row.value == PLACEHOLDER_NOTE)
+            .map(|index| {
+                system.remove(index);
+                PLACEHOLDER_NOTE
+            });
+        let mut rows = Self {
+            system,
+            system_note,
+            mainboard: mainboard_rows(info),
+            cpu: Vec::new(),
+            memory: Vec::new(),
+            graphics: Vec::new(),
+            neural: Vec::new(),
+        };
+        rows.update_live(info, snapshot, unit);
+        rows
+    }
+
+    pub(crate) fn update_live(
+        &mut self,
+        info: &SystemInfo,
+        snapshot: &Snapshot,
+        unit: TemperatureUnit,
+    ) {
+        self.cpu = cpu_rows(info, snapshot);
+        self.memory = memory_rows(info, snapshot);
+        self.graphics = gpu_rows(info);
+        if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
+            self.graphics
+                .extend(accelerator_monitor_rows(snapshot, Group::Gpu, |value| {
+                    format_temperature(value, unit)
+                }));
+        }
+        self.neural = npu_rows(info);
+        if !info.npus.is_empty() || !info.npu_details.is_empty() {
+            self.neural
+                .extend(accelerator_monitor_rows(snapshot, Group::Npu, |value| {
+                    format_temperature(value, unit)
+                }));
+        }
+    }
+}
 
 /// A rectangle in screen pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

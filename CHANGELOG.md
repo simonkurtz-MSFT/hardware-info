@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Clarified the Copilot engineering priorities for security, privacy,
+  performance, memory use and maintainable, testable code.
+- Separated dashboard row preparation from the native window and removed unused
+  in-memory release-check log entries.
 - The About menu makes the source repository clickable and no longer displays
   release-check log entries. Surface fan rows are named "Fan 1" and "Fan 2".
 - The window opens without waiting for its first sensor sample, shows a
