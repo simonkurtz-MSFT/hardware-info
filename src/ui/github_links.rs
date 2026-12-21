@@ -67,9 +67,10 @@ fn valid_release_tag(tag: &str) -> bool {
 
 fn parse_tag_semver(tag: &str) -> Option<(u64, u64, u64)> {
     let value = tag.strip_prefix('v').unwrap_or(tag);
-    if value.contains(['-', '+']) {
+    if value.contains('+') {
         return None;
     }
+    let value = value.split('-').next().unwrap_or(value);
     let mut parts = value.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;

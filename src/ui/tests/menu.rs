@@ -54,7 +54,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Match Windows",
             "Administrator",
             "Taskbar",
-            "Off"
+            "Off",
+            "Stable releases only"
         ]
     );
     let changed = Settings {
@@ -64,6 +65,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
         check_for_updates: false,
+        include_prereleases: false,
     };
     assert_eq!(
         checked_labels(&changed),
@@ -73,7 +75,8 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Dark",
             "Standard user",
             "System tray",
-            "Off"
+            "Off",
+            "Stable releases only"
         ]
     );
 }
@@ -107,6 +110,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::Taskbar,
         check_for_updates: false,
+        include_prereleases: false,
     };
     let dark = settings_for_command(current, ID_THEME + 2).unwrap();
     assert_eq!(dark.theme, Theme::Dark);

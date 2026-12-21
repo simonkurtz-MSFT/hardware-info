@@ -12,6 +12,7 @@ const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
 const ID_UPDATE_CHECK: u32 = 1600;
+const ID_PRERELEASE_CHECK: u32 = 1610;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
@@ -269,6 +270,17 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: "On",
         checked: settings.check_for_updates,
     });
+    entries.push(Entry::Heading("Prerelease releases"));
+    entries.push(Entry::Choice {
+        id: ID_PRERELEASE_CHECK,
+        label: "Stable releases only",
+        checked: !settings.include_prereleases,
+    });
+    entries.push(Entry::Choice {
+        id: ID_PRERELEASE_CHECK + 1,
+        label: "Include prereleases",
+        checked: settings.include_prereleases,
+    });
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -327,6 +339,18 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if id == ID_UPDATE_CHECK + 1 {
         return Some(Settings {
             check_for_updates: true,
+            ..current
+        });
+    }
+    if id == ID_PRERELEASE_CHECK {
+        return Some(Settings {
+            include_prereleases: false,
+            ..current
+        });
+    }
+    if id == ID_PRERELEASE_CHECK + 1 {
+        return Some(Settings {
+            include_prereleases: true,
             ..current
         });
     }

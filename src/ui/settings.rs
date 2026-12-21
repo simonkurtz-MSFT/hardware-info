@@ -268,6 +268,7 @@ pub struct Settings {
     pub run_as: RunAs,
     pub minimize_to: MinimizeTo,
     pub check_for_updates: bool,
+    pub include_prereleases: bool,
 }
 
 impl Default for Settings {
@@ -279,13 +280,14 @@ impl Default for Settings {
             run_as: RunAs::Administrator,
             minimize_to: MinimizeTo::Taskbar,
             check_for_updates: false,
+            include_prereleases: false,
         }
     }
 }
 
 /// The numbers a [`Settings`] is stored as: refresh seconds, unit, theme,
 /// run-as choice and minimize-to choice.
-pub type Stored = (u32, u32, u32, u32, u32, u32);
+pub type Stored = (u32, u32, u32, u32, u32, u32, u32);
 
 impl Settings {
     pub fn with_active_mode(mut self, elevated: bool) -> Self {
@@ -301,6 +303,7 @@ impl Settings {
             self.run_as.stored(),
             self.minimize_to.stored(),
             u32::from(self.check_for_updates),
+            u32::from(self.include_prereleases),
         )
     }
 
@@ -314,6 +317,7 @@ impl Settings {
         run_as: Option<u32>,
         minimize_to: Option<u32>,
         check_for_updates: Option<u32>,
+        include_prereleases: Option<u32>,
     ) -> Self {
         let default = Self::default();
         Self {
@@ -331,6 +335,7 @@ impl Settings {
                 .and_then(MinimizeTo::from_stored)
                 .unwrap_or(default.minimize_to),
             check_for_updates: check_for_updates == Some(1),
+            include_prereleases: include_prereleases == Some(1),
         }
     }
 }

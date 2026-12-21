@@ -567,9 +567,10 @@ fn start_release_check(hwnd: HWND, app: &mut App) {
     ));
     app.release_log.truncate(20);
     let status: Arc<Mutex<release_check::ReleaseStatus>> = Arc::clone(&app.release_status);
+    let include_prereleases = app.settings.include_prereleases;
     let owner = hwnd as usize;
     thread::spawn(move || {
-        let result = release_check::check(env!("CARGO_PKG_VERSION"));
+        let result = release_check::check(env!("CARGO_PKG_VERSION"), include_prereleases);
         let result = match result {
             Ok(result) => result,
             Err(error) => release_check::ReleaseStatus::Failed(error),

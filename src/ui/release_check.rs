@@ -30,11 +30,12 @@ pub enum ReleaseStatus {
     Failed(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SemVer {
     major: u64,
     minor: u64,
     patch: u64,
+    prerelease: Option<Vec<String>>,
 }
 
 fn parse_semver(value: &str) -> Option<SemVer> {
@@ -42,22 +43,72 @@ fn parse_semver(value: &str) -> Option<SemVer> {
     if value.is_empty() {
         return None;
     }
-    let mut parts = value.split('.');
+    let (core, prerelease) = match value.split_once('-') {
+        Some((core, prerelease)) => {
+            if prerelease.is_empty() || prerelease.contains(['+', ' ']) {
+                return None;
+            }
+            let parts = prerelease
+                .split('.')
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            if parts.iter().any(|part| part.is_empty()) {
+                return None;
+            }
+            (core, Some(parts))
+        }
+        None => (value, None),
+    };
+    let mut parts = core.split('.');
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
-    let patch_text = parts.next()?;
+    let patch = parts.next()?.parse().ok()?;
     if parts.next().is_some() {
-        return None;
-    }
-    let patch = patch_text.split('-').next()?.parse().ok()?;
-    if patch_text.contains(['-', '+']) {
         return None;
     }
     Some(SemVer {
         major,
         minor,
         patch,
+        prerelease,
     })
+}
+
+fn semver_cmp(left: &SemVer, right: &SemVer) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (
+        left.major.cmp(&right.major),
+        left.minor.cmp(&right.minor),
+        left.patch.cmp(&right.patch),
+    ) {
+        (Ordering::Equal, Ordering::Equal, Ordering::Equal) => {}
+        (other, _, _) if other != Ordering::Equal => return other,
+        (_, other, _) if other != Ordering::Equal => return other,
+        (_, _, other) => {
+            if other != Ordering::Equal {
+                return other;
+            }
+        }
+    }
+    match (&left.prerelease, &right.prerelease) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(left), Some(right)) => {
+            for (left, right) in left.iter().zip(right) {
+                let part_cmp = match (left.parse::<u64>(), right.parse::<u64>()) {
+                    (Ok(left), Ok(right)) => left.cmp(&right),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => left.cmp(right),
+                };
+                if part_cmp != Ordering::Equal {
+                    return part_cmp;
+                }
+            }
+            left.len().cmp(&right.len())
+        }
+    }
 }
 
 fn json_string(body: &str, key: &str) -> Option<String> {
@@ -102,7 +153,11 @@ fn json_bool(body: &str, key: &str) -> Option<bool> {
     }
 }
 
-fn newest_stable_release(body: &str, installed: &str) -> Option<(String, Option<String>)> {
+fn newest_release(
+    body: &str,
+    installed: &str,
+    include_prereleases: bool,
+) -> Option<(String, Option<String>)> {
     let installed = parse_semver(installed)?;
     let mut newest = None;
     let mut search_from = 0;
@@ -115,20 +170,22 @@ fn newest_stable_release(body: &str, installed: &str) -> Option<(String, Option<
         let object = &body[object_start..object_end];
         search_from = object_end;
         let tag = json_string(object, "tag_name")?;
-        if json_bool(object, "draft") != Some(false)
-            || json_bool(object, "prerelease") != Some(false)
-        {
+        if json_bool(object, "draft") != Some(false) {
+            continue;
+        }
+        let is_prerelease = json_bool(object, "prerelease") == Some(true);
+        if is_prerelease && !include_prereleases {
             continue;
         }
         if !valid_tag(&tag) {
             continue;
         }
         let version = parse_semver(&tag)?;
-        if version > installed
+        if semver_cmp(&version, &installed).is_gt()
             && newest
                 .as_ref()
                 .is_none_or(|(best, _): &(String, Option<String>)| {
-                    parse_semver(best).is_none_or(|best| version > best)
+                    parse_semver(best).is_none_or(|best| semver_cmp(&version, &best).is_gt())
                 })
         {
             newest = Some((tag, json_string(object, "published_at")));
@@ -148,7 +205,7 @@ fn valid_tag(tag: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '+' | 'v'))
 }
 
-pub fn check(installed: &str) -> Result<ReleaseStatus, String> {
+pub fn check(installed: &str, include_prereleases: bool) -> Result<ReleaseStatus, String> {
     // SAFETY: agent is a NUL-terminated fixed string. The returned session handle
     // is closed with every handle released below.
     let session = unsafe {
@@ -307,7 +364,7 @@ pub fn check(installed: &str) -> Result<ReleaseStatus, String> {
         WinHttpCloseHandle(session);
     };
     let body = String::from_utf8(body).map_err(|_| "GitHub returned invalid UTF-8".to_string())?;
-    match newest_stable_release(&body, installed) {
+    match newest_release(&body, installed, include_prereleases) {
         Some((tag, published_at)) => Ok(ReleaseStatus::Newer { tag, published_at }),
         None => Ok(ReleaseStatus::UpToDate),
     }

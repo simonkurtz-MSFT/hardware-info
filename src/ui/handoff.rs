@@ -12,10 +12,10 @@ pub struct HandoffRequest {
 }
 
 pub fn arguments(request: HandoffRequest) -> String {
-    let (refresh, unit, theme, run_as, minimize_to, check_for_updates) =
+    let (refresh, unit, theme, run_as, minimize_to, check_for_updates, include_prereleases) =
         request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{}",
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{}",
         u8::from(request.reset)
     )
 }
@@ -34,6 +34,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         run_as,
         minimize_to,
         check_for_updates,
+        include_prereleases,
         reset,
     ] = values.as_slice()
     else {
@@ -49,6 +50,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         Some(*run_as),
         Some(*minimize_to),
         Some(*check_for_updates),
+        Some(*include_prereleases),
     );
     (settings.to_stored()
         == (
@@ -58,6 +60,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
             *run_as,
             *minimize_to,
             *check_for_updates,
+            *include_prereleases,
         ))
         .then_some(HandoffRequest {
             settings,

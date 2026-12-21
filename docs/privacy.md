@@ -38,7 +38,8 @@ receives the public IP address, request time and normal HTTP metadata.
 
 The app sends no readings, hardware details, identifiers, credentials or
 installed version. It compares stable release tags locally and may show a newer
-version and a validated release-page link. It never downloads or installs a
+stable or opt-in prerelease tag and a validated release-page link. Stable releases
+are selected by default; prereleases require the separate opt-in. It never downloads or installs a
 release. Only the opt-in preference is saved; check results and logs remain in
 memory and disappear when the window closes.
 

@@ -11,8 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Opt-in, one-shot GitHub release checks in the window, plus a manual About-menu
   check and validated release-page link. Stable releases are compared with
-  local SemVer logic, startup checks are disabled by default, and transient
-  status/log data stays in memory.
+  local SemVer logic; prereleases are available only through a separate opt-in.
+  Startup checks are disabled by default, and transient status/log data stays
+  in memory.
 - Informational, full-source Rust coverage reporting with a pinned Windows x64
   LLVM toolchain, machine-readable CI artifact and positive/negative test
   guidance. Deterministic tests cover the window, menu, process meter, settings,
