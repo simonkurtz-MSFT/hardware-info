@@ -20,6 +20,18 @@ impl Area {
 }
 
 pub const MARGIN: i32 = 16;
+pub const ROW_COLUMN_GAP: i32 = 12;
+
+/// Returns the label's right edge and value's left edge around their divider.
+pub fn row_column_edges(
+    content_left: i32,
+    label_width: i32,
+    scale: impl Fn(i32) -> i32,
+) -> (i32, i32) {
+    let divider = content_left + label_width;
+    let half_gap = scale(ROW_COLUMN_GAP / 2);
+    (divider - half_gap, divider + half_gap)
+}
 
 /// Leave room below the last card or warning when scrolling, but never
 /// introduce a scrollbar just to reveal empty space.
