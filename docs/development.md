@@ -210,3 +210,12 @@ For menu interaction, the same collection commit's
 inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and their
 tests. The browser-specific appearance guidance is adapted to the existing
 Win32 palette and drawing code; no reference assets or code were copied.
+
+For GitHub Actions, `docs/guides/github-workflows.md` and
+`.github/instructions/automation.instructions.md` from collection commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` inform the action pinning guidance
+in `.github/copilot-instructions.md` and the updates in
+`.github/workflows/ci.yml` and `.github/workflows/release.yml`. The local
+adaptation requires checking latest stable releases, verifying full commit
+hashes and release tags, and checking runtime compatibility; no reference
+workflow or code was copied.

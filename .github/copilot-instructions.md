@@ -120,6 +120,12 @@ and disclose GitHub's visibility of the public IP and request metadata.
 
 ## Engineering rules for this project
 
+- Whenever creating or updating a GitHub Actions workflow, check the latest
+  stable release of every external action and use its full, verified commit SHA
+  with the matching release tag in a trailing comment. Resolve tags to commits,
+  verify the release corresponds to the pinned SHA, and check runtime
+  compatibility. Update stale pins consistently across all workflows; do not use
+  floating version tags.
 - New or changed Rust behavior needs meaningful positive tests for supported
   operation and negative tests for realistic invalid input, missing data,
   unavailable sensors, denied permissions, OS/FFI errors, partial
