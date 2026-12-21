@@ -162,6 +162,7 @@ fn main() {
     }
     for name in [
         "system",
+        "storage",
         "temperatures",
         "fans",
         "processor",

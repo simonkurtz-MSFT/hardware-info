@@ -15,3 +15,17 @@ fn dashboard_art_keeps_color_and_smooth_transparent_edges_at_display_scales() {
         }
     }
 }
+
+// Positive test: storage has its own drive glyph rather than reusing the display artwork.
+#[test]
+fn storage_card_uses_dedicated_artwork() {
+    let artwork = |target| {
+        CARDS
+            .iter()
+            .find(|(card, _)| *card == target)
+            .expect("card artwork")
+            .1
+    };
+
+    assert_ne!(artwork(Card::Storage), artwork(Card::System));
+}

@@ -196,10 +196,11 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
         let acpi = is_file_named(&file, "fan.rs");
         let hub = is_file_named(&file, "surface_fan.rs");
         let battery = is_file_named(&file, "battery.rs");
+        let storage = is_file_named(&file, "storage.rs");
         assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
         assert_eq!(
             compact.matches("DeviceIoControl(").count(),
-            usize::from(acpi || hub || battery)
+            usize::from(acpi || hub || battery || storage)
         );
         if acpi {
             assert!(compact.contains(concat!(
@@ -221,6 +222,23 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             assert!(compact.contains("InformationLevel:BatteryInformation"));
             assert_eq!(compact.matches("query(control,Query::").count(), 3);
             assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
+        }
+        if storage {
+            assert!(compact.contains("crate::fan::device_paths(&GUID_DEVINTERFACE_DISK)"));
+            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(
+                compact.contains(
+                    "enumQuery{Capacity,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
+                )
+            );
+            assert!(compact.contains("Query::Capacity=>IOCTL_DISK_GET_LENGTH_INFO"));
+            assert!(compact.contains("IOCTL_STORAGE_QUERY_PROPERTY"));
+            assert!(compact.contains("STORAGE_DEVICE_TEMPERATURE_PROPERTY"));
+            assert!(compact.contains("STORAGE_ADAPTER_TEMPERATURE_PROPERTY"));
+            assert!(compact.contains("STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY"));
+            assert!(!compact.contains("IOCTL_STORAGE_SET_PROPERTY"));
+            assert!(!compact.contains("IOCTL_STORAGE_PROTOCOL_COMMAND"));
+            assert!(!compact.contains("StorageDeviceUniqueIdProperty"));
         }
         if hub {
             assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));

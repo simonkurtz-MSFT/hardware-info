@@ -9,11 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The CLI release executable is named `Hardware Info CLI.exe` and embeds the same thermometer icon as the window executable.
+- Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
 
 ## [1.0.0-beta.5] - 2026-12-21
 
 ### Added
 
+- A window-only Storage card with per-disk capacity, Windows-reported drive and controller
+  temperatures, selected NVMe health fields, and a dedicated hard-drive glyph. Unsupported or
+  failed queries remain unavailable; endurance used is an estimate, not a universal health rating.
 - Window-only DXCore GPU/NPU adapter classification and supported live memory, temperature and engine metrics. Unsupported values remain unavailable; the CLI output and privacy
   allowlists are unchanged.
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery

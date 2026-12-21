@@ -70,7 +70,9 @@ test('classifies only valid prerelease tags for publishing', () => {
 });
 
 test('requires matching manifest, lockfile and reviewed version notes', () => {
-  assert.match(release.validateInputs('1.2.3', manifest, lock, notes), CHANGE_NOTE_PATTERN);
+  const stableNotes = release.validateInputs('1.2.3', manifest, lock, notes);
+  assert.match(stableNotes, CHANGE_NOTE_PATTERN);
+  assert.doesNotMatch(stableNotes, /^#\s/m);
   const prerelease = '1.2.3-beta.1';
   assert.match(release.validateInputs(prerelease, manifest.replace('1.2.3', prerelease),
     lock.replace('1.2.3', prerelease), notes.replace('1.2.3', prerelease)), CHANGE_NOTE_PATTERN);
