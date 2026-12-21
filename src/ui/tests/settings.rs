@@ -10,6 +10,7 @@ fn defaults_match_the_original_behavior() {
     assert_eq!(settings.run_as, RunAs::Administrator);
     assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
     assert!(!settings.check_for_updates);
+    assert!(!settings.show_unavailable);
 }
 
 #[test]
@@ -27,18 +28,10 @@ fn every_choice_survives_a_round_trip() {
                             minimize_to,
                             check_for_updates: false,
                             include_prereleases: false,
+                            show_unavailable: true,
                         };
-                        let (r, u, t, a, m, c, p) = settings.to_stored();
                         assert_eq!(
-                            Settings::from_stored(
-                                Some(r),
-                                Some(u),
-                                Some(t),
-                                Some(a),
-                                Some(m),
-                                Some(c),
-                                Some(p)
-                            ),
+                            Settings::from_stored(settings.to_stored().map(Some)),
                             settings
                         );
                     }
@@ -51,23 +44,32 @@ fn every_choice_survives_a_round_trip() {
 // Negative tests
 #[test]
 fn unknown_or_missing_values_fall_back_one_by_one() {
-    let restored =
-        Settings::from_stored(Some(7), Some(1), None, Some(0), Some(1), Some(1), Some(0));
+    let restored = Settings::from_stored([
+        Some(7),
+        Some(1),
+        None,
+        Some(0),
+        Some(1),
+        Some(1),
+        Some(0),
+        None,
+    ]);
     assert_eq!(restored.refresh, RefreshInterval::OneSecond);
     assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
     assert_eq!(restored.theme, Theme::System);
     assert_eq!(restored.run_as, RunAs::StandardUser);
     assert_eq!(restored.minimize_to, MinimizeTo::SystemTray);
     assert_eq!(
-        Settings::from_stored(
+        Settings::from_stored([
             None,
             Some(99),
             Some(99),
             Some(99),
             Some(99),
             Some(99),
-            Some(99)
-        ),
+            Some(99),
+            Some(99),
+        ]),
         Settings::default()
     );
 }
@@ -79,8 +81,7 @@ fn run_as_is_saved_as_a_yes_or_no_value() {
             run_as,
             ..Settings::default()
         }
-        .to_stored()
-        .3
+        .to_stored()[3]
     };
     assert_eq!(saved(RunAs::Administrator), 1);
     assert_eq!(saved(RunAs::StandardUser), 0);
@@ -96,6 +97,7 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
         minimize_to: MinimizeTo::SystemTray,
         check_for_updates: false,
         include_prereleases: false,
+        show_unavailable: true,
     };
     assert_eq!(
         settings.with_active_mode(false),
@@ -120,8 +122,7 @@ fn minimize_to_is_saved_as_a_yes_or_no_value() {
             minimize_to,
             ..Settings::default()
         }
-        .to_stored()
-        .4
+        .to_stored()[4]
     };
     assert_eq!(saved(MinimizeTo::SystemTray), 1);
     assert_eq!(saved(MinimizeTo::Taskbar), 0);
@@ -134,18 +135,19 @@ fn automatic_release_checks_are_saved_as_a_yes_or_no_value() {
             check_for_updates: enabled,
             ..Settings::default()
         };
-        assert_eq!(settings.to_stored().5, u32::from(enabled));
+        assert_eq!(settings.to_stored()[5], u32::from(enabled));
     }
     assert_eq!(
-        Settings::from_stored(
+        Settings::from_stored([
             Some(1),
             Some(0),
             Some(0),
             Some(1),
             Some(0),
             Some(99),
-            Some(99)
-        ),
+            Some(99),
+            Some(99),
+        ]),
         Settings::default()
     );
 }
@@ -157,20 +159,21 @@ fn prerelease_inclusion_is_saved_as_a_yes_or_no_value() {
             include_prereleases: enabled,
             ..Settings::default()
         };
-        assert_eq!(settings.to_stored().6, u32::from(enabled));
+        assert_eq!(settings.to_stored()[6], u32::from(enabled));
     }
 }
 
 #[test]
 fn settings_saved_before_run_as_existed_ask_for_administrator() {
-    let restored = Settings::from_stored(Some(2), Some(0), Some(1), None, None, None, None);
+    let restored = Settings::from_stored([Some(2), Some(0), Some(1), None, None, None, None, None]);
     assert_eq!(restored.run_as, RunAs::Administrator);
     assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
 }
 
 #[test]
 fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
-    let restored = Settings::from_stored(Some(2), Some(0), Some(1), Some(0), None, None, None);
+    let restored =
+        Settings::from_stored([Some(2), Some(0), Some(1), Some(0), None, None, None, None]);
     assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
     assert_eq!(restored.run_as, RunAs::StandardUser);
 }

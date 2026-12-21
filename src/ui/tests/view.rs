@@ -33,6 +33,35 @@ fn fixture_system() -> SystemInfo {
 
 // Positive tests
 #[test]
+fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {
+    let rows = [
+        Row::missing("Temperature", "unavailable"),
+        Row::found("Utilization", "0%"),
+        Row::found("Fan", "0 RPM"),
+        Row::missing("Power", "not collected"),
+    ];
+    let visible: Vec<_> = visible_rows(&rows, false).map(|row| row.label).collect();
+    assert_eq!(visible, ["Utilization", "Fan"]);
+    assert_eq!(
+        visible_rows(&rows, true).collect::<Vec<_>>(),
+        rows.iter().collect::<Vec<_>>()
+    );
+    assert!(reading_visible(true, false));
+    assert!(reading_visible(false, true));
+    assert!(!reading_visible(false, false));
+}
+
+// Negative tests
+#[test]
+fn dashboard_visibility_omits_empty_and_all_unavailable_sections() {
+    assert!(visible_rows(&[], false).next().is_none());
+    let rows = [Row::missing("Battery", "No battery detected")];
+    assert!(visible_rows(&rows, false).next().is_none());
+    assert_eq!(visible_rows(&rows, true).next(), Some(&rows[0]));
+}
+
+// Positive tests
+#[test]
 fn dashboard_rows_refresh_live_values_and_temperature_units() {
     let mut info = fixture_system();
     info.gpus.push("Fixture adapter".into());

@@ -167,11 +167,15 @@ profile when it is elevated; when running unelevated without a shell token it us
 | `Theme`              | 0 to match Windows, 1 for light, 2 for dark                     |
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
+| `ShowUnavailable`    | 0 hides unavailable values (default), 1 shows placeholders      |
 | `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
 | `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |
 | `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
 | `WindowHeight`       | Height of the last normal window rectangle, in screen pixels    |
 | `WindowDpi`          | DPI scale used to interpret the saved window size               |
+
+The owner requested the `ShowUnavailable` preference in [issue #77](https://github.com/simonkurtz-MSFT/hardware-info/issues/77).
+Only `1` enables it; missing, unreadable, invalid and reset values mean off. This extends settings persistence only, not hardware-data access, network access or DLL permissions.
 
 They hold preferences only, never readings or anything about the machine, and only that user's own registry hive is touched. Window placement stores only the normal rectangle and its scale; it does
 not store monitor names, identifiers or display details. It is written after a completed move or resize, not during interactive dragging. Minimized, tray-hidden and maximized bounds are not saved. On

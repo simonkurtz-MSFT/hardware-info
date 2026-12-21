@@ -66,6 +66,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         minimize_to: MinimizeTo::SystemTray,
         check_for_updates: false,
         include_prereleases: false,
+        show_unavailable: false,
     };
     assert_eq!(
         checked_labels(&changed),
@@ -111,6 +112,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         minimize_to: MinimizeTo::Taskbar,
         check_for_updates: false,
         include_prereleases: false,
+        show_unavailable: true,
     };
     let dark = settings_for_command(current, ID_THEME + 2).unwrap();
     assert_eq!(dark.theme, Theme::Dark);
@@ -127,6 +129,36 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
     assert_eq!(
         settings_for_command(current, ID_RESET),
         Some(Settings::default())
+    );
+}
+
+// Negative tests
+#[test]
+fn unavailable_values_toggle_independently_and_reset_to_hidden() {
+    let current = Settings {
+        unit: TemperatureUnit::Fahrenheit,
+        ..Settings::default()
+    };
+    let enabled = settings_for_command(current, ID_SHOW_UNAVAILABLE).unwrap();
+    assert_eq!(
+        enabled,
+        Settings {
+            show_unavailable: true,
+            ..current
+        }
+    );
+    assert!(settings_entries(&enabled).iter().any(|entry| matches!(
+        entry,
+        Entry::Choice { id, checked: true, .. } if *id == ID_SHOW_UNAVAILABLE
+    )));
+    assert_eq!(
+        settings_for_command(enabled, ID_SHOW_UNAVAILABLE),
+        Some(current)
+    );
+    assert!(
+        !settings_for_command(enabled, ID_RESET)
+            .unwrap()
+            .show_unavailable
     );
 }
 

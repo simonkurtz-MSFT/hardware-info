@@ -92,8 +92,8 @@ use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
     Area, Card, Columns, DashboardRows, Heat, Hint, Hints, MARGIN, ROW_COLUMN_GAP, bar_fraction,
-    centered_origin, format_temperature, heat, hint_area, row_column_edges, scroll_limit,
-    shared_label_width,
+    centered_origin, format_temperature, heat, hint_area, reading_visible, row_column_edges,
+    scroll_limit, shared_label_width, visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -3356,6 +3356,7 @@ struct Dashboard<'a> {
     dpi: u32,
     columns: Columns,
     hints: &'a mut Hints,
+    show_unavailable: bool,
 }
 
 fn rect(area: Area) -> RECT {
@@ -3471,7 +3472,9 @@ impl Dashboard<'_> {
         }
     }
 
-    fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> RECT {
+    fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> Option<RECT> {
+        let rows = visible_rows(rows, self.show_unavailable);
+        rows.clone().next()?;
         let dpi = self.dpi;
         let s = |v| scale(v, dpi);
         let p = self.painter;
@@ -3484,7 +3487,7 @@ impl Dashboard<'_> {
             self.resources.body
         };
         let heights: Vec<_> = rows
-            .iter()
+            .clone()
             .map(|row| {
                 let wrapped = p.wrapped_height(font, &row.value, value_width);
                 (wrapped + s(6)).max(s(26))
@@ -3492,7 +3495,7 @@ impl Dashboard<'_> {
             .collect();
         let body = self.start(card, heights.iter().sum(), note);
         let mut top = body.top;
-        for (row, height) in rows.iter().zip(heights) {
+        for (row, height) in rows.zip(heights) {
             let (label_right, value_left) = row_column_edges(body.left, label_width, s);
             let mut label = RECT {
                 top: top + s(3),
@@ -3525,7 +3528,7 @@ impl Dashboard<'_> {
             };
             p.text(font, color, &row.value, &mut value, DT_WORDBREAK);
         }
-        body
+        Some(body)
     }
 
     fn popup(&mut self, client: RECT) {
@@ -3606,6 +3609,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         palette,
         dpi: app.dpi,
         hints,
+        show_unavailable: app.settings.show_unavailable,
         columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
     };
     let rows = app.dashboard_rows();
@@ -3623,157 +3627,183 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         ),
     );
     let row_height = s(26);
-    let fans = &app.snapshot.fans;
-    let mut row = board.start(
-        Card::Fans,
-        row_height * fans.len().max(1) as i32,
-        (!app.sampling_pending)
-            .then(|| fan_explanation(&app.snapshot))
-            .flatten(),
-    );
-    if fans.is_empty() {
-        painter.text(
-            resources.body,
-            palette.muted,
-            if app.sampling_pending {
-                "Collecting fan readings..."
-            } else {
-                "Fan speed unavailable."
-            },
-            &mut row,
-            SINGLE_LINE,
+    let fans = app
+        .snapshot
+        .fans
+        .iter()
+        .filter(|fan| reading_visible(fan.rpm.is_some(), app.settings.show_unavailable));
+    let fan_count = fans.clone().count();
+    if reading_visible(fan_count > 0, app.settings.show_unavailable) {
+        let mut row = board.start(
+            Card::Fans,
+            row_height * fan_count.max(1) as i32,
+            (!app.sampling_pending)
+                .then(|| fan_explanation(&app.snapshot))
+                .flatten(),
         );
-    }
-    for fan in fans {
-        row.bottom = row.top + row_height;
-        let (label_right, value_left) = row_column_edges(row.left, row_label_width, s);
-        let mut label = RECT {
-            right: label_right,
-            ..row
-        };
-        painter.text(
-            resources.body,
-            palette.text,
-            &fan.label,
-            &mut label,
-            SINGLE_LINE | DT_END_ELLIPSIS,
-        );
-        let color = if fan.rpm.is_some() {
-            palette.text
-        } else {
-            palette.muted
-        };
-        let mut value = RECT {
-            left: value_left,
-            ..row
-        };
-        painter.text(
-            resources.body,
-            color,
-            &format_rpm(fan.rpm, &rows.numbers),
-            &mut value,
-            SINGLE_LINE,
-        );
-        row.top += row_height;
-    }
-
-    let groups = visible_groups(&app.snapshot);
-    let group_height = s(28);
-    let body_height = groups.len() as i32 * group_height
-        + app.snapshot.temperatures.len().max(1) as i32 * row_height;
-    let mut body = board.start(
-        Card::Temperatures,
-        body_height,
-        group_explanation(&app.snapshot),
-    );
-    let (inner_left, inner_right) = (body.left, body.right);
-    let mut row_top = body.top;
-    if groups.is_empty() {
-        painter.text(
-            resources.body,
-            palette.muted,
-            if app.sampling_pending {
-                "Collecting temperature readings..."
-            } else {
-                "No temperature sensors were found."
-            },
-            &mut body,
-            SINGLE_LINE,
-        );
-    }
-    let label_width = s(70);
-    let value_width = s(80);
-    let bar_left = inner_left + label_width + s(8);
-    let bar_right = (inner_right - value_width - s(12)).max(bar_left + s(20));
-    let bar_height = s(8);
-    for group in groups {
-        let mut rect = RECT {
-            top: row_top + s(4),
-            bottom: row_top + group_height,
-            ..body
-        };
-        painter.text(
-            resources.group,
-            palette.text,
-            group.name(),
-            &mut rect,
-            SINGLE_LINE,
-        );
-        row_top += group_height;
-        for temperature in app.snapshot.in_group(group) {
-            let row = RECT {
-                left: inner_left,
-                top: row_top,
-                right: inner_right,
-                bottom: row_top + row_height,
-            };
-
-            let mut rect = RECT {
-                right: inner_left + label_width,
+        if fan_count == 0 {
+            painter.text(
+                resources.body,
+                palette.muted,
+                if app.sampling_pending {
+                    "Collecting fan readings..."
+                } else {
+                    "Fan speed unavailable."
+                },
+                &mut row,
+                SINGLE_LINE,
+            );
+        }
+        for fan in fans {
+            row.bottom = row.top + row_height;
+            let (label_right, value_left) = row_column_edges(row.left, row_label_width, s);
+            let mut label = RECT {
+                right: label_right,
                 ..row
             };
             painter.text(
                 resources.body,
                 palette.text,
-                &temperature.label,
-                &mut rect,
+                &fan.label,
+                &mut label,
                 SINGLE_LINE | DT_END_ELLIPSIS,
             );
-
-            let bar_top = row_top + (row_height - bar_height) / 2;
-            let track = RECT {
-                left: bar_left,
-                top: bar_top,
-                right: bar_right,
-                bottom: bar_top + bar_height,
+            let color = if fan.rpm.is_some() {
+                palette.text
+            } else {
+                palette.muted
             };
-            painter.fill(&track, resources.track);
-            if let Some(celsius) = temperature.celsius {
-                let filled = ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
-                painter.fill(
-                    &RECT {
-                        right: bar_left + filled,
-                        ..track
-                    },
-                    resources.heat_brush(heat(celsius)),
-                );
-            }
-
-            let value_color = match temperature.celsius.map(heat) {
-                Some(Heat::Cool) => palette.text,
-                Some(Heat::Warm) => palette.warm,
-                Some(Heat::Hot) => palette.hot,
-                None => palette.muted,
+            let mut value = RECT {
+                left: value_left,
+                ..row
             };
-            let mut rect = row;
             painter.text(
                 resources.body,
-                value_color,
-                &format_temperature(temperature.celsius, app.settings.unit, &rows.numbers),
-                &mut rect,
-                SINGLE_LINE | DT_RIGHT,
+                color,
+                &format_rpm(fan.rpm, &rows.numbers),
+                &mut value,
+                SINGLE_LINE,
             );
-            row_top += row_height;
+            row.top += row_height;
+        }
+    }
+
+    let mut groups = visible_groups(&app.snapshot);
+    groups.retain(|group| {
+        app.snapshot.in_group(*group).any(|temperature| {
+            reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable)
+        })
+    });
+    let temperature_count = app
+        .snapshot
+        .temperatures
+        .iter()
+        .filter(|temperature| {
+            reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable)
+        })
+        .count();
+    if reading_visible(temperature_count > 0, app.settings.show_unavailable) {
+        let group_height = s(28);
+        let body_height =
+            groups.len() as i32 * group_height + temperature_count.max(1) as i32 * row_height;
+        let mut body = board.start(
+            Card::Temperatures,
+            body_height,
+            group_explanation(&app.snapshot),
+        );
+        let (inner_left, inner_right) = (body.left, body.right);
+        let mut row_top = body.top;
+        if groups.is_empty() {
+            painter.text(
+                resources.body,
+                palette.muted,
+                if app.sampling_pending {
+                    "Collecting temperature readings..."
+                } else {
+                    "No temperature sensors were found."
+                },
+                &mut body,
+                SINGLE_LINE,
+            );
+        }
+        let label_width = s(70);
+        let value_width = s(80);
+        let bar_left = inner_left + label_width + s(8);
+        let bar_right = (inner_right - value_width - s(12)).max(bar_left + s(20));
+        let bar_height = s(8);
+        for group in groups {
+            let mut rect = RECT {
+                top: row_top + s(4),
+                bottom: row_top + group_height,
+                ..body
+            };
+            painter.text(
+                resources.group,
+                palette.text,
+                group.name(),
+                &mut rect,
+                SINGLE_LINE,
+            );
+            row_top += group_height;
+            for temperature in app.snapshot.in_group(group) {
+                if !reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable) {
+                    continue;
+                }
+                let row = RECT {
+                    left: inner_left,
+                    top: row_top,
+                    right: inner_right,
+                    bottom: row_top + row_height,
+                };
+
+                let mut rect = RECT {
+                    right: inner_left + label_width,
+                    ..row
+                };
+                painter.text(
+                    resources.body,
+                    palette.text,
+                    &temperature.label,
+                    &mut rect,
+                    SINGLE_LINE | DT_END_ELLIPSIS,
+                );
+
+                let bar_top = row_top + (row_height - bar_height) / 2;
+                let track = RECT {
+                    left: bar_left,
+                    top: bar_top,
+                    right: bar_right,
+                    bottom: bar_top + bar_height,
+                };
+                painter.fill(&track, resources.track);
+                if let Some(celsius) = temperature.celsius {
+                    let filled =
+                        ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
+                    painter.fill(
+                        &RECT {
+                            right: bar_left + filled,
+                            ..track
+                        },
+                        resources.heat_brush(heat(celsius)),
+                    );
+                }
+
+                let value_color = match temperature.celsius.map(heat) {
+                    Some(Heat::Cool) => palette.text,
+                    Some(Heat::Warm) => palette.warm,
+                    Some(Heat::Hot) => palette.hot,
+                    None => palette.muted,
+                };
+                let mut rect = row;
+                painter.text(
+                    resources.body,
+                    value_color,
+                    &format_temperature(temperature.celsius, app.settings.unit, &rows.numbers),
+                    &mut rect,
+                    SINGLE_LINE | DT_RIGHT,
+                );
+                row_top += row_height;
+            }
         }
     }
     board.rows(
@@ -3803,15 +3833,9 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         ),
         (Card::Memory, &rows.memory, None),
     ] {
-        if !rows.is_empty() {
-            let body = board.rows(card, rows, note);
-            if matches!(
-                card,
-                Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory
-            ) {
-                live_span.0 = live_span.0.min(body.top + app.scroll);
-                live_span.1 = live_span.1.max(body.bottom + app.scroll);
-            }
+        if let Some(body) = board.rows(card, rows, note) {
+            live_span.0 = live_span.0.min(body.top + app.scroll);
+            live_span.1 = live_span.1.max(body.bottom + app.scroll);
         }
     }
     app.live_span.set(live_span);

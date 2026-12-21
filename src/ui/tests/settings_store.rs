@@ -20,10 +20,43 @@ fn saved_settings_load_back() {
         minimize_to: MinimizeTo::SystemTray,
         check_for_updates: false,
         include_prereleases: false,
+        show_unavailable: true,
     };
     assert!(save_to(&key, &settings));
     assert_eq!(load_from(&key), settings);
     assert!(clear_at(&key));
+}
+
+// Negative tests
+#[test]
+fn missing_or_invalid_visibility_stays_off_without_discarding_other_settings() {
+    let key = test_key("visibility-invalid");
+    assert!(!load_from(&key).show_unavailable);
+    assert!(set_dword_for_test(&key, THEME_VALUE, 2));
+    assert_eq!(
+        load_from(&key),
+        Settings {
+            theme: Theme::Dark,
+            ..Settings::default()
+        }
+    );
+    for (stored, expected) in [(0, false), (1, true), (2, false), (u32::MAX, false)] {
+        let settings = Settings {
+            theme: Theme::Dark,
+            ..Settings::default()
+        };
+        assert!(save_to(&key, &settings));
+        assert!(set_dword_for_test(&key, SHOW_UNAVAILABLE_VALUE, stored));
+        assert_eq!(
+            load_from(&key),
+            Settings {
+                show_unavailable: expected,
+                ..settings
+            }
+        );
+    }
+    assert!(clear_at(&key));
+    assert!(!load_from(&key).show_unavailable);
 }
 
 // Negative tests
@@ -39,6 +72,7 @@ fn clear_removes_what_was_saved() {
     let key = test_key("clear");
     let settings = Settings {
         theme: Theme::Light,
+        show_unavailable: true,
         ..Settings::default()
     };
     assert!(save_to(&key, &settings));
@@ -137,6 +171,7 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         minimize_to: MinimizeTo::SystemTray,
         check_for_updates: false,
         include_prereleases: false,
+        show_unavailable: true,
     };
     assert!(save_to(&key, &original));
     for (elevated, mode) in [(false, RunAs::StandardUser), (true, RunAs::Administrator)] {

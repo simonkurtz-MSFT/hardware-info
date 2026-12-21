@@ -59,8 +59,8 @@ not add any of the following, even optionally or "just for diagnostics":
   destinations. `src/ui/tray.rs` may only add, set the version of and delete one icon (`Shell_NotifyIconW` and its flags), never show balloon notifications. The only other permitted Shell action is
   the explicit browser handoff below;
 - persisting or exporting data beyond what the user explicitly prints. Only `src/ui/settings_store.rs` may save window settings under `HKEY_CURRENT_USER\Software\Hardware Info`: refresh interval,
-  temperature unit, theme, run as, minimize to, normal window position and size plus its DPI scale, and the release-check opt-in. Placement stores no monitor identity. Never persist readings, device
-  details, release responses, check history or logs;
+  temperature unit, theme, run as, minimize to, show unavailable values (off by default), normal window position and size plus its DPI scale, and the release-check opt-in.
+  Placement stores no monitor identity. Never persist readings, device details, release responses, check history or logs;
 - reading data that identifies the machine, its parts or its user: serial numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and computer, user or domain names. The Processor,
   Memory and Mainboard details show specifications only. The firmware's SMBIOS table is read only in `src/lib/smbios.rs`, which takes a pinned list of descriptive fields by offset; `tests/privacy.rs`
   fails if any source names identifying data or the parser reads another field. Adding a field to that list needs the owner's approval.
@@ -118,8 +118,8 @@ claims in the UI and documentation and disclose GitHub's visibility of the publi
   needs goes in `src/cli/`. The window and the terminal tool depend on the library and never on each other.
 - No kernel drivers, and no reading that needs administrator rights may be guessed. The window asks for administrator rights by default through the "Run as" setting (a coordinated restart through the
   UAC prompt); switching between Administrator and Standard user takes effect immediately. The Surface Serial Hub fallback may only query fan count and tachometer RPM through a read-only handle when
-  already elevated (see `docs/sensors.md`). If a sensor needs rights it does not have, show the value as unavailable and explain why; do not guess or fabricate readings. Do not load vendor or
-  third-party libraries or DLLs to read more sensors without the owner's explicit approval of the specific library: `tests/privacy.rs` cannot vouch for code it loads.
+  already elevated (see `docs/sensors.md`). If a sensor needs rights it does not have, hide it by default; when unavailable values are enabled, explain why. Do not guess or fabricate readings.
+  Do not load vendor or third-party libraries or DLLs to read more sensors without the owner's explicit approval of the specific library: `tests/privacy.rs` cannot vouch for code it loads.
 - Validate before committing, using the same commands as CI:
 
   ```powershell
