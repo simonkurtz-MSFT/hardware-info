@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Open the Settings menu on hover as well as by click or keyboard.
 - Stable release preparation now accumulates changes since the previous stable release, including intervening prereleases, and preserves their changelog history.
 - Published stable releases are explicitly marked Latest; prereleases are not.
 - The README distinguishes an unsigned-publisher warning from a malware or potentially unwanted software detection and advises investigation rather than bypassing a detection.

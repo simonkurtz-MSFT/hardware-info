@@ -845,6 +845,62 @@ fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
 
 // Positive tests
 #[test]
+fn hovering_settings_opens_it_and_reentry_reopens_after_dismissal() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let settings = menu::bar_item(BarMenu::Settings, |value| value);
+    let x = settings.left + 1;
+    let y = settings.top + 1;
+
+    menu_bar_mouse_move(window.0, x, y, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    assert!(is_window(popup));
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::Settings)
+    );
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    menu_bar_mouse_move(window.0, 0, 100, open);
+    menu_bar_mouse_move(window.0, x, y, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    assert!(is_window(popup));
+    toggle_menu_with(window.0, BarMenu::Settings, false, open);
+    assert!(!is_window(popup));
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+    window.send(WM_MOUSELEAVE, 0, 0);
+    menu_bar_mouse_move(window.0, x, y, open);
+    assert!(is_window(app_from_window(window.0).unwrap().menu_popup));
+}
+
+// Negative tests: hovering outside Settings, including About, does not open a
+// menu, and an existing popup is not replaced by an owner mouse move.
+#[test]
+fn hovering_elsewhere_or_over_an_open_menu_does_not_open_settings() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    let about = menu::bar_item(BarMenu::About, |value| value);
+    menu_bar_mouse_move(window.0, about.left + 1, about.top + 1, open);
+    menu_bar_mouse_move(window.0, 0, 100, open);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    toggle_menu_with(window.0, BarMenu::About, false, open);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let settings = menu::bar_item(BarMenu::Settings, |value| value);
+    menu_bar_mouse_move(window.0, settings.left + 1, settings.top + 1, open);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
+}
+
+// Positive tests
+#[test]
 fn captured_pointer_switches_menus_and_keyboard_switches_back() {
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
 
