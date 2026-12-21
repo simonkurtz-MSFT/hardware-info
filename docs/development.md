@@ -165,6 +165,12 @@ through their `#[cfg(test)]` module declarations and the Rust integration tests
 under `tests/`; it does not discover or execute the Node suite. CI invokes the
 Node suite separately, so neither suite is silently omitted or run twice.
 
+For an optional local comparison of dashboard drawing with synthetic data, run
+`cargo test --release --locked --bin hardware-info measure_synthetic_dashboard_repaints -- --ignored --nocapture`.
+This deliberately ignored timing test performs no sensor reads and measures
+layout and drawing calls on a memory DC, not complete window paints or startup.
+Compare repeated runs on the same machine; it is not a CI performance gate.
+
 ## Shared guidance reviewed
 
 The [best-practices collection](https://github.com/simonkurtz-MSFT/best-practices)

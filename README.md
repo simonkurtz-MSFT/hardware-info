@@ -119,9 +119,14 @@ read-only query through the installed [Surface Serial Hub](docs/sensors.md#surfa
 To try it, select **Settings > Run as > Administrator** and approve UAC.
 The terminal tool never asks; run it from an elevated terminal to try the same query.
 
-**Expected result:** the window opens tall enough to show most of its content,
-with a System card (device, CPU, GPU, NPU, architecture), a Mainboard and BIOS
-card beneath it when details are available, a Fans section, a Temperatures card
+**Expected result:** the window opens while sensor readings are collected on a
+background thread. The Fans and Temperatures cards show a collecting message
+until the first sample arrives; slow or unavailable sensors do not delay the
+window. The initial size is based on the content available at opening, so
+additional readings may require scrolling.
+
+The window shows a System card (device, CPU, GPU, NPU, architecture), a
+Mainboard and BIOS card beneath it when details are available, a Fans section, a Temperatures card
 that groups each thermal zone under System, CPU, GPU or NPU with a colored bar
 and a value in °C, CPU, GPU and NPU cards, a Memory card, and a
 "This app" card with Hardware Info's own CPU and memory use. A group with no

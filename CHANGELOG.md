@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The window opens without waiting for its first sensor sample, shows a
+  collecting state, and reuses formatted dashboard rows between repaints.
+  Additional readings may require scrolling after the initial window sizing.
 - Updated artifact actions to current Node.js 24 releases and documented
   checking the latest stable action versions and pinning their verified commit
   hashes.

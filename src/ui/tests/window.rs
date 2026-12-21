@@ -7,24 +7,30 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 fn dashboard() -> App {
-    App {
-        info: SystemInfo {
-            device: DeviceInfo {
-                manufacturer: Some("Fixture maker".into()),
-                model: Some("Fixture model".into()),
-                ..DeviceInfo::default()
-            },
-            cpu_name: "Fixture processor".into(),
-            logical_processors: 4,
-            gpus: Vec::new(),
-            npus: Vec::new(),
-            gpu_details: Vec::new(),
-            npu_details: Vec::new(),
-            build_arch: Arch::X64,
-            native_arch: Arch::X64,
-            hardware: Default::default(),
+    let info = SystemInfo {
+        device: DeviceInfo {
+            manufacturer: Some("Fixture maker".into()),
+            model: Some("Fixture model".into()),
+            ..DeviceInfo::default()
         },
-        snapshot: Snapshot::default(),
+        cpu_name: "Fixture processor".into(),
+        logical_processors: 4,
+        gpus: Vec::new(),
+        npus: Vec::new(),
+        gpu_details: Vec::new(),
+        npu_details: Vec::new(),
+        build_arch: Arch::X64,
+        native_arch: Arch::X64,
+        hardware: Default::default(),
+    };
+    let snapshot = Snapshot::default();
+    let rows = DashboardRows::new(&info, &snapshot, Settings::default().unit);
+    App {
+        info,
+        snapshot,
+        rows: RefCell::new(rows),
+        rows_dirty: Cell::new(false),
+        sampling_pending: false,
         process: None,
         shared: Arc::new(Shared {
             latest: Mutex::new(None),
@@ -83,6 +89,34 @@ impl Drop for Canvas {
     }
 }
 
+#[test]
+#[ignore = "manual synthetic repaint timing"]
+fn measure_synthetic_dashboard_repaints() {
+    let mut app = dashboard();
+    app.info.device.placeholder = true;
+    app.info.hardware.board.model = Some("Fixture board".into());
+    app.info.gpus.push("Fixture display adapter".into());
+    app.info.npus.push("Fixture compute adapter".into());
+    app.rows = RefCell::new(DashboardRows::new(
+        &app.info,
+        &app.snapshot,
+        app.settings.unit,
+    ));
+    app.rebuild_resources();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 1080,
+        bottom: 560,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    let start = Instant::now();
+    for _ in 0..1000 {
+        std::hint::black_box(draw(dc.0, client, &app, &mut hints));
+    }
+    eprintln!("1000 synthetic draws: {:?}", start.elapsed());
+}
+
 // Positive: synthetic readings use the same drawing and measurement paths as the window.
 #[test]
 fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
@@ -131,6 +165,11 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         cpu_mhz: Some(2400),
         warnings: vec!["Some fixture readings are unavailable.".into()],
     };
+    app.rows = RefCell::new(DashboardRows::new(
+        &app.info,
+        &app.snapshot,
+        app.settings.unit,
+    ));
     app.rebuild_resources();
     app.bar_hot = Some(BarMenu::Settings);
     let dc = Canvas::new();
@@ -1056,7 +1095,7 @@ fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
         handoff.wait_until_ready(&mut child, Duration::ZERO),
         Err(HandoffError::Cancelled)
     );
-    start_dashboard_worker(hwnd, &shared, 1, sample_fixture);
+    start_dashboard_worker(hwnd, &shared, 1, sample_fixture).unwrap();
     assert!(app_from_window(hwnd).unwrap().worker.is_some());
     assert!(activate_dashboard(
         hwnd,
@@ -1118,6 +1157,36 @@ fn sampler_worker_publishes_only_after_resume() {
         app_from_window(window.0).unwrap().snapshot.cpu_mhz,
         Some(2400)
     );
+}
+
+// Positive: a slow sensor cannot block window messages before the first result.
+#[test]
+fn dashboard_processes_messages_while_first_sample_is_pending() {
+    let mut app = dashboard();
+    app.sampling_pending = true;
+    let shared = Arc::clone(&app.shared);
+    let window = HiddenWindow::new(app);
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let worker_shared = Arc::clone(&shared);
+    let hwnd = window.0 as usize;
+    let worker = thread::spawn(move || {
+        sample_on_worker(hwnd, &worker_shared, 1, || {
+            started_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            worker_shared.stop.store(true, Ordering::Relaxed);
+            Snapshot::default()
+        });
+    });
+    started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    window.send(WM_SIZE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().sampling_pending);
+    assert!(shared.latest.lock().unwrap().is_none());
+    release_tx.send(()).unwrap();
+    worker.join().unwrap();
+    assert!(window.take_message(WM_APP_SAMPLE).is_some());
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert!(!app_from_window(window.0).unwrap().sampling_pending);
 }
 
 // Positive: Windows applies the proposed DPI bounds and the dashboard
@@ -1463,4 +1532,101 @@ fn sampling_invalidates_only_when_a_change_can_be_seen() {
     assert!(!update(true, 2000, vec![]));
     assert!(update(false, 2000, vec!["Fixture warning".into()]));
     assert_eq!(app.snapshot.cpu_mhz, Some(2000));
+}
+
+// Positive tests: the first result replaces the loading state and refreshes
+// cached rows; later unit changes refresh their displayed temperatures.
+#[test]
+fn first_sample_and_unit_change_refresh_dashboard_rows() {
+    let mut app = dashboard();
+    app.sampling_pending = true;
+    app.info.gpus.push("Fixture adapter".into());
+    app.rows = RefCell::new(DashboardRows::new(
+        &app.info,
+        &app.snapshot,
+        app.settings.unit,
+    ));
+    let window = HiddenWindow::new(app);
+    let app = app_from_window(window.0).unwrap();
+    let snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        temperatures: vec![Temperature {
+            id: "gpu".into(),
+            label: "Fixture zone".into(),
+            group: Group::Gpu,
+            celsius: Some(20.0),
+        }],
+        ..Snapshot::default()
+    };
+    assert!(app.accept_sample(
+        Sample {
+            snapshot,
+            process: None,
+        },
+        |_| false,
+    ));
+    assert!(!app.sampling_pending);
+    assert!(app.rows_dirty.get());
+    assert!(
+        !app.rows
+            .borrow()
+            .cpu
+            .iter()
+            .any(|row| row.value == "2400 MHz")
+    );
+    assert!(
+        app.dashboard_rows()
+            .cpu
+            .iter()
+            .any(|row| row.value == "2400 MHz")
+    );
+    assert!(
+        app.dashboard_rows()
+            .graphics
+            .iter()
+            .any(|row| row.value.contains("20.0"))
+    );
+
+    let new = Settings {
+        unit: TemperatureUnit::Fahrenheit,
+        ..app.settings
+    };
+    apply_settings_with(window.0, app, new, false, |_| Ok(()));
+    let app = app_from_window(window.0).unwrap();
+    assert!(
+        app.dashboard_rows()
+            .graphics
+            .iter()
+            .any(|row| row.value.contains("68.0"))
+    );
+}
+
+// Negative tests: an empty first result still dismisses loading; a failed
+// worker launch does not leave a worker attached or masquerade as success.
+#[test]
+fn empty_first_sample_and_worker_start_failure_are_explicit() {
+    let mut app = dashboard();
+    app.sampling_pending = true;
+    assert!(app.accept_sample(
+        Sample {
+            snapshot: Snapshot::default(),
+            process: None,
+        },
+        |_| false,
+    ));
+    assert!(!app.sampling_pending);
+    assert!(
+        !app.dashboard_rows()
+            .cpu
+            .iter()
+            .any(|row| row.label == "Current clock")
+    );
+
+    let window = HiddenWindow::new(app);
+    let error =
+        attach_dashboard_worker(window.0, Err(std::io::Error::from_raw_os_error(5))).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(5));
+    assert!(app_from_window(window.0).unwrap().worker.is_none());
+    attach_dashboard_worker(window.0, Ok(thread::spawn(|| {}))).unwrap();
+    assert!(app_from_window(window.0).unwrap().worker.is_some());
 }
