@@ -119,15 +119,18 @@ adapter, when available. Names and details are read within the same present-devi
 **NPU source:** present devices in the Windows `ComputeAccelerator` setup class. Windows calls this a compute accelerator, not every member is known to be a neural processing unit. The app shows the
 name, manufacturer and driver version and provider only when Windows reports them. It does not infer TOPS or capabilities from a marketing name or CPU model.
 
-These setup properties do not include live clocks, fan speed, power, utilization or memory usage. Windows provides GPU performance counters and
-[DXGI memory information](https://learn.microsoft.com/windows-hardware/drivers/display/retrieving-graphics-memory-numbers) on supported systems. Their per-adapter use needs further privacy review:
-DXGI adds a DLL outside the current allowlist and its descriptor includes adapter identifiers. The app does not use either source to infer NPU activity or per-device results. Other GPU/NPU clocks and
-sensors can depend on vendor interfaces and drivers; availability varies by hardware and Windows version.
+The window uses DXCore (`dxcore.dll`) to enumerate adapters classified by Windows as GPU or NPU and to query supported aggregate adapter properties and states. It may show the driver description,
+integrated status, dedicated/shared memory capacity, physical-node and per-node engine counts, and live per-node temperature, dedicated/shared committed and resident memory, memory frequency, engine
+activity and engine frequency. Each property/state is checked for support before use; failed or unsupported readings remain unavailable, as do temperatures outside -40 to 200 °C and zero frequencies.
+Engine activity is calculated from the change in DXCore's cumulative engine-running-time counter over the sample interval. It is bounded to 0–100%, and is unavailable for the first sample or after a
+counter reset. DXCore enumeration is independent of SetupAPI's names.
+The app does not read adapter identifiers or match a DXCore index to a SetupAPI device; the displayed index is only its enumeration order.
 
-The cards and terminal show clock, utilization, memory and power as unavailable from supported sources and fan speed as not attributable. The separately sampled firmware-name-grouped zones are shown
-under the relevant card too, but **are not guaranteed GPU/NPU temperatures or mapped to an individual device**. Generic zones and system fans are never substituted. When no adapter or accelerator is
-listed, the app says `not detected`; unavailable driver versions are marked unavailable. Multiple adapters are listed in Windows enumeration order. Multi-GPU systems, NPU vendors, named zones, and the
-new card layout have not been verified on all hardware or on ARM64.
+DXCore is used only by the window. The terminal's `gpus` and `npus` JSON arrays remain name lists, and its `gpuDetails` and `npuDetails` fields are unchanged; it does not collect these live metrics.
+The app never queries process-specific DXCore state, GPU power, or per-adapter fan speed. The separately sampled firmware-name-grouped zones are shown under the relevant window card too, but **are not
+guaranteed GPU/NPU temperatures or mapped to an individual device**. Generic zones and system fans are never substituted. When no adapter or accelerator is listed, the app says `not detected`;
+unavailable properties are shown as unavailable. Multi-GPU systems, NPU vendors, named zones and all metric states have not been verified on all hardware or on ARM64. A driver update or adapter change
+may require restarting the window to refresh the enumerated adapter list.
 
 The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and `npuDetails` arrays have one object per enumerated device, with `name`, `description`, `manufacturer`, `driverProvider`
 and `driverVersion`; missing optional values are `null`. Firmware zones remain in the separate `temperatures` array and are not linked to an individual device.

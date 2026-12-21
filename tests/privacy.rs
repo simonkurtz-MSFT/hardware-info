@@ -1024,6 +1024,50 @@ fn console_executable_imports_no_network_libraries() {
     assert_imports_allowed(env!("CARGO_BIN_EXE_hardware-info-cli"), false);
 }
 
+// Positive test: only the window uses DXCore, without identifiers or process metrics.
+#[test]
+fn dxcore_access_is_confined_to_the_window() {
+    let root = manifest_dir();
+    let window = read(&root.join("src/ui/window.rs"));
+    assert!(window.contains("DXCoreCreateAdapterFactory"));
+    let reader_start = window.find("mod dxcore_reader {").unwrap();
+    let reader_end = window[reader_start..].find("\nfn sampling_loop").unwrap() + reader_start;
+    let reader = &window[reader_start..reader_end];
+    for forbidden in [
+        "InstanceLuid",
+        "HardwareID",
+        "ByProcess",
+        "AdapterInUseProcess",
+        "GetAdapterByLuid",
+    ] {
+        assert!(
+            !reader.contains(forbidden),
+            "DXCore reader must not query identifying or process-specific data: {forbidden}"
+        );
+    }
+    for directory in ["src/lib", "src/cli"] {
+        let mut files = Vec::new();
+        rust_sources(&root.join(directory), &mut files);
+        for file in files {
+            assert!(
+                !read(&file).contains("DXCore"),
+                "DXCore access must remain window-only: {}",
+                file.display()
+            );
+        }
+    }
+
+    let window_dlls = imported_dlls(&fs::read(env!("CARGO_BIN_EXE_hardware-info")).unwrap());
+    let cli_dlls = imported_dlls(&fs::read(env!("CARGO_BIN_EXE_hardware-info-cli")).unwrap());
+    assert!(window_dlls.iter().any(|dll| dll == "dxcore.dll"));
+    assert!(!window_dlls.iter().any(|dll| dll == "dxgi.dll"));
+    assert!(
+        !cli_dlls
+            .iter()
+            .any(|dll| dll == "dxcore.dll" || dll == "dxgi.dll")
+    );
+}
+
 #[test]
 fn graphics_dlls_are_allowed_only_for_the_window() {
     for dll in ["dxgi.dll", "dxcore.dll"] {

@@ -11,6 +11,9 @@ Charger wattage is unavailable when Windows does not report it separately from t
 The window opens while its first sensor sample is collected in the background. Fans and Temperatures show a collecting message until the sample arrives. Additional readings can require scrolling after
 the initial window sizing.
 
+The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties remain unavailable; the displayed DXCore adapter index is not matched
+to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
+
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
 

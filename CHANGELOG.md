@@ -13,6 +13,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Window-only DXCore GPU/NPU adapter classification and supported live memory, temperature and engine metrics. Unsupported values remain unavailable; the CLI output and privacy
+  allowlists are unchanged.
 - A left-column **Power & Battery** card with every inserted battery Windows reports, charge state, capacity and cycle information from supported battery
   interfaces, and clearly labeled estimates only when Windows supplies reliable inputs. Charger wattage remains unavailable unless a supported source reports it.
 

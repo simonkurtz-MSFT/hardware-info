@@ -1,4 +1,9 @@
 use super::*;
+use crate::dxcore::{
+    Adapter as DxCoreAdapter, Engine as DxCoreEngine, HardwareType as DxCoreHardwareType,
+    MemoryUsage as DxCoreMemoryUsage, PhysicalAdapter as DxCorePhysicalAdapter,
+    Snapshot as DxCoreSnapshot,
+};
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
 
@@ -166,6 +171,81 @@ fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
     assert_eq!(
         super::format_temperature(Some(54.7), TemperatureUnit::Celsius, &rows.numbers),
         "54,7 \u{b0}C"
+    );
+}
+
+// Positive tests
+#[test]
+fn dashboard_shows_dxcore_gpu_metrics_without_attributing_them_to_the_npu() {
+    let mut info = fixture_system();
+    info.gpus.push("Fixture GPU".into());
+    info.npus.push("Fixture NPU".into());
+    let dxcore = DxCoreSnapshot {
+        adapters: vec![DxCoreAdapter {
+            hardware_type: DxCoreHardwareType::Gpu,
+            index: 0,
+            driver_description: Some("Fixture driver".into()),
+            integrated: Some(false),
+            dedicated_memory_bytes: Some(8 * 1024 * 1024 * 1024),
+            shared_memory_bytes: Some(2 * 1024 * 1024 * 1024),
+            physical: vec![DxCorePhysicalAdapter {
+                index: 0,
+                engine_count: Some(1),
+                temperature_celsius: Some(56.5),
+                dedicated_memory: Some(DxCoreMemoryUsage {
+                    committed_bytes: 1024 * 1024 * 1024,
+                    resident_bytes: 512 * 1024 * 1024,
+                }),
+                shared_memory: None,
+                memory_frequency_hertz: Some(1_200_000_000),
+                engines: vec![DxCoreEngine {
+                    index: 0,
+                    utilization_percent: Some(42.0),
+                    frequency_hertz: Some(1_800_000_000),
+                }],
+            }],
+        }],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_live_with_dxcore(
+        &info,
+        &Snapshot::default(),
+        TemperatureUnit::Celsius,
+        &dxcore,
+    );
+
+    assert!(rows.graphics.iter().any(|row| row.value == "56.5 °C"));
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.value == "Engine 1: 42.0%")
+    );
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.value == "Engine 1: 1800 MHz")
+    );
+    assert!(rows.graphics.iter().any(|row| row.value == "1200 MHz"));
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.label == "Engine count" && row.value == "1" && !row.missing)
+    );
+    assert!(
+        rows.graphics
+            .iter()
+            .any(|row| row.label == "Shared use" && row.value == "unavailable" && row.missing)
+    );
+    assert!(
+        rows.neural
+            .iter()
+            .any(|row| row.label == "DXCore" && row.missing)
+    );
+    assert!(
+        !rows
+            .neural
+            .iter()
+            .any(|row| row.label == "DXCore temperature")
     );
 }
 

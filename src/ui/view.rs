@@ -1,5 +1,6 @@
 //! Display decisions for the window, kept free of any drawing code.
 
+use crate::dxcore::{self, HardwareType};
 use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::number_format::NumberFormat;
@@ -57,6 +58,16 @@ impl DashboardRows {
         snapshot: &Snapshot,
         unit: TemperatureUnit,
     ) {
+        self.update_live_with_dxcore(info, snapshot, unit, &dxcore::Snapshot::default());
+    }
+
+    pub(crate) fn update_live_with_dxcore(
+        &mut self,
+        info: &SystemInfo,
+        snapshot: &Snapshot,
+        unit: TemperatureUnit,
+        dxcore: &dxcore::Snapshot,
+    ) {
         self.power = battery_rows(snapshot, &self.numbers);
         self.cpu = cpu_rows(info, snapshot, &self.numbers);
         self.memory = memory_rows(info, snapshot, &self.numbers);
@@ -67,6 +78,14 @@ impl DashboardRows {
                     format_temperature(value, unit, &self.numbers)
                 }));
         }
+        append_dxcore_readings(
+            &mut self.graphics,
+            info.gpus.len().max(info.gpu_details.len()) > 0,
+            HardwareType::Gpu,
+            dxcore,
+            unit,
+            &self.numbers,
+        );
         self.neural = npu_rows(info);
         if !info.npus.is_empty() || !info.npu_details.is_empty() {
             self.neural
@@ -74,6 +93,40 @@ impl DashboardRows {
                     format_temperature(value, unit, &self.numbers)
                 }));
         }
+        append_dxcore_readings(
+            &mut self.neural,
+            info.npus.len().max(info.npu_details.len()) > 0,
+            HardwareType::Npu,
+            dxcore,
+            unit,
+            &self.numbers,
+        );
+    }
+}
+
+fn append_dxcore_readings(
+    rows: &mut Vec<Row>,
+    setupapi_found_adapter: bool,
+    hardware_type: HardwareType,
+    dxcore: &dxcore::Snapshot,
+    unit: TemperatureUnit,
+    numbers: &NumberFormat,
+) {
+    let has_adapter = dxcore
+        .adapters
+        .iter()
+        .any(|adapter| adapter.hardware_type == hardware_type);
+    if has_adapter {
+        rows.retain(|row| !row.missing || !["Clock", "Utilization", "Memory"].contains(&row.label));
+        dxcore::append_adapter_rows(
+            rows,
+            hardware_type,
+            &dxcore.adapters,
+            |value| format_temperature(Some(value), unit, numbers),
+            numbers,
+        );
+    } else if setupapi_found_adapter {
+        rows.push(Row::missing("DXCore", "unavailable"));
     }
 }
 
