@@ -37,7 +37,7 @@ impl DashboardRows {
             memory: Vec::new(),
             graphics: Vec::new(),
             neural: Vec::new(),
-            power: battery_rows(snapshot),
+            power: Vec::new(),
         };
         rows.update_live(info, snapshot, unit);
         rows
@@ -49,6 +49,7 @@ impl DashboardRows {
         snapshot: &Snapshot,
         unit: TemperatureUnit,
     ) {
+        self.power = battery_rows(snapshot);
         self.cpu = cpu_rows(info, snapshot);
         self.memory = memory_rows(info, snapshot);
         self.graphics = gpu_rows(info);

@@ -69,7 +69,7 @@ The current build provides the following guarantees:
 | `GetSystemFirmwareTable` with the `RSMB` provider (`kernel32.dll`), filtered as described below                                                             | Processor card: maximum and external clock. Memory card: module size, type, speed and part. |
 | Performance counters `\Processor Information(_Total)\Processor Frequency` and `% Processor Performance` (`pdh.dll`)                                         | Processor card: current clock                                                               |
 | `GlobalMemoryStatusEx` (`kernel32.dll`)                                                                                                                     | Memory card: memory in use                                                                  |
-| Battery-class ports (`setupapi.dll`) and read-only battery-tag/status IOCTLs (`kernel32.dll`)                                                               | Power & Battery card: local charge, capacity and state; serial and unique IDs are not read |
+| Battery-class ports (`setupapi.dll`) and read-only battery-tag/status IOCTLs (`kernel32.dll`)                                                               | Power & Battery card: local charge, capacity and state; serial and unique IDs are not read  |
 | CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                            |
 
 ## Identifying data is never read

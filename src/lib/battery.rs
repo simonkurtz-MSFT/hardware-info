@@ -1,77 +1,119 @@
-//! Read-only battery inventory and live readings from Windows.
+//! Read-only Windows battery-class enumeration and battery readings.
+//!
+//! A port is not necessarily a battery. A fresh tag is obtained on every
+//! sample; failed or stale queries remain unavailable and are retried on the
+//! next sample. No device paths or battery identifiers are retained.
 
-use crate::model::{Battery, BatteryPowerState};
+use crate::model::{Battery, BatteryAvailability, BatteryPowerState};
+use windows_sys::Win32::System::Power::{
+    BATTERY_CAPACITY_RELATIVE, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_INFORMATION,
+    BATTERY_POWER_ON_LINE, BATTERY_STATUS,
+};
 
+/// Battery inventory from one local sampling pass.
 #[derive(Default)]
 pub struct BatterySnapshot {
+    /// Batteries whose presence was confirmed by a valid current tag.
     pub batteries: Vec<Battery>,
+    /// Whether enumeration and the required queries completed.
+    pub availability: BatteryAvailability,
+    /// Charger power, if reported by a supported source. Currently unavailable.
     pub charger_watts: Option<u32>,
 }
 
-fn valid_percent(value: u32) -> Option<u32> {
-    (value <= 100).then_some(value)
-}
-
-fn valid_capacity(value: u32) -> Option<u32> {
+fn positive_capacity(value: u32) -> Option<u32> {
     (value > 0 && value != u32::MAX).then_some(value)
 }
 
-fn power_state(
-    charging: bool,
-    discharging: bool,
-    online: bool,
-    charge: Option<u32>,
-) -> BatteryPowerState {
-    if charging {
-        BatteryPowerState::Charging
-    } else if discharging {
-        BatteryPowerState::Discharging
-    } else if online && charge == Some(100) {
-        BatteryPowerState::Charged
-    } else {
-        BatteryPowerState::Unknown
+fn power_state(flags: u32, charge: Option<u32>) -> BatteryPowerState {
+    let charging = flags & BATTERY_CHARGING != 0;
+    let discharging = flags & BATTERY_DISCHARGING != 0;
+    let online = flags & BATTERY_POWER_ON_LINE != 0;
+    match (charging, discharging, online) {
+        (true, false, _) => BatteryPowerState::Charging,
+        (false, true, false) => BatteryPowerState::Discharging,
+        (false, false, true) if charge == Some(100) => BatteryPowerState::Charged,
+        _ => BatteryPowerState::Unknown,
     }
-}
-
-fn retention_percent(design: u32, full: u32) -> Option<u32> {
-    if design == 0 || full == 0 {
-        return None;
-    }
-    if full > design {
-        return None;
-    }
-    valid_percent((u64::from(full) * 100 / u64::from(design)) as u32)
 }
 
 fn estimate_minutes(
     state: BatteryPowerState,
-    remaining_mwh: Option<u32>,
-    full_mwh: Option<u32>,
-    rate_mw: Option<i32>,
+    remaining: Option<u32>,
+    full: Option<u32>,
+    rate: Option<i32>,
 ) -> Option<u32> {
-    let remaining = remaining_mwh?;
-    let rate = rate_mw?;
-    let (capacity_delta, magnitude) = match state {
-        BatteryPowerState::Charging => {
-            let full = full_mwh?;
-            (full.checked_sub(remaining)?, rate.unsigned_abs())
-        }
-        BatteryPowerState::Discharging => (remaining, rate.unsigned_abs()),
-        _ => return None,
-    };
-    if capacity_delta == 0 && state == BatteryPowerState::Charging {
-        return Some(0);
-    }
-    let magnitude = magnitude as u64;
-    if magnitude == 0 || magnitude > 1_000_000 {
+    let remaining = remaining?;
+    let rate = rate?;
+    if full.is_some_and(|full| remaining > full) {
         return None;
     }
-    u32::try_from((u64::from(capacity_delta) * 60 / magnitude).min(7 * 24 * 60)).ok()
+    let delta = match state {
+        BatteryPowerState::Charging if rate > 0 => full?.checked_sub(remaining)?,
+        BatteryPowerState::Discharging if rate < 0 => remaining,
+        _ => return None,
+    };
+    if delta == 0 {
+        return None;
+    }
+    let minutes = u64::from(delta) * 60 / u64::from(rate.unsigned_abs());
+    (1..=7 * 24 * 60)
+        .contains(&minutes)
+        .then_some(minutes as u32)
 }
 
-#[cfg(windows)]
+fn battery_from_readings(
+    info: Option<&BATTERY_INFORMATION>,
+    status: Option<&BATTERY_STATUS>,
+) -> Battery {
+    let relative = info.is_some_and(|info| info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0);
+    let design = info.and_then(|info| positive_capacity(info.DesignedCapacity));
+    let full = info.and_then(|info| positive_capacity(info.FullChargedCapacity));
+    let remaining =
+        status.and_then(|status| (status.Capacity != u32::MAX).then_some(status.Capacity));
+    let charge_percent = remaining.zip(full).and_then(|(remaining, full)| {
+        (remaining <= full).then_some((u64::from(remaining) * 100 / u64::from(full)) as u32)
+    });
+    let retention_percent = design
+        .zip(full)
+        .and_then(|(design, full)| u32::try_from(u64::from(full) * 100 / u64::from(design)).ok());
+    let power_state = status
+        .map(|status| power_state(status.PowerState, charge_percent))
+        .unwrap_or(BatteryPowerState::Unknown);
+    let rate = if info.is_some() && !relative {
+        status.and_then(|status| (status.Rate != i32::MIN).then_some(status.Rate))
+    } else {
+        None
+    };
+    let estimated_minutes = if info.is_some() && !relative {
+        estimate_minutes(power_state, remaining, full, rate)
+    } else {
+        None
+    };
+    Battery {
+        label: String::new(),
+        charge_percent,
+        remaining_mwh: if info.is_some() && !relative {
+            remaining
+        } else {
+            None
+        },
+        design_mwh: if relative { None } else { design },
+        full_mwh: if relative { None } else { full },
+        cycle_count: info.and_then(|info| {
+            (info.CycleCount != 0 && info.CycleCount != u32::MAX).then_some(info.CycleCount)
+        }),
+        retention_percent,
+        power_state,
+        rate_mw: rate,
+        temperature_tenth_kelvin: None,
+        estimated_minutes,
+    }
+}
+
 #[allow(unsafe_code)]
 mod platform {
+    use std::ffi::c_void;
     use std::mem::{offset_of, size_of};
     use std::ptr::{null, null_mut};
 
@@ -80,47 +122,210 @@ mod platform {
         SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_NO_MORE_ITEMS,
+        ERROR_NO_SUCH_DEVICE, GetLastError, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Power::{
-        BATTERY_CAPACITY_RELATIVE, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_INFORMATION,
-        BATTERY_POWER_ON_LINE, BATTERY_QUERY_INFORMATION, BATTERY_STATUS, BATTERY_TAG_INVALID,
-        BatteryEstimatedTime, BatteryInformation, BatteryTemperature, GetSystemPowerStatus,
-        IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_STATUS, IOCTL_BATTERY_QUERY_TAG,
-        SYSTEM_POWER_STATUS,
+        BATTERY_INFORMATION, BATTERY_QUERY_INFORMATION, BATTERY_STATUS, BATTERY_WAIT_STATUS,
+        BatteryInformation, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_STATUS,
+        IOCTL_BATTERY_QUERY_TAG,
     };
     use windows_sys::core::GUID;
 
-    use super::{BatterySnapshot, estimate_minutes, valid_capacity, valid_percent};
-    use crate::model::{Battery, BatteryPowerState};
+    use super::{BatteryAvailability, BatterySnapshot, battery_from_readings};
+    use crate::model::Battery;
 
-    /// GUID_DEVCLASS_BATTERY.
-    const CLASS_BATTERY: GUID = GUID {
-        data1: 0x72631e54,
+    /// `GUID_DEVINTERFACE_BATTERY`, the battery-class port interface.
+    const BATTERY_INTERFACE: GUID = GUID {
+        data1: 0x7263_1e54,
         data2: 0x78a4,
         data3: 0x11d0,
         data4: [0xbc, 0xf7, 0x00, 0xaa, 0x00, 0xb7, 0xb3, 0x2a],
     };
+    const MAX_DETAIL_BYTES: u32 = 65_536;
 
-    pub fn read() -> BatterySnapshot {
-        let mut system_charge = None;
-        // SAFETY: status is a valid output buffer for the kernel32 call.
-        let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
-        // SAFETY: status is a valid writable output buffer.
-        if unsafe { GetSystemPowerStatus(&mut status) } != 0 {
-            system_charge = valid_percent(u32::from(status.BatteryLifePercent));
-            if status.BatteryLifePercent == 255 {
-                system_charge = None;
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Query {
+        Tag,
+        Information,
+        Status,
+    }
+
+    impl Query {
+        fn code(self) -> u32 {
+            match self {
+                Self::Tag => IOCTL_BATTERY_QUERY_TAG,
+                Self::Information => IOCTL_BATTERY_QUERY_INFORMATION,
+                Self::Status => IOCTL_BATTERY_QUERY_STATUS,
             }
         }
+    }
 
-        // SAFETY: the GUID and null enumerator/parent outlive the call.
+    type Control<'a> =
+        dyn FnMut(Query, *const c_void, u32, *mut c_void, u32) -> Result<u32, u32> + 'a;
+
+    fn query<I, O: Default>(control: &mut Control<'_>, kind: Query, input: &I) -> Result<O, u32> {
+        let mut output = O::default();
+        let length = control(
+            kind,
+            (input as *const I).cast(),
+            size_of::<I>() as u32,
+            (&raw mut output).cast(),
+            size_of::<O>() as u32,
+        )?;
+        if length != size_of::<O>() as u32 {
+            return Err(ERROR_INVALID_DATA);
+        }
+        Ok(output)
+    }
+
+    pub(super) enum Port {
+        Empty,
+        Unavailable,
+        Present(Battery, bool),
+    }
+
+    pub(super) fn read_port_with(control: &mut Control<'_>) -> Port {
+        let tag: u32 = match query(control, Query::Tag, &0u32) {
+            Ok(0) | Err(ERROR_FILE_NOT_FOUND) => return Port::Empty,
+            Ok(tag) => tag,
+            Err(_) => return Port::Unavailable,
+        };
+        let info_query = BATTERY_QUERY_INFORMATION {
+            BatteryTag: tag,
+            InformationLevel: BatteryInformation,
+            AtRate: 0,
+        };
+        let wait = BATTERY_WAIT_STATUS {
+            BatteryTag: tag,
+            Timeout: 0,
+            PowerState: 0,
+            LowCapacity: 0,
+            HighCapacity: 0,
+        };
+        let info: Result<BATTERY_INFORMATION, _> = query(control, Query::Information, &info_query);
+        let status: Result<BATTERY_STATUS, _> = query(control, Query::Status, &wait);
+        let stale = |error: &u32| matches!(*error, ERROR_FILE_NOT_FOUND | ERROR_NO_SUCH_DEVICE);
+        if info.as_ref().err().is_some_and(stale) || status.as_ref().err().is_some_and(stale) {
+            return Port::Unavailable;
+        }
+        let incomplete = info.is_err() || status.is_err();
+        Port::Present(
+            battery_from_readings(info.as_ref().ok(), status.as_ref().ok()),
+            incomplete,
+        )
+    }
+
+    fn read_port(path: &[u16]) -> Port {
+        if path.last() != Some(&0) {
+            return Port::Unavailable;
+        }
+        let handle = crate::fan::open_read_only(path, 0);
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            return Port::Unavailable;
+        }
+        let mut control = |kind: Query,
+                           input: *const c_void,
+                           input_len: u32,
+                           output: *mut c_void,
+                           output_len: u32| {
+            let mut returned = 0;
+            // SAFETY: query supplies live, properly aligned input and output buffers
+            // with their exact sizes; the read-only handle remains open until the
+            // synchronous call completes. Query permits only the three read IOCTLs.
+            if unsafe {
+                DeviceIoControl(
+                    handle,
+                    kind.code(),
+                    input,
+                    input_len,
+                    output,
+                    output_len,
+                    &mut returned,
+                    null_mut(),
+                )
+            } == 0
+            {
+                // SAFETY: GetLastError has no preconditions and is read immediately.
+                Err(unsafe { GetLastError() })
+            } else {
+                Ok(returned)
+            }
+        };
+        let result = read_port_with(&mut control);
+        // SAFETY: handle was successfully opened above and is closed exactly once.
+        unsafe { CloseHandle(handle) };
+        result
+    }
+
+    pub(super) fn terminated_path(path: &[u16]) -> Option<Vec<u16>> {
+        let end = path.iter().position(|&unit| unit == 0)?;
+        (end > 0).then(|| path[..=end].to_vec())
+    }
+
+    fn interface_path(set: isize, interface: &SP_DEVICE_INTERFACE_DATA) -> Option<Vec<u16>> {
+        let mut required = 0u32;
+        // SAFETY: the live set and interface are valid; null detail requests its size.
+        unsafe {
+            SetupDiGetDeviceInterfaceDetailW(
+                set,
+                interface,
+                null_mut(),
+                0,
+                &mut required,
+                null_mut(),
+            )
+        };
+        if !(size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32..=MAX_DETAIL_BYTES)
+            .contains(&required)
+        {
+            return None;
+        }
+        let size = required;
+        // u32 storage provides the alignment required by the detail structure and UTF-16.
+        let mut buffer = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
+        let detail = buffer
+            .as_mut_ptr()
+            .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+        // SAFETY: the buffer is aligned and at least the structure's size; cbSize
+        // is the only field written before SetupAPI initializes the detail buffer.
+        unsafe { (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 };
+        // SAFETY: set/interface remain live and detail points to `size` writable bytes.
+        if unsafe {
+            SetupDiGetDeviceInterfaceDetailW(
+                set,
+                interface,
+                detail,
+                size,
+                &mut required,
+                null_mut(),
+            )
+        } == 0
+            || required > size
+        {
+            return None;
+        }
+        let offset = offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
+        let bytes = (size as usize).checked_sub(offset)?;
+        // SAFETY: offset is the aligned UTF-16 DevicePath field, and the slice
+        // stays within the allocated, initialized buffer for this function.
+        let path = unsafe {
+            std::slice::from_raw_parts(
+                buffer.as_ptr().cast::<u8>().add(offset).cast::<u16>(),
+                bytes / 2,
+            )
+        };
+        terminated_path(path)
+    }
+
+    /// Reads each currently present port without retaining paths or tags.
+    pub fn read() -> BatterySnapshot {
+        // SAFETY: the GUID lives through the call; null enumerator and parent are allowed.
         let set = unsafe {
             SetupDiGetClassDevsW(
-                &CLASS_BATTERY,
+                &BATTERY_INTERFACE,
                 null(),
                 null_mut(),
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
@@ -129,400 +334,56 @@ mod platform {
         if set == -1 {
             return BatterySnapshot::default();
         }
-
         let mut batteries = Vec::new();
-        let mut index = 0;
+        let mut incomplete = false;
+        let mut index = 0u32;
         loop {
-            // SAFETY: the interface data is plain and receives its required size.
-            let mut interface: SP_DEVICE_INTERFACE_DATA = unsafe { std::mem::zeroed() };
-            interface.cbSize = size_of::<SP_DEVICE_INTERFACE_DATA>() as u32;
-            // SAFETY: set is valid and interface is a correctly sized output.
+            let mut interface = SP_DEVICE_INTERFACE_DATA {
+                cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: set is live and interface has the required size.
             if unsafe {
-                SetupDiEnumDeviceInterfaces(set, null(), &CLASS_BATTERY, index, &mut interface)
+                SetupDiEnumDeviceInterfaces(set, null(), &BATTERY_INTERFACE, index, &mut interface)
             } == 0
             {
+                // SAFETY: GetLastError is read immediately after the failing call.
+                incomplete |= unsafe { GetLastError() } != ERROR_NO_MORE_ITEMS;
                 break;
             }
-            index += 1;
-
-            let mut required = 0u32;
-            // SAFETY: the first call only queries the required detail size.
-            unsafe {
-                SetupDiGetDeviceInterfaceDetailW(
-                    set,
-                    &interface,
-                    null_mut(),
-                    0,
-                    &mut required,
-                    null_mut(),
-                )
+            match interface_path(set, &interface).map(|path| read_port(&path)) {
+                Some(Port::Empty) => {}
+                Some(Port::Present(mut battery, partial)) => {
+                    battery.label = format!("Battery {}", batteries.len() + 1);
+                    batteries.push(battery);
+                    incomplete |= partial;
+                }
+                Some(Port::Unavailable) | None => incomplete = true,
+            }
+            let Some(next) = index.checked_add(1) else {
+                incomplete = true;
+                break;
             };
-            if required < size_of::<u32>() as u32 {
-                continue;
-            }
-            let mut detail = vec![0u8; required as usize];
-            // SAFETY: detail points to a writable required-size buffer.
-            unsafe {
-                (&mut *detail
-                    .as_mut_ptr()
-                    .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>())
-                    .cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32
-            };
-            // SAFETY: set/interface identify this port and detail is the required size.
-            if unsafe {
-                SetupDiGetDeviceInterfaceDetailW(
-                    set,
-                    &interface,
-                    detail.as_mut_ptr().cast(),
-                    required,
-                    &mut required,
-                    null_mut(),
-                )
-            } == 0
-            {
-                continue;
-            }
-            let path_offset = offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
-            let path = device_path(detail.as_ptr(), required, path_offset);
-            if let Some(path) = path
-                && let Some(mut battery) = read_port(path.as_slice(), system_charge)
-            {
-                battery.label = format!("Battery {}", batteries.len() + 1);
-                batteries.push(battery);
-            }
+            index = next;
         }
-
-        // SAFETY: set came from SetupDiGetClassDevsW and is destroyed once.
+        // SAFETY: set was successfully created and is destroyed exactly once.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
+        let availability = match (batteries.is_empty(), incomplete) {
+            (true, true) => BatteryAvailability::Unavailable,
+            (true, false) => BatteryAvailability::NoBattery,
+            (false, true) => BatteryAvailability::Partial,
+            (false, false) => BatteryAvailability::Available,
+        };
         BatterySnapshot {
             batteries,
+            availability,
             charger_watts: None,
         }
     }
-
-    fn device_path(detail: *const u8, size: u32, offset: usize) -> Option<Vec<u16>> {
-        if size as usize <= offset {
-            return None;
-        }
-        let units = (size as usize - offset) / 2;
-        // SAFETY: detail is a valid buffer of `size` bytes and offset is the
-        // exact start of DevicePath in the Windows structure.
-        let path = unsafe { std::slice::from_raw_parts(detail.add(offset).cast::<u16>(), units) };
-        let end = path.iter().position(|&unit| unit == 0).unwrap_or(units);
-        (!path.is_empty() && end > 0).then(|| path[..end].to_vec())
-    }
-
-    fn read_port(path: &[u16], system_charge: Option<u32>) -> Option<Battery> {
-        // SAFETY: path is a NUL-terminated UTF-16 buffer owned by this call.
-        let handle = unsafe {
-            CreateFileW(
-                path.as_ptr(),
-                GENERIC_READ,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                null(),
-                OPEN_EXISTING,
-                0,
-                null_mut(),
-            )
-        };
-        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
-            return None;
-        }
-
-        let mut tag = BATTERY_TAG_INVALID;
-        let mut returned = 0u32;
-        // SAFETY: handle is live and tag/output size are valid for this IOCTL.
-        let tag_ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_BATTERY_QUERY_TAG,
-                null(),
-                0,
-                (&raw mut tag).cast(),
-                size_of::<u32>() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        } != 0
-            && tag != BATTERY_TAG_INVALID;
-        if !tag_ok {
-            // SAFETY: handle came from CreateFileW and is closed exactly once.
-            unsafe { CloseHandle(handle) };
-            return None;
-        }
-
-        let mut info_query = BATTERY_QUERY_INFORMATION {
-            BatteryTag: tag,
-            InformationLevel: BatteryInformation,
-            AtRate: 0,
-        };
-        // SAFETY: handle/tag/query/output describe valid IOCTL buffers.
-        let mut info: BATTERY_INFORMATION = unsafe { std::mem::zeroed() };
-        // SAFETY: handle, input and output are live and have the exact declared sizes.
-        let info_ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_BATTERY_QUERY_INFORMATION,
-                (&raw mut info_query).cast(),
-                size_of::<BATTERY_QUERY_INFORMATION>() as u32,
-                (&raw mut info).cast(),
-                size_of::<BATTERY_INFORMATION>() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        } != 0;
-        if !info_ok {
-            // SAFETY: handle came from CreateFileW and is closed exactly once.
-            unsafe { CloseHandle(handle) };
-            return None;
-        }
-
-        // SAFETY: handle/tag/status buffer describe valid IOCTL buffers.
-        let mut live: BATTERY_STATUS = unsafe { std::mem::zeroed() };
-        // SAFETY: handle and output are live and have the exact declared size.
-        let status_ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_BATTERY_QUERY_STATUS,
-                null(),
-                0,
-                (&raw mut live).cast(),
-                size_of::<BATTERY_STATUS>() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        } != 0;
-        if !status_ok {
-            // SAFETY: handle came from CreateFileW and is closed exactly once.
-            unsafe { CloseHandle(handle) };
-            return None;
-        }
-
-        let relative = info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0;
-        let design = (!relative)
-            .then(|| valid_capacity(info.DesignedCapacity))
-            .flatten();
-        let full = (!relative)
-            .then(|| valid_capacity(info.FullChargedCapacity))
-            .flatten();
-        let remaining = (!relative).then(|| valid_capacity(live.Capacity)).flatten();
-        let charge = if relative {
-            match (
-                valid_capacity(live.Capacity),
-                valid_capacity(info.FullChargedCapacity),
-            ) {
-                (Some(remaining), Some(full)) if remaining <= full => {
-                    valid_percent((u64::from(remaining) * 100 / u64::from(full)) as u32)
-                }
-                _ => system_charge,
-            }
-        } else {
-            match (valid_capacity(live.Capacity), full) {
-                (Some(remaining), Some(full)) if remaining <= full => {
-                    valid_percent((u64::from(remaining) * 100 / u64::from(full)) as u32)
-                }
-                _ => system_charge,
-            }
-        };
-
-        let power_state = super::power_state(
-            live.PowerState & BATTERY_CHARGING != 0,
-            live.PowerState & BATTERY_DISCHARGING != 0,
-            live.PowerState & BATTERY_POWER_ON_LINE != 0,
-            charge,
-        );
-
-        let rate = (live.Rate != i32::MIN)
-            .then_some(live.Rate)
-            .filter(|&rate| rate != i32::MAX && rate != i32::MIN);
-        let rate_mw = if relative { None } else { rate };
-        let derived_estimate = estimate_minutes(power_state, remaining, full, rate_mw);
-
-        let mut temperature_query = BATTERY_QUERY_INFORMATION {
-            BatteryTag: tag,
-            InformationLevel: BatteryTemperature,
-            AtRate: 0,
-        };
-        let mut temperature = 0u32;
-        // SAFETY: handle/tag/query/output describe valid optional temperature IOCTL buffers.
-        let temperature_ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_BATTERY_QUERY_INFORMATION,
-                (&raw mut temperature_query).cast(),
-                size_of::<BATTERY_QUERY_INFORMATION>() as u32,
-                (&raw mut temperature).cast(),
-                size_of::<u32>() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        } != 0;
-        if !temperature_ok {
-            temperature = 0;
-        }
-        let temperature_tenth_kelvin = (1_000..=1_500)
-            .contains(&temperature)
-            .then_some(temperature);
-
-        let estimated_minutes = if !relative && power_state == BatteryPowerState::Discharging {
-            query_estimated_time(handle, tag, live.Rate)
-                .ok()
-                .map(|seconds| seconds / 60)
-                .filter(|&minutes| minutes > 0)
-                .or(derived_estimate)
-        } else {
-            derived_estimate
-        };
-
-        // SAFETY: handle came from CreateFileW and is closed exactly once.
-        unsafe { CloseHandle(handle) };
-
-        let retention_percent = match (design, full) {
-            (Some(design), Some(full)) => super::retention_percent(design, full),
-            _ if relative => super::retention_percent(
-                valid_capacity(info.DesignedCapacity).unwrap_or(0),
-                valid_capacity(info.FullChargedCapacity).unwrap_or(0),
-            ),
-            _ => None,
-        };
-        let cycle_count = (info.CycleCount <= 100_000).then_some(info.CycleCount);
-
-        Some(Battery {
-            label: String::new(),
-            charge_percent: charge,
-            remaining_mwh: remaining,
-            design_mwh: design,
-            full_mwh: full,
-            cycle_count,
-            retention_percent,
-            power_state,
-            rate_mw,
-            temperature_tenth_kelvin,
-            estimated_minutes,
-        })
-    }
-
-    fn query_estimated_time(handle: HANDLE, tag: u32, rate: i32) -> Result<u32, ()> {
-        if rate == i32::MIN || rate.abs() == 0 {
-            return Err(());
-        }
-        let mut query = BATTERY_QUERY_INFORMATION {
-            BatteryTag: tag,
-            InformationLevel: BatteryEstimatedTime,
-            AtRate: rate.unsigned_abs(),
-        };
-        let mut seconds = u32::MAX;
-        let mut returned = 0u32;
-        // SAFETY: handle, query and output describe valid IOCTL buffers.
-        let ok = unsafe {
-            DeviceIoControl(
-                handle,
-                IOCTL_BATTERY_QUERY_INFORMATION,
-                (&raw mut query).cast(),
-                size_of::<BATTERY_QUERY_INFORMATION>() as u32,
-                (&raw mut seconds).cast(),
-                size_of::<u32>() as u32,
-                &mut returned,
-                null_mut(),
-            )
-        } != 0;
-        (ok && seconds != u32::MAX).then_some(seconds).ok_or(())
-    }
 }
 
-#[cfg(windows)]
 pub use platform::read;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn positive_retention_is_capped_at_a_percentage() {
-        assert_eq!(retention_percent(5000, 4200), Some(84));
-        assert_eq!(retention_percent(5000, 6000), None);
-    }
-
-    #[test]
-    fn negative_retention_rejects_invalid_or_zero_values() {
-        assert_eq!(retention_percent(0, 4200), None);
-        assert_eq!(retention_percent(5000, 0), None);
-        assert_eq!(retention_percent(5000, u32::MAX), None);
-    }
-
-    #[test]
-    fn synthetic_power_states_cover_charging_charged_and_discharging() {
-        assert_eq!(
-            power_state(true, false, true, Some(60)),
-            BatteryPowerState::Charging,
-        );
-        assert_eq!(
-            power_state(false, false, true, Some(100)),
-            BatteryPowerState::Charged,
-        );
-        assert_eq!(
-            power_state(false, true, false, Some(40)),
-            BatteryPowerState::Discharging,
-        );
-    }
-
-    #[test]
-    fn synthetic_power_state_is_unknown_when_windows_flags_are_inconsistent() {
-        assert_eq!(
-            power_state(false, false, true, Some(40)),
-            BatteryPowerState::Unknown,
-        );
-        assert_eq!(
-            power_state(false, false, false, None),
-            BatteryPowerState::Unknown,
-        );
-    }
-
-    #[test]
-    fn estimates_apply_only_to_consistent_supported_readings() {
-        assert_eq!(
-            estimate_minutes(
-                BatteryPowerState::Charging,
-                Some(4200),
-                Some(5000),
-                Some(800),
-            ),
-            Some(60),
-        );
-        assert_eq!(
-            estimate_minutes(
-                BatteryPowerState::Discharging,
-                Some(4200),
-                Some(5000),
-                Some(-800),
-            ),
-            Some(315),
-        );
-    }
-
-    #[test]
-    fn estimates_reject_unknown_states_and_implausible_rates() {
-        assert_eq!(
-            estimate_minutes(
-                BatteryPowerState::Unknown,
-                Some(4200),
-                Some(5000),
-                Some(800)
-            ),
-            None,
-        );
-        assert_eq!(
-            estimate_minutes(BatteryPowerState::Charging, Some(4200), Some(5000), Some(0),),
-            None,
-        );
-        assert_eq!(
-            estimate_minutes(
-                BatteryPowerState::Charging,
-                Some(5001),
-                Some(5000),
-                Some(800),
-            ),
-            None,
-        );
-    }
-}
+#[path = "tests/battery.rs"]
+mod tests;

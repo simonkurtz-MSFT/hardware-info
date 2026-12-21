@@ -1,7 +1,9 @@
 use super::*;
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use hardware_info::device::DeviceInfo;
-use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
+use hardware_info::model::{
+    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, MSG, PM_REMOVE, PeekMessageW, SendMessageW, SetWindowPos,
 };
@@ -1550,6 +1552,20 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
     let app = app_from_window(window.0).unwrap();
     let snapshot = Snapshot {
         cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(10),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Charging,
+            rate_mw: Some(10_000),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(120),
+        }],
         temperatures: vec![Temperature {
             id: "gpu".into(),
             label: "Fixture zone".into(),
@@ -1579,6 +1595,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .cpu
             .iter()
             .any(|row| row.value == "2400 MHz")
+    );
+    assert!(
+        app.dashboard_rows()
+            .power
+            .iter()
+            .any(|row| row.value == "50% charge")
     );
     assert!(
         app.dashboard_rows()

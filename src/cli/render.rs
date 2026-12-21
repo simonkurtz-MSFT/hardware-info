@@ -310,7 +310,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"chargerWatts\":{},\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -330,6 +330,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         temperatures.join(","),
         fans.join(","),
         batteries.join(","),
+        json_string(snapshot.battery_availability.key()),
         json_u32(snapshot.charger_watts),
         warnings.join(","),
     )

@@ -58,6 +58,7 @@ impl Sampler {
         {
             let battery = crate::battery::read();
             snapshot.batteries = battery.batteries;
+            snapshot.battery_availability = battery.availability;
             snapshot.charger_watts = battery.charger_watts;
         }
         snapshot

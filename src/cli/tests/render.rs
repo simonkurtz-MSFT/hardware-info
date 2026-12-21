@@ -1,7 +1,7 @@
 use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::hardware::{Board, Hardware, Processor};
-use hardware_info::model::{Arch, Fan, Group, MemoryUse, Temperature};
+use hardware_info::model::{Arch, BatteryAvailability, Fan, Group, MemoryUse, Temperature};
 use hardware_info::smbios::MemoryModule;
 use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
 
@@ -90,6 +90,29 @@ fn grouped_snapshot() -> Snapshot {
         ],
         ..Snapshot::default()
     }
+}
+
+// Positive tests
+#[test]
+fn battery_inventory_state_is_visible_in_text_and_json() {
+    let snapshot = Snapshot {
+        battery_availability: BatteryAvailability::NoBattery,
+        ..Snapshot::default()
+    };
+    assert!(render_text(&info(), &snapshot, "test").contains("No battery detected"));
+    assert!(
+        render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"noBattery\"")
+    );
+}
+
+// Negative tests
+#[test]
+fn unavailable_battery_inventory_is_not_reported_as_empty() {
+    let snapshot = Snapshot::default();
+    assert!(render_text(&info(), &snapshot, "test").contains("Battery information unavailable"));
+    assert!(
+        render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"unavailable\"")
+    );
 }
 
 // Positive tests

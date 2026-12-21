@@ -178,6 +178,8 @@ pub struct Snapshot {
     pub memory: Option<MemoryUse>,
     /// Batteries inserted in the Windows battery-class ports.
     pub batteries: Vec<Battery>,
+    /// Whether battery enumeration was complete, empty, or unavailable.
+    pub battery_availability: BatteryAvailability,
     /// Charger wattage only when a supported source reports it.
     pub charger_watts: Option<u32>,
     /// Human-readable problems encountered while sampling. Never contains
@@ -211,6 +213,7 @@ impl Snapshot {
             || self.fans != other.fans
             || self.fan_note != other.fan_note
             || self.batteries != other.batteries
+            || self.battery_availability != other.battery_availability
             || self.charger_watts != other.charger_watts
             || self.warnings != other.warnings
     }
@@ -218,6 +221,32 @@ impl Snapshot {
     /// True when at least one fan reported a speed.
     pub fn has_fan_speed(&self) -> bool {
         self.fans.iter().any(|f| f.rpm.is_some())
+    }
+}
+
+/// Result of attempting to enumerate battery-class ports.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BatteryAvailability {
+    /// No complete sample has been collected or the inventory could not be read.
+    #[default]
+    Unavailable,
+    /// Every enumerated port was inspected and none held a battery.
+    NoBattery,
+    /// All enumerated ports were inspected.
+    Available,
+    /// Some ports or readings could not be inspected.
+    Partial,
+}
+
+impl BatteryAvailability {
+    /// Stable machine-readable inventory state.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::NoBattery => "noBattery",
+            Self::Available => "available",
+            Self::Partial => "partial",
+        }
     }
 }
 

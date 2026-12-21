@@ -65,23 +65,27 @@ This is an undocumented Windows interface. The driver may reject read-only acces
 ## Batteries and power
 
 **Source:** battery-class ports enumerated by SetupAPI, opened read-only, and queried through `IOCTL_BATTERY_QUERY_TAG`,
-`IOCTL_BATTERY_QUERY_INFORMATION` and `IOCTL_BATTERY_QUERY_STATUS`. The window also reads `GetSystemPowerStatus` as a system-wide fallback for
-battery percentage and status sentinels. Neither operation requires elevation.
+`IOCTL_BATTERY_QUERY_INFORMATION` and `IOCTL_BATTERY_QUERY_STATUS`. The app requests an immediate result and does not require elevation.
 
-Every inserted battery port with a valid current tag is listed. A port is not assumed to contain a battery, and tags are re-read on every sample so
-removal or replacement does not reuse stale data. Serial numbers and unique IDs are not queried or retained.
+Each port with a valid current battery tag is listed separately. A port is not assumed to contain a battery. Tags are re-read on every sample, so
+removal or replacement is retried on the next sample. Denied, incomplete or stale results are shown as unavailable, not as proof that no battery
+exists. Device paths and tags are transient; battery serial numbers and unique IDs are never queried or retained.
 
-Absolute capacities and rates are displayed with Windows' native units: mWh for capacity and mW for reported rate. The app does not relabel them as
-mAh or mA and does not derive instant current or charger wattage. When `BATTERY_CAPACITY_RELATIVE` is set, capacity and rate values are relative and
-the app leaves physical-unit fields unavailable. Relative comparable values may still produce an explicitly labeled capacity-retention estimate.
+Absolute capacity is reported in mWh; reported mW rates are converted to W for display. The app does not claim mAh or mA, instantaneous current,
+charger wattage or whole-computer power draw. With `BATTERY_CAPACITY_RELATIVE`, physical units and rates are unavailable, although comparable relative
+values can still support a charge percentage or capacity-retention estimate. Retention compares full-charge capacity with design capacity; it is not
+a health diagnosis. A cycle count of zero means the driver does not support a counter and is shown as unavailable.
 
-Charge state is `Charging`, `Charged`, `Discharging`, or `Unknown` only when the reported flags and values permit that label. Charge percent is shown
-only from a valid 0-100 reading or a consistent remaining/full capacity pair. Unknown sentinels, zero, implausible combinations and unsupported fields
-remain unavailable.
+Charge state is `Charging`, `Charged`, `Discharging`, or `Unknown` when the reported flags and values support that label. Time until full or remaining
+is a rough estimate based on current capacity and reported rate, not a Windows countdown; changing power use can make it inaccurate. Missing, zero,
+contradictory or extreme inputs leave the estimate unavailable. The charger wattage remains unavailable because this source does not supply it.
 
-The charge/discharge rate is the reported mW rate, not instantaneous current. Time remaining or until full is estimated only from supported,
-consistent readings and is labeled as such. The app does not infer charger wattage or whole-computer power draw: charger wattage is shown only if a
-separate supported source supplies it, and no charger reading is persisted or transmitted.
+The CLI JSON includes `batteryAvailability` (`available`, `partial`, `noBattery`, or `unavailable`) and `batteries`. An empty list alone does not
+establish that no battery exists.
+
+Local Windows x64 validation detected a battery and an available remaining-capacity field without recording readings. Charging, discharging,
+multiple-battery, denied-access and hot-swap behavior are covered by synthetic tests or remain hardware-dependent; native ARM64 hardware was not
+available for validation.
 
 ## Device, CPU, GPU and NPU names
 

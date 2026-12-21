@@ -1,7 +1,9 @@
 //! Presentation logic shared by the window and the terminal tool, so the two
 //! cannot disagree about what a snapshot means. Pure functions: no I/O.
 
-use crate::model::{BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo};
+use crate::model::{
+    BatteryAvailability, BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo,
+};
 use crate::smbios::MemoryModule;
 use crate::topology::{CacheGroup, CacheKind, Topology};
 
@@ -524,10 +526,10 @@ fn estimate_time_text(state: BatteryPowerState, minutes: Option<u32>) -> String 
     match (state, minutes) {
         (_, None) => "unavailable".to_string(),
         (BatteryPowerState::Charging, Some(minutes)) => {
-            format!("~{} min to full", minutes)
+            format!("Estimated: {minutes} min to full")
         }
         (BatteryPowerState::Discharging, Some(minutes)) => {
-            format!("~{} min remaining", minutes)
+            format!("Estimated: {minutes} min remaining")
         }
         (_, Some(_)) => "unavailable".to_string(),
     }
@@ -537,11 +539,24 @@ fn estimate_time_text(state: BatteryPowerState, minutes: Option<u32>) -> String 
 pub fn battery_rows(snapshot: &Snapshot) -> Vec<Row> {
     if snapshot.batteries.is_empty() {
         return vec![
-            Row::missing("Battery", "No battery detected"),
+            Row::missing(
+                "Battery",
+                if snapshot.battery_availability == BatteryAvailability::NoBattery {
+                    "No battery detected"
+                } else {
+                    "Battery information unavailable"
+                },
+            ),
             Row::missing("Charger", "Wattage unavailable"),
         ];
     }
     let mut rows = Vec::new();
+    if snapshot.battery_availability == BatteryAvailability::Partial {
+        rows.push(Row::missing(
+            "Battery",
+            "Some battery information is unavailable",
+        ));
+    }
     if let Some(watts) = snapshot.charger_watts {
         rows.push(Row::found("Charger", format!("{watts} W (reported)")));
     } else {
@@ -586,15 +601,19 @@ pub fn battery_rows(snapshot: &Snapshot) -> Vec<Row> {
         if let Some(rate) = battery.rate_mw {
             rows.push(Row::found(
                 "",
-                format!("{:.0} mW reported rate", rate.abs()),
+                format!("{:.2} W battery rate", f64::from(rate) / 1000.0),
             ));
         } else {
             rows.push(Row::missing("", "Charge/discharge rate unavailable"));
         }
-        rows.push(Row::found(
-            "",
-            estimate_time_text(battery.power_state, battery.estimated_minutes),
-        ));
+        if battery.estimated_minutes.is_some() {
+            rows.push(Row::found(
+                "",
+                estimate_time_text(battery.power_state, battery.estimated_minutes),
+            ));
+        } else {
+            rows.push(Row::missing("", "Time estimate unavailable"));
+        }
     }
     rows
 }

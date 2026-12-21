@@ -1,7 +1,7 @@
 # Hardware Info
 
-Hardware Info is a native Windows 11 application and terminal tool for viewing local CPU, GPU, NPU, memory, mainboard, temperature and fan information. It supports x64 and ARM64 and requires no
-drivers or account.
+Hardware Info is a native Windows 11 application and terminal tool for viewing local CPU, GPU, NPU, memory, mainboard, battery, temperature and fan information. It supports x64 and ARM64 and
+requires no drivers or account.
 
 ## Why use it
 

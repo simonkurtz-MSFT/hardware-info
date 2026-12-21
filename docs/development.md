@@ -15,6 +15,10 @@
 
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
 
+The battery reader follows CODE-001 from `docs/guides/style-and-coding.md` in the private best-practices collection at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: `src/lib/battery.rs` confines Windows I/O, while `src/lib/tests/battery.rs` uses synthetic responses.
+This adapts the guidance to the existing `windows-sys` boundary; no reference asset was copied.
+
 Rust unit-test files are included by their parent source module with `#[cfg(test)]` and `#[path = "tests/<module>.rs"]`. This keeps tests out of production builds while preserving access to private
 implementation. They are not standalone Cargo integration-test targets. Rust integration tests remain under the Cargo-discovered `tests/` directory. The privacy source checks scan production Rust
 files and intentionally skip the `tests/` subdirectories under `src/`.

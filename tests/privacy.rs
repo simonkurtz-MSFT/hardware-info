@@ -172,19 +172,31 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
         let acpi = is_file_named(&file, "fan.rs");
         let hub = is_file_named(&file, "surface_fan.rs");
         let battery = is_file_named(&file, "battery.rs");
-        assert_eq!(
-            compact.matches("CreateFileW(").count(),
-            usize::from(acpi || battery)
-        );
+        assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
         assert_eq!(
             compact.matches("DeviceIoControl(").count(),
-            if battery { 5 } else { usize::from(acpi || hub) }
+            usize::from(acpi || hub || battery)
         );
         if acpi {
             assert!(compact.contains(concat!(
                 "CreateFileW(path.as_ptr(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,",
                 "null(),OPEN_EXISTING,flags,null_mut())"
             )));
+        }
+        if battery {
+            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(compact.contains("enumQuery{Tag,Information,Status,}"));
+            assert!(compact.contains(
+                "matchself{Self::Tag=>IOCTL_BATTERY_QUERY_TAG,Self::Information=>IOCTL_BATTERY_QUERY_INFORMATION,Self::Status=>IOCTL_BATTERY_QUERY_STATUS,}"
+            ));
+            assert!(
+                compact.contains(
+                    "DeviceIoControl(handle,kind.code(),input,input_len,output,output_len,"
+                )
+            );
+            assert!(compact.contains("InformationLevel:BatteryInformation"));
+            assert_eq!(compact.matches("query(control,Query::").count(), 3);
+            assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
         }
         if hub {
             assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));
