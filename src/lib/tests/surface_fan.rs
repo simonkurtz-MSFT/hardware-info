@@ -14,17 +14,16 @@ fn only_known_elevated_tokens_may_query_the_hub() {
 // Positive tests
 #[test]
 fn queries_only_reported_instances_and_replaces_unmapped_acpi_rows() {
+    assert_eq!(Query::Count.frame(), [5, 1, 0, 1, 3, 0, 0]);
+    assert_eq!(Query::Fan1.frame(), [5, 1, 1, 1, 1, 0, 0]);
+    assert_eq!(Query::Fan2.frame(), [5, 1, 2, 1, 1, 0, 0]);
     let mut snapshot = Snapshot::default();
     snapshot.fans.push(Fan {
         label: "ACPI fan 1".into(),
         rpm: None,
     });
     let count = Query::Count.decode(&[1]).unwrap();
-    sample_fans(&mut snapshot, count, |q| {
-        assert_eq!(q.frame(), [5, 1, 1, 1, 1, 0, 0]);
-        Ok(q.decode(&[0x80, 0x0c]))
-    })
-    .unwrap();
+    sample_fans(&mut snapshot, count, |q| Ok(q.decode(&[0x80, 0x0c]))).unwrap();
     assert_eq!(
         snapshot.fans,
         [Fan {

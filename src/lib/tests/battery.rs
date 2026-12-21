@@ -54,6 +54,30 @@ fn charging_and_discharging_use_individual_capacities_and_signed_rates() {
 }
 
 #[test]
+fn time_estimates_include_only_the_supported_minute_and_week_range() {
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(99), Some(100), Some(60)),
+        Some(1)
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(100), Some(100), Some(60)),
+        None
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(0), Some(10_080), Some(60)),
+        Some(10_080)
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Charging, Some(0), Some(10_081), Some(60)),
+        None
+    );
+    assert_eq!(
+        estimate_minutes(BatteryPowerState::Discharging, Some(1), None, Some(-60)),
+        Some(1)
+    );
+}
+
+#[test]
 fn relative_capacities_allow_ratios_without_claiming_physical_units() {
     let relative = BATTERY_INFORMATION {
         Capabilities: BATTERY_CAPACITY_RELATIVE,
@@ -153,6 +177,68 @@ fn empty_denied_stale_and_truncated_responses_are_distinct() {
         }
     };
     assert!(matches!(read_port_with(&mut stale), Port::Unavailable));
+}
+
+// Negative tests
+#[test]
+fn invalid_capacity_sentinels_do_not_become_measurements() {
+    let info = BATTERY_INFORMATION {
+        DesignedCapacity: 0,
+        FullChargedCapacity: u32::MAX,
+        CycleCount: u32::MAX,
+        ..Default::default()
+    };
+    let status = status(BATTERY_POWER_ON_LINE, u32::MAX, i32::MIN);
+    let battery = battery_from_readings(Some(&info), Some(&status));
+
+    assert_eq!(battery.design_mwh, None);
+    assert_eq!(battery.full_mwh, None);
+    assert_eq!(battery.remaining_mwh, None);
+    assert_eq!(battery.charge_percent, None);
+    assert_eq!(battery.cycle_count, None);
+    assert_eq!(battery.rate_mw, None);
+    assert_eq!(battery.power_state, BatteryPowerState::Unknown);
+    assert_eq!(battery.estimated_minutes, None);
+}
+
+#[test]
+fn zero_tag_is_empty_and_failed_information_keeps_the_current_status() {
+    let mut no_battery =
+        |kind: Query, _: *const c_void, _: u32, output: *mut c_void, output_len: u32| {
+            assert_eq!(kind, Query::Tag);
+            // SAFETY: the tag query supplies a writable u32 output of the checked size.
+            unsafe { output.cast::<u32>().write(0) };
+            Ok(output_len)
+        };
+    assert!(matches!(read_port_with(&mut no_battery), Port::Empty));
+
+    let mut partial =
+        |kind: Query, _: *const c_void, _: u32, output: *mut c_void, output_len: u32| match kind {
+            Query::Tag => {
+                // SAFETY: the tag query supplies a writable u32 output of the checked size.
+                unsafe { output.cast::<u32>().write(77) };
+                Ok(output_len)
+            }
+            Query::Information => Err(ERROR_ACCESS_DENIED),
+            Query::Status => {
+                // SAFETY: the status query supplies a writable BATTERY_STATUS output of the checked size.
+                unsafe {
+                    output.cast::<BATTERY_STATUS>().write(status(
+                        BATTERY_DISCHARGING,
+                        30_000,
+                        -10_000,
+                    ))
+                };
+                Ok(output_len)
+            }
+        };
+    let Port::Present(battery, incomplete) = read_port_with(&mut partial) else {
+        panic!("a failed static query must preserve a valid current status")
+    };
+    assert!(incomplete);
+    assert_eq!(battery.power_state, BatteryPowerState::Discharging);
+    assert_eq!(battery.charge_percent, None);
+    assert_eq!(battery.rate_mw, None);
 }
 
 #[test]

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Expanded shared-library regression tests for storage/NVMe request validation and battery partial/error responses.
+
 ### Changed
 
 - Open the Settings menu on hover as well as by click or keyboard.
