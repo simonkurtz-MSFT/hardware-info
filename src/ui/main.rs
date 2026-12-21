@@ -7,6 +7,8 @@
 
 mod glyph;
 mod icon;
+#[cfg(test)]
+mod icon_file;
 mod menu;
 mod placement;
 mod settings;
