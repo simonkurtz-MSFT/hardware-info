@@ -1,3 +1,11 @@
+/**
+ * Release-input and artifact validation for the tag-triggered publication
+ * workflow.
+ *
+ * Inputs are a SemVer version, Cargo metadata and a changelog. The script
+ * creates release notes and verifies exact assets and SHA-256 checksums. It
+ * never creates tags, publishes releases or downloads assets.
+ */
 'use strict';
 
 const fs = require('node:fs');

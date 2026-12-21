@@ -1,0 +1,46 @@
+# User guide
+
+## Window
+
+The window displays a System card, optional Mainboard and BIOS details, Fans,
+Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+
+It refreshes every second by default, follows the Windows light/dark setting
+and scales with display DPI. The Settings menu changes the refresh interval,
+temperature unit, theme, elevation mode and minimize behavior. Reset to defaults
+restores settings and clears saved window placement.
+
+Hover or keyboard-focus the blue information buttons for an explanation of a
+reading or limitation. Press Escape or move away to dismiss a popup. Tab and
+Shift+Tab move between controls. F10 or Alt+S opens the Settings menu.
+
+The window asks Windows for Administrator access by default. Settings > Run as
+can switch immediately between Administrator and Standard user. If elevation is
+declined or the replacement fails, the current window remains open. A fan
+sensor that is available only through Surface Serial Hub may require elevation.
+
+## Terminal
+
+Run a one-shot local report:
+
+```powershell
+cargo run --release --locked --bin hardware-info-cli
+```
+
+Add `--json` for a single-line JSON document or `--help` for usage. The release
+executables are self-contained and can be copied outside the repository.
+
+The CLI prints the same supported sensor and system data as the window except
+for the process meter. It does not request elevation automatically; run an
+elevated terminal if an existing sensor source requires it.
+
+## Reading limitations
+
+Firmware names and Windows APIs determine which data is available. An absent
+ACPI fan or a thermal-zone name does not prove that a component is missing or
+healthy. The app leaves unavailable values out or reports them as unavailable
+rather than fabricating readings.
+
+See [Sensors and limitations](sensors.md) for source-specific behavior,
+[Privacy](privacy.md) for persistence and network boundaries, and
+[Development layout and tests](development.md) for building and validation.

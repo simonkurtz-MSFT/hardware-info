@@ -20,6 +20,36 @@ these answers or behind links. Preserve task-specific formats for supporting
 references and runbooks. Verify the onboarding path where authorized; do not
 claim a command or result was tested when it was only documented.
 
+## Documentation standard
+
+- Document behavior that a caller or maintainer cannot safely infer from names
+  or implementation. Explain purpose, inputs and outputs, meaningful side
+  effects, errors and recovery, invariants, platform assumptions and relevant
+  limitations.
+- Add concise Rust module and public API documentation for shared types and
+  meaningful functions. Add private docs or comments only when the role,
+  assumptions or non-obvious behavior is not self-evident.
+- Keep `// SAFETY:` comments adjacent to every unsafe operation and state the
+  exact pointer, lifetime, ownership, initialization and platform requirements
+  that make it valid. Do not weaken unsafe-code boundaries to simplify docs.
+- Explain tests through the contract or regression they protect. Describe privacy
+  allowlists, boundary conditions, platform-specific setup, fixtures and
+  unavailable or denied operations where those details are not obvious from the
+  test name. Do not narrate straightforward statements or repeat test names.
+- Document non-obvious scripts, build settings, CI gates and configuration with
+  purpose, inputs, outputs and failure behavior. Put maintained procedures in
+  `docs/` rather than oversized inline comments.
+- For new or changed behavior, update directly affected Rust/API docs, README
+  or `docs/` text, test guidance and changelog entries in the same change.
+  Remove or correct stale comments and do not use comments as a substitute for
+  clear names or tests.
+- Do not add comments to every line, invent identifiers or record hardware
+  readings, serial numbers, asset tags, machine GUIDs, credentials or personal
+  data in documentation. Preserve offline and privacy constraints.
+- Review documentation for correctness as part of implementation and code
+  review. `cargo doc --locked --no-deps` with Rustdoc warnings denied is the
+  objective link/check gate; it does not replace human assessment of usefulness.
+
 ## Privacy is a hard requirement
 
 Hardware readings and device details must **never** leave the machine. The CLI

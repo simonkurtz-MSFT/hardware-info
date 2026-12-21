@@ -40,6 +40,27 @@ tests, not named as test entrypoints or left for runner discovery.
 - Fixture and helper filenames identify their test owner and do not use the
   `.test.cjs` entrypoint suffix.
 
+## Documentation review
+
+Document behavior that a reader would otherwise have to reconstruct from
+implementation. Public Rust APIs should describe contracts and important
+outcomes; private helpers need documentation or comments only for non-obvious
+roles or assumptions. Unsafe operations and FFI boundaries must state the
+requirements that make each operation valid and keep `// SAFETY:` comments
+adjacent to the operation.
+
+Tests should explain the contract or regression they protect, especially
+privacy allowlists, platform boundaries, fixtures, denied permissions and
+unavailable sensors. Scripts and automation should state purpose, inputs,
+outputs and failure behavior. Procedures and detailed limitations belong in
+`docs/`, not in oversized comments.
+
+Change documentation in the same commit as code and remove stale comments.
+Do not add line-by-line narration or a comment merely because a rule says files
+need comments. Documentation completeness is reviewed through code review and
+the objective Rustdoc/link and Markdown lint gates; coverage percentages remain
+informational and do not define documentation quality.
+
 ## Local and CI commands
 
 CI runs on pull requests and is reused by the release workflow, not on pushes
