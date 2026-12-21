@@ -523,6 +523,85 @@ fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
     assert_eq!(app_from_window(window.0).unwrap().open_menu, None);
 }
 
+// Positive tests
+#[test]
+fn captured_pointer_switches_menus_and_keyboard_switches_back() {
+    use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::Settings, false, menu_window::open_hidden);
+    let first = app_from_window(window.0).unwrap().menu_popup;
+    let move_to = |popup: HWND, x: i32, y: i32| {
+        let mut point = POINT { x, y };
+        // SAFETY: both fixtures are live windows and point is writable.
+        unsafe {
+            assert_ne!(ClientToScreen(window.0, &mut point), 0);
+            assert_ne!(ScreenToClient(popup, &mut point), 0);
+            let position = ((point.y as u16 as LPARAM) << 16) | point.x as u16 as LPARAM;
+            SendMessageW(popup, WM_MOUSEMOVE, 0, position);
+        }
+    };
+
+    move_to(first, 20, 33);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, first);
+    let mut popup_point = POINT { x: 8, y: 8 };
+    // SAFETY: both fixtures are live windows and the point is writable.
+    unsafe {
+        assert_ne!(ClientToScreen(first, &mut popup_point), 0);
+        assert_ne!(ScreenToClient(window.0, &mut popup_point), 0);
+    }
+    move_to(first, popup_point.x, popup_point.y);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, first);
+    move_to(first, 20, 10);
+    assert_eq!(app_from_window(window.0).unwrap().menu_popup, first);
+    move_to(first, 110, 10);
+    let second = app_from_window(window.0).unwrap().menu_popup;
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::About)
+    );
+    assert!(!is_window(first));
+    assert!(is_window(second));
+    window.send(WM_KEYDOWN, VK_LEFT.into(), 0);
+    let third = app_from_window(window.0).unwrap().menu_popup;
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::Settings)
+    );
+    assert!(!is_window(second));
+    assert!(is_window(third));
+    move_to(third, 110, 10);
+    let fourth = app_from_window(window.0).unwrap().menu_popup;
+    assert_eq!(
+        app_from_window(window.0).unwrap().open_menu,
+        Some(BarMenu::About)
+    );
+    assert!(!is_window(third));
+    assert!(is_window(fourth));
+    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
+    assert!(!is_window(fourth));
+}
+
+// Negative tests
+#[test]
+fn captured_pointer_leaving_menus_dismisses_and_stale_hover_cannot_reopen() {
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::Settings, false, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    // SAFETY: the popup is live; negative client coordinates are outside its surface.
+    unsafe { SendMessageW(popup, WM_MOUSEMOVE, 0, -1) };
+    assert!(!is_window(popup));
+    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
+    window.send(closed.message, closed.wParam, closed.lParam);
+    window.send(WM_MENU_HOVER, 1, popup as LPARAM);
+    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+
+    toggle_menu_with(window.0, BarMenu::About, false, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    window.send(WM_ACTIVATE, WA_INACTIVE as WPARAM, 0);
+    assert!(!is_window(popup));
+}
+
 #[test]
 fn tray_event_routing_ignores_unrelated_events_and_only_exit_posts_close() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{WM_CONTEXTMENU, WM_LBUTTONUP};

@@ -8,9 +8,9 @@
 //! both themes, lets it be taller than the system's, and adds no import.
 //!
 //! The popup never takes the keyboard focus: it captures the mouse, and the
-//! window forwards key presses to it with [`send_key`]. It tells the window
-//! about its choice and its closing with posted messages, so it never calls
-//! back into the window while the window is mid-message.
+//! window forwards key presses to it with [`send_key`]. Choices and closing
+//! use posted messages; a heading switch is sent synchronously after the
+//! popup's state borrow ends, so stale pointer moves cannot reopen an old menu.
 #![allow(unsafe_code)]
 
 use std::mem::{size_of, zeroed};
@@ -29,7 +29,8 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN, VK_SPACE, VK_UP,
+    GetCapture, ReleaseCapture, SetCapture, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_RETURN,
+    VK_SPACE, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA,
@@ -51,6 +52,8 @@ use crate::view::Area;
 pub const WM_MENU_CLOSED: u32 = WM_APP + 2;
 /// Sent by [`send_key`]; `wparam` is the virtual-key code.
 const WM_MENU_KEY: u32 = WM_APP + 3;
+/// Synchronously requests a heading switch, identifying the current popup.
+pub const WM_MENU_HOVER: u32 = WM_APP + 7;
 
 const CLASS_NAME: &str = "HardwareInfoMenu";
 
@@ -128,6 +131,7 @@ struct Menu {
 enum Next {
     Nothing,
     Close,
+    Hover { owner: HWND, menu: menu::BarMenu },
     Choose { owner: HWND, id: u32 },
 }
 
@@ -322,7 +326,9 @@ pub fn close(popup: HWND) {
     // SAFETY: `popup` is a live popup window owned by this thread; the state
     // borrow above has ended, as destroying the window frees it.
     unsafe {
-        ReleaseCapture();
+        if GetCapture() == popup {
+            ReleaseCapture();
+        }
         DestroyWindow(popup);
     }
 }
@@ -440,12 +446,45 @@ unsafe extern "system" fn menu_proc(
         }
         WM_MOUSEMOVE => {
             let (x, y) = client_point(lparam);
-            let hot = menu.row_at(x, y);
-            if hot != menu.hot {
-                menu.hot = hot;
-                invalidate(hwnd);
+            let mut point = POINT { x, y };
+            let mut origin = POINT { x: 0, y: 0 };
+            // SAFETY: both windows are live and both points are writable.
+            let mapped = unsafe {
+                ClientToScreen(hwnd, &mut point) != 0
+                    && ScreenToClient(menu.owner, &mut point) != 0
+                    && ClientToScreen(hwnd, &mut origin) != 0
+                    && ScreenToClient(menu.owner, &mut origin) != 0
+            };
+            if !mapped {
+                Next::Close
+            } else {
+                let popup = Area {
+                    left: origin.x,
+                    top: origin.y,
+                    right: origin.x + menu.width,
+                    bottom: origin.y + menu.height,
+                };
+                match menu::pointer_target(point.x, point.y, popup, |v| gdi::scale(v, menu.dpi)) {
+                    menu::PointerTarget::Heading(target) => {
+                        if menu.hot.take().is_some() {
+                            invalidate(hwnd);
+                        }
+                        Next::Hover {
+                            owner: menu.owner,
+                            menu: target,
+                        }
+                    }
+                    menu::PointerTarget::Connected => {
+                        let hot = menu.row_at(x, y);
+                        if hot != menu.hot {
+                            menu.hot = hot;
+                            invalidate(hwnd);
+                        }
+                        Next::Nothing
+                    }
+                    menu::PointerTarget::Outside => Next::Close,
+                }
             }
-            Next::Nothing
         }
         WM_LBUTTONDOWN | WM_RBUTTONDOWN => {
             let (x, y) = client_point(lparam);
@@ -517,6 +556,14 @@ unsafe extern "system" fn menu_proc(
     match next {
         Next::Nothing => {}
         Next::Close => close(hwnd),
+        Next::Hover { owner, menu } => {
+            let index = menu::BarMenu::ALL
+                .iter()
+                .position(|&item| item == menu)
+                .unwrap();
+            // SAFETY: both windows are on this thread; only scalar values are sent.
+            unsafe { SendMessageW(owner, WM_MENU_HOVER, index, hwnd as LPARAM) };
+        }
         Next::Choose { owner, id } => {
             close(hwnd);
             // SAFETY: posting to a window that may already be gone is harmless.

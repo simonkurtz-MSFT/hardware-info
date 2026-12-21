@@ -198,7 +198,8 @@ when narrowed. Hover over a blue **i** beside a heading for details such as fan
 reading limitations, temperature grouping or memory accounting. Move away from
 the icon and popup, or press Escape, to close it. Tab and Shift+Tab move
 between information buttons; Enter or Space toggles the selected note.
-You can switch between Settings and About with a single click.
+With a menu open, hover over the other heading or use Left and Right to switch
+menus. Moving away from the menu bar and popup dismisses the menu.
 
 - It refreshes every second by default, follows the Windows light/dark setting,
   and scales with your display DPI. The **Settings** menu in the bar across the
@@ -211,8 +212,8 @@ You can switch between Settings and About with a single click.
   The choices are remembered between runs; see
   [what is saved](docs/privacy.md#what-it-writes). The menu bar and its drop-down
   are drawn by the app, not by Windows, so they follow the theme and stay dark
-  when the window is dark; with the menu open, Up, Down, Home, End, Enter and
-  Escape work in it.
+  when the window is dark; with the menu open, Up, Down, Home and End move the
+  selection, Enter or Space chooses it, and Escape closes it.
 - After you move or resize the normal window, Hardware Info restores its last
   position and size on the next launch, fitting it within a currently available
   monitor's usable area. Maximized and minimized-to-tray states do not replace

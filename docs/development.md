@@ -204,3 +204,9 @@ platform calls maps to `docs/guides/style-and-coding.md` at commit
 `src/ui/placement.rs` and `src/ui/tests/placement.rs`, with registry access kept
 in `src/ui/settings_store.rs`. The local adaptation uses deterministic geometry
 tests and existing Windows APIs; no shared code or assets were copied.
+
+For menu interaction, the same collection commit's
+`docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md`
+inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and their
+tests. The browser-specific appearance guidance is adapted to the existing
+Win32 palette and drawing code; no reference assets or code were copied.
