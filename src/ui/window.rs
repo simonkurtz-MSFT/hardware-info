@@ -2651,25 +2651,12 @@ impl Dashboard<'_> {
                 self.memory_field(font, self.palette.text, &row.value, value);
                 continue;
             }
-            let power_label = if card == Card::Power && !row.label.is_empty() {
-                format!("{}:", row.label)
-            } else {
-                String::new()
-            };
-            let (label_text, label_flags) = if power_label.is_empty() {
-                (row.label, DT_SINGLELINE | DT_END_ELLIPSIS)
-            } else {
-                (
-                    power_label.as_str(),
-                    DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT,
-                )
-            };
             p.text(
                 font,
                 self.palette.muted,
-                label_text,
+                row.label,
                 &mut label,
-                label_flags,
+                DT_SINGLELINE | DT_END_ELLIPSIS,
             );
             let color = if row.missing {
                 self.palette.muted

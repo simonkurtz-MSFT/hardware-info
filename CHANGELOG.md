@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Align battery detail labels and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
+- Align battery detail labels with the other cards and clarify that the effect of Surface Smart Charging on reported full-charge capacity is unknown.
 
 ### Added
 
