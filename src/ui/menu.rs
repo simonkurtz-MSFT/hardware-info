@@ -192,7 +192,7 @@ pub fn about_entries_with_status(
                 2,
                 Entry::Link {
                     id: ID_OPEN_RELEASE,
-                    label: format!("New version available: {tag}"),
+                    label: format!("Version {tag} is available"),
                 },
             );
             return entries;

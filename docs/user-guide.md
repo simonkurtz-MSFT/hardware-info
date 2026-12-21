@@ -32,7 +32,7 @@ number preferences, the window reports the error and displays ungrouped numbers 
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
 
-About offers a manual release check. When a newer release is found, its green version link appears directly below the installed version the next time About opens. Select it with the mouse or keyboard
+About offers a manual release check and stays open while checking. When a newer release is found, its green version link appears directly below the installed version. Select it with the mouse or keyboard
 to open that release on GitHub; the browser makes its own request. Automatic startup checks are off by default and can be enabled in Settings.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the

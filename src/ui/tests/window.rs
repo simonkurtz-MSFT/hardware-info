@@ -298,6 +298,39 @@ fn startup_fits_saved_bounds_to_a_monitor_and_ignores_invalid_bounds() {
 
 struct HiddenWindow(HWND);
 
+// Exercise delivery without starting a network request. A completed check
+// updates only the About popup, including failure and newer-release states.
+#[test]
+fn release_results_refresh_only_an_open_about_menu() {
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::About, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    for status in [
+        release_check::ReleaseStatus::Failed("Unavailable".into()),
+        release_check::ReleaseStatus::Newer {
+            tag: "v2.0.0".into(),
+            published_at: None,
+        },
+    ] {
+        let app = app_from_window(window.0).unwrap();
+        *app.release_status.lock().unwrap() = status.clone();
+        app.release_check_pending = true;
+        window.send(WM_RELEASE_RESULT, 0, 0);
+        let app = app_from_window(window.0).unwrap();
+        assert!(!app.release_check_pending);
+        assert_eq!(app.menu_popup, popup);
+        assert_eq!(
+            menu_window::test_entries(popup),
+            menu::about_entries_with_status(&status, None)
+        );
+    }
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    let popup = app_from_window(window.0).unwrap().menu_popup;
+    let entries = menu_window::test_entries(popup);
+    window.send(WM_RELEASE_RESULT, 0, 0);
+    assert_eq!(menu_window::test_entries(popup), entries);
+}
+
 impl HiddenWindow {
     fn new(app: App) -> Self {
         let name = wide(std::thread::current().name().expect("named test thread"));
