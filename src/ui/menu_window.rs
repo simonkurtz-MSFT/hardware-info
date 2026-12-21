@@ -65,6 +65,7 @@ pub struct Colors {
     pub text: COLORREF,
     pub muted: COLORREF,
     pub hover: COLORREF,
+    pub link: COLORREF,
 }
 
 /// GDI objects, created on the first paint and deleted with the popup.
@@ -707,6 +708,17 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
                     dc,
                     objects.body,
                     colors.text,
+                    label,
+                    &mut label_rect(s(16)),
+                    line,
+                );
+            }
+            Entry::Link { label, .. } => {
+                highlight_row();
+                draw_text(
+                    dc,
+                    objects.body,
+                    colors.link,
                     label,
                     &mut label_rect(s(16)),
                     line,

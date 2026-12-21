@@ -307,7 +307,6 @@ struct App {
     release_status: Arc<Mutex<release_check::ReleaseStatus>>,
     release_check_pending: bool,
     release_last_checked: Option<String>,
-    release_tag: Option<String>,
 }
 
 impl App {
@@ -473,7 +472,6 @@ pub fn run() -> i32 {
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
         release_check_pending: false,
         release_last_checked: None,
-        release_tag: None,
     });
     let class_name = wide(WINDOW_CLASS);
     let title = wide(WINDOW_TITLE);
@@ -821,6 +819,7 @@ fn menu_colors(palette: &Palette) -> menu_window::Colors {
         text: palette.text,
         muted: palette.muted,
         hover: palette.track,
+        link: palette.cool,
     }
 }
 
@@ -1959,7 +1958,15 @@ unsafe extern "system" fn window_proc(
     }
 
     if message == WM_COMMAND && wparam == menu::ID_OPEN_RELEASE as usize && lparam == 0 {
-        if let Some(tag) = app.release_tag.clone()
+        let tag = match &*app
+            .release_status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+        {
+            release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
+            _ => None,
+        };
+        if let Some(tag) = tag
             && let Err(code) = crate::github_links::open_release(hwnd, &tag)
         {
             let title = wide("Hardware Info");
@@ -1974,15 +1981,6 @@ unsafe extern "system" fn window_proc(
 
     if message == WM_RELEASE_RESULT {
         app.release_check_pending = false;
-        let status = app
-            .release_status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        app.release_tag = match &status {
-            release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
-            _ => None,
-        };
         invalidate(hwnd);
         return 0;
     }

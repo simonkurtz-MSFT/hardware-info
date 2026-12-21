@@ -68,6 +68,7 @@ fn popup(owner: &HiddenWindow, entries: Vec<Entry>, keyboard: bool) -> HiddenWin
             text: 0,
             muted: 0x404040,
             hover: 0xc0c0c0,
+            link: 0x008000,
         },
         96,
         keyboard,
@@ -191,6 +192,7 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
         assert_ne!(ClientToScreen(owner.0, &mut point), 0);
         assert_ne!(ScreenToClient(switched.0, &mut point), 0);
     }
+
     assert!(point.y < 0 || point.x < 0 || point.x >= switched.menu().width);
     let position = ((point.y as u16 as LPARAM) << 16) | point.x as u16 as LPARAM;
     switched.send(WM_LBUTTONDOWN, position);
@@ -202,4 +204,42 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
         owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
         switched.0 as LPARAM
     );
+}
+
+// Positive tests
+#[test]
+fn newer_release_link_routes_keyboard_and_mouse_activation_to_the_owner() {
+    let owner = HiddenWindow::owner();
+    let entries = menu::about_entries_with_status(
+        &crate::release_check::ReleaseStatus::Newer {
+            tag: "v2.0.0".to_string(),
+            published_at: None,
+        },
+        None,
+    );
+    let keyboard = popup(&owner, entries.clone(), true);
+    keyboard.send(WM_PAINT, 0);
+    send_key(keyboard.0, VK_RETURN);
+    assert_eq!(
+        owner.take_message(WM_COMMAND).unwrap().wParam,
+        menu::ID_OPEN_RELEASE as WPARAM
+    );
+    owner.take_message(WM_MENU_CLOSED).unwrap();
+
+    let mouse = popup(&owner, entries, false);
+    let row = mouse
+        .menu()
+        .entries
+        .iter()
+        .position(|entry| entry.id() == Some(menu::ID_OPEN_RELEASE))
+        .unwrap();
+    let position = ((mouse.menu().tops[row] as LPARAM + 1) << 16) | 40;
+    mouse.send(WM_MOUSEMOVE, position);
+    mouse.send(WM_LBUTTONDOWN, position);
+    mouse.send(WM_LBUTTONUP, position);
+    assert_eq!(
+        owner.take_message(WM_COMMAND).unwrap().wParam,
+        menu::ID_OPEN_RELEASE as WPARAM
+    );
+    owner.take_message(WM_MENU_CLOSED).unwrap();
 }
