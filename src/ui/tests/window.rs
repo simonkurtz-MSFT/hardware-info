@@ -39,6 +39,7 @@ fn dashboard() -> App {
     App {
         info,
         snapshot,
+        storage: StorageSnapshot::default(),
         dxcore: dxcore::Snapshot::default(),
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
@@ -407,6 +408,7 @@ fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
         snapshot.cpu_mhz = cpu_mhz;
         *shared.latest.lock().unwrap() = Some(Sample {
             snapshot: snapshot.clone(),
+            storage: StorageSnapshot::default(),
             dxcore: dxcore::Snapshot::default(),
             process: None,
         });
@@ -1545,6 +1547,7 @@ fn sampling_invalidates_only_when_a_change_can_be_seen() {
                     warnings,
                     ..Snapshot::default()
                 },
+                storage: StorageSnapshot::default(),
                 dxcore: dxcore::Snapshot::default(),
                 process: None,
             },
@@ -1595,6 +1598,15 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
     assert!(app.accept_sample(
         Sample {
             snapshot,
+            storage: StorageSnapshot {
+                availability: hardware_info::storage::StorageAvailability::Available,
+                devices: vec![hardware_info::storage::StorageDevice {
+                    label: "Drive 1".into(),
+                    handle_opened: true,
+                    device_temperature_celsius: Some(44),
+                    ..hardware_info::storage::StorageDevice::default()
+                }],
+            },
             dxcore: dxcore::Snapshot::default(),
             process: None,
         },
@@ -1627,6 +1639,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .iter()
             .any(|row| row.value.contains("20.0"))
     );
+    assert!(
+        app.dashboard_rows()
+            .storage
+            .iter()
+            .any(|row| row.value == "44.0 \u{b0}C")
+    );
 
     let new = Settings {
         unit: TemperatureUnit::Fahrenheit,
@@ -1640,6 +1658,12 @@ fn first_sample_and_unit_change_refresh_dashboard_rows() {
             .iter()
             .any(|row| row.value.contains("68.0"))
     );
+    assert!(
+        app.dashboard_rows()
+            .storage
+            .iter()
+            .any(|row| row.value == "111.2 \u{b0}F")
+    );
 }
 
 // Negative tests: an empty first result still dismisses loading; a failed
@@ -1651,6 +1675,7 @@ fn empty_first_sample_and_worker_start_failure_are_explicit() {
     assert!(app.accept_sample(
         Sample {
             snapshot: Snapshot::default(),
+            storage: StorageSnapshot::default(),
             dxcore: dxcore::Snapshot::default(),
             process: None,
         },

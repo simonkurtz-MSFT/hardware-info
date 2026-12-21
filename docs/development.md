@@ -157,6 +157,11 @@ For saved window placement, CODE-001's separation of pure decisions from platfor
 `src/ui/placement.rs` and `src/ui/tests/placement.rs`, with registry access kept in `src/ui/settings_store.rs`. The local adaptation uses deterministic geometry tests and existing Windows APIs; no
 shared code or assets were copied.
 
+Storage reporting adapts CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to
+`src/lib/storage.rs`, `src/lib/tests/storage.rs`, and `src/ui/tests/view.rs`. The local boundary uses fixed read-only
+Windows property requests and synthetic response buffers; no reference code or assets were copied.
+
 For menu interaction, the same collection commit's `docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md` inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and
 their tests. The browser-specific appearance guidance is adapted to the existing Win32 palette and drawing code; no reference assets or code were copied.
 
