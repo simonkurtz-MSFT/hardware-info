@@ -49,7 +49,8 @@ setting. Cargo source builds retain the `hardware-info.exe` filename.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and downloads the assets for byte verification, and publishes only after all gates succeed. Builds use read-only
 permissions; only publishing can write releases. Prereleases are marked as GitHub prereleases from draft creation through publication. The workflow explicitly opts out of setting GitHub's Latest
-designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Any Latest change requires a separate deliberate decision.
+designation for both stable and prerelease versions, so an older maintenance release cannot displace a newer release. Release titles are exactly `v<version>`, without the product name. Any Latest change
+requires a separate deliberate decision.
 
 ## Failure and retry
 
@@ -64,4 +65,4 @@ The private best-practices collection's `docs/guides/release-management.md` and 
 release and validation guidance is adapted here and in `.github/workflows/release.yml`; no template code was copied. This project uses Cargo as its version authority and Windows archives rather than
 the collection's example packaging. The prerelease extension adapts the same guidance in `.github/scripts/release.cjs`, `.github/workflows/release.yml` and `tests/automation/release.test.cjs`. The
 collection's `docs/guides/copilot-customization.md` also informs `.github/agents/release-preparer.agent.md`: the local profile adapts its task-specific role, approval boundaries and validation
-guidance to this repository's release workflow. No agent template was copied.
+guidance to this repository's release workflow, including the `v<version>` title convention. No agent template was copied.

@@ -96,10 +96,11 @@ test('publishing uses the validated designation and never selects Latest', () =>
   const create = workflow.match(CREATE_RELEASE_BLOCK_PATTERN)?.[0];
   assert.ok(create);
   // Execute the actual workflow fragment with gh replaced by an argument recorder.
+  const version = '1.2.3';
   for (const [designation, expectedFlag] of [['true', true], ['false', false], ['invalid', null]]) {
     const result = spawnSync('bash', ['-c', `set -euo pipefail\ngh() { printf '%s\\n' "$@"; }\n${create}`], {
       encoding: 'utf8',
-      env: { ...process.env, PRERELEASE: designation, VERSION: '1.2.3', REPOSITORY: 'owner/repo' },
+      env: { ...process.env, PRERELEASE: designation, VERSION: version, REPOSITORY: 'owner/repo' },
     });
     if (expectedFlag === null) {
       assert.notEqual(result.status, 0);
@@ -110,6 +111,7 @@ test('publishing uses the validated designation and never selects Latest', () =>
       assert.ok(args.includes('--draft'));
       assert.ok(args.includes('--latest=false'));
       assert.equal(args.includes('--prerelease'), expectedFlag);
+      assert.equal(args[args.indexOf('--title') + 1], `v${version}`);
     }
   }
   assert.match(workflow, PUBLISH_WITHOUT_LATEST_PATTERN);

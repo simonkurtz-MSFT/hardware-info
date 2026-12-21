@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Release notes no longer add a duplicate h1 title because GitHub already displays the release title.
+- Published GitHub release titles use only `v` followed by the version.
 
 ## [1.0.0-beta.5] - 2026-12-21
 
