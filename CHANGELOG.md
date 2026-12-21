@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated artifact actions to current Node.js 24 releases and documented
+  checking the latest stable action versions and pinning their verified commit
+  hashes.
 - Menu headings switch on hover or Left/Right keys, and menus dismiss when the
   pointer leaves the connected menu surfaces.
 - Aligned value columns across the System, Mainboard and BIOS, Fans, and This
