@@ -11,6 +11,30 @@ use hardware_info::report::{
 };
 use hardware_info::storage::StorageSnapshot;
 
+/// Whether an available value or an explicitly requested placeholder is visible.
+pub(crate) fn reading_visible(available: bool, show_unavailable: bool) -> bool {
+    available || show_unavailable
+}
+
+/// Filters only presentation; cached missing rows remain available for toggling.
+pub(crate) fn visible_rows(
+    rows: &[Row],
+    show_unavailable: bool,
+) -> impl Iterator<Item = &Row> + Clone {
+    rows.iter()
+        .filter(move |row| reading_visible(!row.missing, show_unavailable))
+}
+
+/// Extra space in 96-DPI pixels before subsequent display headings. `index`
+/// counts visible rows: the inventory count and first heading have no gap.
+pub(crate) fn row_top_gap(card: Card, index: usize, row: &Row) -> i32 {
+    if card == Card::Displays && index > 1 && row.label.is_empty() && !row.missing {
+        8
+    } else {
+        0
+    }
+}
+
 /// Formatted dashboard content, refreshed when live readings or units change.
 pub(crate) struct DashboardRows {
     pub(crate) numbers: NumberFormat,

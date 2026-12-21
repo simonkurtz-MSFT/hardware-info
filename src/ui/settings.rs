@@ -269,6 +269,8 @@ pub struct Settings {
     pub minimize_to: MinimizeTo,
     pub check_for_updates: bool,
     pub include_prereleases: bool,
+    /// Show missing readings and details in muted text instead of omitting them.
+    pub show_unavailable: bool,
 }
 
 impl Default for Settings {
@@ -281,13 +283,14 @@ impl Default for Settings {
             minimize_to: MinimizeTo::Taskbar,
             check_for_updates: false,
             include_prereleases: false,
+            show_unavailable: false,
         }
     }
 }
 
-/// The numbers a [`Settings`] is stored as: refresh seconds, unit, theme,
-/// run-as choice and minimize-to choice.
-pub type Stored = (u32, u32, u32, u32, u32, u32, u32);
+/// Stored settings in order: refresh seconds, unit, theme, run-as, minimize-to,
+/// release checks, prereleases and unavailable-value visibility.
+pub type Stored = [u32; 8];
 
 impl Settings {
     pub fn with_active_mode(mut self, elevated: bool) -> Self {
@@ -296,7 +299,7 @@ impl Settings {
     }
 
     pub fn to_stored(self) -> Stored {
-        (
+        [
             self.refresh.seconds(),
             self.unit.stored(),
             self.theme.stored(),
@@ -304,21 +307,24 @@ impl Settings {
             self.minimize_to.stored(),
             u32::from(self.check_for_updates),
             u32::from(self.include_prereleases),
-        )
+            u32::from(self.show_unavailable),
+        ]
     }
 
     /// Rebuilds settings from stored numbers. A value that is missing or not
     /// one this version knows falls back to its default on its own, so one bad
     /// value never discards the others.
-    pub fn from_stored(
-        refresh: Option<u32>,
-        unit: Option<u32>,
-        theme: Option<u32>,
-        run_as: Option<u32>,
-        minimize_to: Option<u32>,
-        check_for_updates: Option<u32>,
-        include_prereleases: Option<u32>,
-    ) -> Self {
+    pub fn from_stored(values: [Option<u32>; 8]) -> Self {
+        let [
+            refresh,
+            unit,
+            theme,
+            run_as,
+            minimize_to,
+            check_for_updates,
+            include_prereleases,
+            show_unavailable,
+        ] = values;
         let default = Self::default();
         Self {
             refresh: refresh
@@ -336,6 +342,7 @@ impl Settings {
                 .unwrap_or(default.minimize_to),
             check_for_updates: check_for_updates == Some(1),
             include_prereleases: include_prereleases == Some(1),
+            show_unavailable: show_unavailable == Some(1),
         }
     }
 }

@@ -36,6 +36,7 @@ const WINDOW_HEIGHT_VALUE: &str = "WindowHeight";
 const WINDOW_DPI_VALUE: &str = "WindowDpi";
 const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
 const INCLUDE_PRERELEASES_VALUE: &str = "IncludePrereleases";
+const SHOW_UNAVAILABLE_VALUE: &str = "ShowUnavailable";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_PATH_NOT_FOUND: u32 = 3;
@@ -154,7 +155,7 @@ fn load_from(key: &str) -> Settings {
 }
 
 fn load_at(root: HKEY, key: &str) -> Settings {
-    Settings::from_stored(
+    Settings::from_stored([
         read_dword(root, key, REFRESH_VALUE),
         read_dword(root, key, UNIT_VALUE),
         read_dword(root, key, THEME_VALUE),
@@ -162,7 +163,8 @@ fn load_at(root: HKEY, key: &str) -> Settings {
         read_dword(root, key, MINIMIZE_VALUE),
         read_dword(root, key, CHECK_FOR_UPDATES_VALUE),
         read_dword(root, key, INCLUDE_PRERELEASES_VALUE),
-    )
+        read_dword(root, key, SHOW_UNAVAILABLE_VALUE),
+    ])
 }
 
 fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
@@ -237,8 +239,16 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
     if status != 0 {
         return Err(status);
     }
-    let (refresh, unit, theme, run_as, minimize_to, check_for_updates, include_prereleases) =
-        settings.to_stored();
+    let [
+        refresh,
+        unit,
+        theme,
+        run_as,
+        minimize_to,
+        check_for_updates,
+        include_prereleases,
+        show_unavailable,
+    ] = settings.to_stored();
     let mut first_error = None;
     for (name, value) in [
         (REFRESH_VALUE, refresh),
@@ -248,6 +258,7 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         (MINIMIZE_VALUE, minimize_to),
         (CHECK_FOR_UPDATES_VALUE, check_for_updates),
         (INCLUDE_PRERELEASES_VALUE, include_prereleases),
+        (SHOW_UNAVAILABLE_VALUE, show_unavailable),
     ] {
         if let Err(error) = set_dword(handle, name, value) {
             first_error.get_or_insert(error);

@@ -13,6 +13,7 @@ const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
 const ID_UPDATE_CHECK: u32 = 1600;
 const ID_PRERELEASE_CHECK: u32 = 1610;
+const ID_SHOW_UNAVAILABLE: u32 = 1700;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
@@ -254,6 +255,12 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
                 checked: *v == settings.minimize_to,
             }),
     );
+    entries.push(Entry::Separator);
+    entries.push(Entry::Choice {
+        id: ID_SHOW_UNAVAILABLE,
+        label: "Show unavailable values",
+        checked: settings.show_unavailable,
+    });
     entries.push(Entry::Heading("Automatic release checks"));
     entries.push(Entry::Choice {
         id: ID_UPDATE_CHECK,
@@ -294,6 +301,12 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     };
     if id == ID_RESET {
         return Some(Settings::default());
+    }
+    if id == ID_SHOW_UNAVAILABLE {
+        return Some(Settings {
+            show_unavailable: !current.show_unavailable,
+            ..current
+        });
     }
     if let Some(i) = index(ID_REFRESH, RefreshInterval::ALL.len()) {
         return Some(Settings {

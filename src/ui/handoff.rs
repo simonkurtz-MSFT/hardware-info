@@ -20,10 +20,18 @@ pub struct HandoffRequest {
 }
 
 pub fn arguments(request: HandoffRequest) -> String {
-    let (refresh, unit, theme, run_as, minimize_to, check_for_updates, include_prereleases) =
-        request.settings.to_stored();
+    let [
+        refresh,
+        unit,
+        theme,
+        run_as,
+        minimize_to,
+        check_for_updates,
+        include_prereleases,
+        show_unavailable,
+    ] = request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{}",
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{show_unavailable},{}",
         u8::from(request.reset)
     )
 }
@@ -43,6 +51,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         minimize_to,
         check_for_updates,
         include_prereleases,
+        show_unavailable,
         reset,
     ] = values.as_slice()
     else {
@@ -51,7 +60,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
     if *reset > 1 {
         return None;
     }
-    let settings = Settings::from_stored(
+    let settings = Settings::from_stored([
         Some(*refresh),
         Some(*unit),
         Some(*theme),
@@ -59,9 +68,10 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         Some(*minimize_to),
         Some(*check_for_updates),
         Some(*include_prereleases),
-    );
+        Some(*show_unavailable),
+    ]);
     (settings.to_stored()
-        == (
+        == [
             *refresh,
             *unit,
             *theme,
@@ -69,11 +79,12 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
             *minimize_to,
             *check_for_updates,
             *include_prereleases,
-        ))
-        .then_some(HandoffRequest {
-            settings,
-            reset: *reset == 1,
-        })
+            *show_unavailable,
+        ])
+    .then_some(HandoffRequest {
+        settings,
+        reset: *reset == 1,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

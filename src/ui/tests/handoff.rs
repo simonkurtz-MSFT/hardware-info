@@ -78,6 +78,7 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
                                     minimize_to,
                                     check_for_updates: false,
                                     include_prereleases: false,
+                                    show_unavailable: reset,
                                 },
                                 reset,
                             };
@@ -94,15 +95,20 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
 #[test]
 fn malformed_handoff_arguments_are_rejected() {
     for argument in [
+        "--hardware-info-handoff=1,0,0,0,0,0,0,2,0",
+        "--hardware-info-handoff=1,0,0,0,0,0,0,1,2",
+        "--hardware-info-handoff=1,0,0,0,0,0,0,1",
+        "--hardware-info-handoff=1,0,0,0,0,0,0,1,0,0",
         "",
         "--other=1,0,0,0,0,0",
         "--hardware-info-handoff=",
-        "--hardware-info-handoff=1,0,0,99,0,0",
-        "--hardware-info-handoff=1,0,0,0,0,2",
-        "--hardware-info-handoff=0,0,0,0,0,0",
-        "--hardware-info-handoff=1,2,0,0,0,0",
-        "--hardware-info-handoff=1,0,3,0,0,0",
-        "--hardware-info-handoff=1,0,0,0,2,0",
+        "--hardware-info-handoff=1,0,0,99,0,0,0,0,0",
+        "--hardware-info-handoff=1,0,0,0,0,2,0,0,0",
+        "--hardware-info-handoff=1,0,0,0,0,0,2,0,0",
+        "--hardware-info-handoff=0,0,0,0,0,0,0,0,0",
+        "--hardware-info-handoff=1,2,0,0,0,0,0,0,0",
+        "--hardware-info-handoff=1,0,3,0,0,0,0,0,0",
+        "--hardware-info-handoff=1,0,0,0,2,0,0,0,0",
         "--hardware-info-handoff=1,0,0,0,0",
         "--hardware-info-handoff=1,0,0,0,0,0,extra",
         "--hardware-info-handoff=1,0,0,0,0,-1",
@@ -578,6 +584,7 @@ fn failed_transition_remembers_actual_mode_without_changing_other_preferences() 
                 minimize_to: MinimizeTo::SystemTray,
                 check_for_updates: false,
                 include_prereleases: false,
+                show_unavailable: true,
             };
             let mut settings = original;
             let mut saved = None;

@@ -5,8 +5,12 @@
 The window displays a System card, active Displays and their reported desktop resolution, refresh rate, orientation and connection type, optional Mainboard and BIOS details, Power & Battery, Fans,
 Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
 
-The Displays card is read-only and updates when Windows reports a display configuration change. Unsupported or unavailable values are shown as unavailable; if Windows denies or cannot perform the
-query, the card shows the Windows error code. Display details are local and are not saved.
+Unavailable values and not-detected components are hidden by default, including cards with no visible values. **Settings > Show unavailable values** restores grayed-out placeholders and
+their explanations immediately, without waiting for another sample. This display preference is saved locally and survives privilege restarts. Reset to defaults turns it off.
+Available zero readings remain visible; absence never means zero or proof that a component is missing or healthy. Explicit operation warnings remain visible.
+
+The Displays card is read-only and updates when Windows reports a display configuration change. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or
+cannot perform the query, the card shows the Windows error code. A small vertical gap separates each display's details. Display details are local and are not saved.
 
 Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
@@ -17,11 +21,11 @@ readings. Missing values are unavailable, not zero or proof of health. Storage r
 minutes while the window is active; a query may wake an idle drive. See
 [Storage temperatures and NVMe health](sensors.md#storage-temperatures-and-nvme-health).
 
-The window opens while its first sensor sample is collected in the background. Fans and Temperatures show a collecting message until the sample arrives. Additional readings can require scrolling after
-the initial window sizing.
+The window opens while its first sensor sample is collected in the background. With unavailable values enabled, Fans and Temperatures show a collecting message until the sample arrives.
+Otherwise those cards appear only when readings arrive. Additional readings can require scrolling after the initial window sizing.
 
-The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties remain unavailable; the displayed DXCore adapter index is not matched
-to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
+The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties are hidden unless unavailable values are enabled.
+The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
@@ -51,8 +55,8 @@ Add `--json` for a single-line JSON document or `--help` for usage. The release 
 Terminal text follows the current user's Windows regional number settings; JSON numbers remain locale-independent. If settings cannot be read, text mode warns on standard error and uses ungrouped
 numbers with a decimal point.
 
-The CLI prints the same supported sensor and system data as the window except for the process meter. It does not request elevation automatically; run an elevated terminal if an existing sensor source
-requires it.
+The CLI prints the same supported sensor and system data as the window except for the process meter. The window's unavailable-value preference does not change terminal or JSON output.
+It does not request elevation automatically; run an elevated terminal if an existing sensor source requires it.
 
 ## Reading limitations
 

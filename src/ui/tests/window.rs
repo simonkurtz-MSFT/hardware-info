@@ -86,6 +86,146 @@ fn dashboard() -> App {
 
 // Positive tests
 #[test]
+fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
+    let mut app = dashboard();
+    let dc = Canvas::new();
+    let painter = Painter {
+        dc: dc.0,
+        visible_height: 2400,
+    };
+    for dpi in [96, 144] {
+        app.dpi = dpi;
+        app.rebuild_resources();
+        let s = |value| scale(value, dpi);
+        for count in 0..=3 {
+            let inventory = DisplayInventory::available(
+                (0..count)
+                    .map(|index| Display {
+                        label: format!("Display {}", index + 1),
+                        resolution: None,
+                        refresh_rate: None,
+                        orientation: None,
+                        connection: None,
+                    })
+                    .collect(),
+            );
+            let rows = inventory.rows(&hardware_info::number_format::NumberFormat::invariant());
+            for show_unavailable in [false, true] {
+                let mut hints = Hints::default();
+                let mut board = Dashboard {
+                    painter: &painter,
+                    resources: app.resources.as_ref().unwrap(),
+                    palette: app.palette(),
+                    dpi,
+                    columns: Columns::new(s(1080), 0, s),
+                    hints: &mut hints,
+                    show_unavailable,
+                };
+                let body = board.rows(Card::Displays, &rows, None).unwrap();
+                let visible_count = visible_rows(&rows, show_unavailable).count();
+                assert_eq!(
+                    body.bottom - body.top,
+                    visible_count as i32 * s(26) + (count - 1).max(0) * s(8),
+                    "display count={count}, dpi={dpi}, show unavailable={show_unavailable}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unavailable_cards_take_no_space_and_toggle_without_a_new_sample() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.elevated = Some(true);
+    app.rebuild_resources();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 460,
+        bottom: 560,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    let hidden_height = draw(dc.0, client, app, &mut hints);
+    assert!(
+        hints
+            .buttons
+            .iter()
+            .all(|hint| !matches!(hint.card, Card::Power | Card::Storage | Card::Fans))
+    );
+
+    let enabled = Settings {
+        show_unavailable: true,
+        ..app.settings
+    };
+    apply_settings_with(window.0, app, enabled, false, |_| Ok(()));
+    let shown_height = draw(dc.0, client, app, &mut hints);
+    assert!(shown_height > hidden_height);
+    for card in [Card::Power, Card::Storage, Card::Fans] {
+        assert!(hints.buttons.iter().any(|hint| hint.card == card));
+    }
+    hints.open = Some(Card::Power);
+    hints.focused = Some(Card::Power);
+    apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
+    assert_eq!(draw(dc.0, client, app, &mut hints), hidden_height);
+    assert_eq!((hints.open, hints.focused, hints.popup), (None, None, None));
+}
+
+#[test]
+fn missing_sensor_rows_and_groups_do_not_leave_layout_gaps() {
+    let mut app = dashboard();
+    app.rebuild_resources();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 460,
+        bottom: 560,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    let empty_height = draw(dc.0, client, &app, &mut hints);
+    app.snapshot.fans.push(Fan {
+        label: "Unavailable fan".into(),
+        rpm: None,
+    });
+    app.snapshot.temperatures.push(Temperature {
+        id: "missing".into(),
+        label: "Unavailable zone".into(),
+        group: Group::Npu,
+        celsius: None,
+    });
+    assert_eq!(draw(dc.0, client, &app, &mut hints), empty_height);
+    app.snapshot.fans.push(Fan {
+        label: "Stopped fan".into(),
+        rpm: Some(0),
+    });
+    app.snapshot.temperatures.push(Temperature {
+        id: "available".into(),
+        label: "Available zone".into(),
+        group: Group::Cpu,
+        celsius: Some(0.0),
+    });
+    let mixed_height = draw(dc.0, client, &app, &mut hints);
+    assert!(mixed_height > empty_height);
+    app.snapshot.fans.remove(0);
+    app.snapshot.temperatures.remove(0);
+    assert_eq!(draw(dc.0, client, &app, &mut hints), mixed_height);
+    app.settings.show_unavailable = true;
+    let available_height = draw(dc.0, client, &app, &mut hints);
+    app.snapshot.fans.push(Fan {
+        label: "Unavailable fan".into(),
+        rpm: None,
+    });
+    app.snapshot.temperatures.push(Temperature {
+        id: "missing".into(),
+        label: "Unavailable zone".into(),
+        group: Group::Npu,
+        celsius: None,
+    });
+    assert!(draw(dc.0, client, &app, &mut hints) > available_height);
+}
+
+// Positive tests
+#[test]
 fn display_configuration_changes_refresh_the_dashboard_rows() {
     let mut app = dashboard();
     let inventory = DisplayInventory::available(vec![Display {
@@ -153,6 +293,7 @@ fn measure_synthetic_dashboard_repaints() {
 #[test]
 fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
     let mut app = dashboard();
+    app.settings.show_unavailable = true;
     app.dark = true;
     app.info.device.placeholder = true;
     app.info.hardware.board.model = Some("Fixture board".into());
@@ -251,6 +392,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
 #[test]
 fn dashboard_dismisses_unavailable_hints_without_losing_content() {
     let mut app = dashboard();
+    app.settings.show_unavailable = true;
     let dc = Canvas::new();
     let client = RECT {
         right: 460,

@@ -15,6 +15,11 @@
 
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
 
+Unavailable-value filtering follows CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` in the private best-practices collection at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. The local adaptation keeps cached rows intact and filters only window presentation in `src/ui/view.rs` and `src/ui/window.rs`.
+Deterministic tests in `src/ui/tests/view.rs`, `window.rs`, `menu.rs`, `settings_store.rs` and `handoff.rs` cover missing/mixed readings, empty cards, toggling, reset and restart preservation.
+Registry tests use isolated keys; window tests draw synthetic data into a memory DC. No live hardware, UAC, network requests or reference assets are needed or copied for this behavior.
+
 The battery reader follows CODE-001 from `docs/guides/style-and-coding.md` in the private best-practices collection at commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: `src/lib/battery.rs` confines Windows I/O, while `src/lib/tests/battery.rs` uses synthetic responses.
 This adapts the guidance to the existing `windows-sys` boundary; no reference asset was copied.
