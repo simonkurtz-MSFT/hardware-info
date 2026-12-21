@@ -82,7 +82,7 @@ function validateInputs(version, manifest, lock, changelog) {
   if (!hasEntry) {
     throw new Error('Version-specific changelog notes must contain a change category and entry');
   }
-  return `# Hardware Info ${version}\n\n${body}\n`;
+  return `${body}\n`;
 }
 
 function assetNames(version) {
