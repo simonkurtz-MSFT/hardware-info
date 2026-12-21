@@ -67,10 +67,15 @@ executables.
 
 The assets are `hardware-info-<version>-windows-x64.zip`,
 `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive
-contains `hardware-info.exe`, `hardware-info-cli.exe`, `LICENSE`, `README.md`,
+contains `Hardware Info.exe`, `hardware-info-cli.exe`, `LICENSE`, `README.md`,
 `docs/privacy.md`, and `docs/sensors.md`. Verify the downloaded archives against
 the checksums before use. The release notes are copied from the version's
 reviewed changelog section.
+
+The window executable has an embedded thermometer icon. Explorer shows its
+`.exe` extension when file-name extensions are enabled; a desktop shortcut can
+be named `Hardware Info` regardless of that setting. Cargo source builds retain
+the `hardware-info.exe` filename.
 
 The publishing job verifies the tag and checksums, creates a draft, uploads and
 downloads the assets for byte verification, and publishes only after all gates

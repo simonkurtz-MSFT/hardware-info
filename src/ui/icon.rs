@@ -1,7 +1,6 @@
 //! The program's icon: a white thermometer on a rounded blue square, drawn
-//! from shapes at whatever size is asked for. Nothing is stored or loaded, so
-//! it stays crisp on every display scale and adds nothing to the executable
-//! but this code.
+//! from shapes at whatever size is asked for. The same renderer supplies the
+//! build-time icon resource shown by Explorer.
 //!
 //! Pure logic: `gdi::icon_from_pixels` turns the pixels into a Windows icon.
 

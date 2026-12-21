@@ -1,6 +1,15 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class ReleaseIconInspection {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconExW(string file, int index, IntPtr large, IntPtr small, uint count);
+}
+'@
+
 $version = $env:RELEASE_VERSION
 $targetDirectory = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $output = Join-Path $env:RUNNER_TEMP 'release-bundle\release-assets'
@@ -14,19 +23,20 @@ foreach ($arch in @(
     $build = Join-Path $targetDirectory "$($arch.Target)\release"
     $stage = Join-Path $env:RUNNER_TEMP "package-$($arch.Name)"
     New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force | Out-Null
-    Copy-Item (Join-Path $build 'hardware-info.exe'), (Join-Path $build 'hardware-info-cli.exe'), LICENSE, README.md $stage
+    Copy-Item (Join-Path $build 'hardware-info.exe') (Join-Path $stage 'Hardware Info.exe')
+    Copy-Item (Join-Path $build 'hardware-info-cli.exe'), LICENSE, README.md $stage
     Copy-Item docs\privacy.md, docs\sensors.md (Join-Path $stage 'docs')
     $archive = Join-Path $output "hardware-info-$version-windows-$($arch.Name).zip"
     Compress-Archive -Path "$stage\*" -DestinationPath $archive
 
     $unpacked = Join-Path $env:RUNNER_TEMP "smoke-$($arch.Name)"
     Expand-Archive -Path $archive -DestinationPath $unpacked
-    foreach ($file in @('hardware-info.exe', 'hardware-info-cli.exe', 'LICENSE', 'README.md', 'docs\privacy.md', 'docs\sensors.md')) {
+    foreach ($file in @('Hardware Info.exe', 'hardware-info-cli.exe', 'LICENSE', 'README.md', 'docs\privacy.md', 'docs\sensors.md')) {
         if (-not (Test-Path -LiteralPath (Join-Path $unpacked $file) -PathType Leaf)) {
             throw "Package is missing $file"
         }
     }
-    foreach ($exe in @('hardware-info.exe', 'hardware-info-cli.exe')) {
+    foreach ($exe in @('Hardware Info.exe', 'hardware-info-cli.exe')) {
         $stream = [System.IO.File]::OpenRead((Join-Path $unpacked $exe))
         try {
             $reader = [System.IO.BinaryReader]::new($stream)
@@ -41,11 +51,14 @@ foreach ($arch in @(
             $stream.Dispose()
         }
         $info = (Get-Item (Join-Path $unpacked $exe)).VersionInfo
-        $description = if ($exe -eq 'hardware-info.exe') { 'Hardware Info' } else { 'Hardware Info CLI' }
+        $description = if ($exe -eq 'Hardware Info.exe') { 'Hardware Info' } else { 'Hardware Info CLI' }
         if ($info.FileVersion -cne $version -or $info.ProductVersion -cne $version -or
             $info.ProductName -cne 'Hardware Info' -or $info.FileDescription -cne $description) {
             throw "Executable version metadata does not match the tag: $exe"
         }
+    }
+    if ([ReleaseIconInspection]::ExtractIconExW((Join-Path $unpacked 'Hardware Info.exe'), -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+        throw 'Packaged window executable is missing its icon resource'
     }
     if ($arch.Name -eq 'x64') {
         $help = & (Join-Path $unpacked 'hardware-info-cli.exe') --help
