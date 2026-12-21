@@ -190,4 +190,5 @@ fn an_unusable_profile_token_never_falls_back_to_the_current_hive() {
         panic!("an unusable profile token must prevent registry access")
     });
     assert!(Result::<(), _>::is_err(&result));
+    assert!(load_number_format(file.as_raw_handle() as usize).is_err());
 }

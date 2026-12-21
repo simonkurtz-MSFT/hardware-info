@@ -106,7 +106,7 @@ impl DashboardIcons {
 
 impl Drop for DashboardIcons {
     fn drop(&mut self) {
-        for icon in self.cards.into_iter().chain([self.info]) {
+        for icon in self.cards.iter().copied().chain([self.info]) {
             if !icon.is_null() {
                 // SAFETY: each non-shared icon is owned by this cache and destroyed once.
                 unsafe { DestroyIcon(icon) };

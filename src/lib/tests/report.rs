@@ -4,6 +4,34 @@ use crate::hardware::{Board, Hardware, Processor};
 use crate::model::{Arch, Fan, Temperature};
 use crate::topology::CoreGroup;
 
+fn format_rpm(rpm: Option<u32>) -> String {
+    super::format_rpm(rpm, &NumberFormat::invariant())
+}
+
+fn system_rows(info: &SystemInfo) -> Vec<Row> {
+    super::system_rows(info, &NumberFormat::invariant())
+}
+
+fn detail_sections(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Section> {
+    super::detail_sections(info, snapshot, &NumberFormat::invariant())
+}
+
+fn processor_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+    super::processor_rows(info, snapshot, &NumberFormat::invariant())
+}
+
+fn memory_rows(info: &SystemInfo, snapshot: &Snapshot) -> Vec<Row> {
+    super::memory_rows(info, snapshot, &NumberFormat::invariant())
+}
+
+fn format_size_mb(mb: u32) -> String {
+    super::format_size_mb(mb, &NumberFormat::invariant())
+}
+
+fn format_cache_size(bytes: u32) -> String {
+    super::format_cache_size(bytes, &NumberFormat::invariant())
+}
+
 fn info() -> SystemInfo {
     SystemInfo {
         device: DeviceInfo::from_firmware(Some("Contoso"), Some("Laptop 7"), None),

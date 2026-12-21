@@ -108,6 +108,30 @@ fn windows_sys_features_exclude_network_apis() {
     }
 }
 
+// Regional formatting reads only separators and digit-grouping preferences;
+// it must not retrieve a locale name, user identity, or other profile data.
+#[test]
+fn regional_number_preferences_are_confined_to_three_fields() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        let code = code_only(&read(&file));
+        if is_file_named(&file, "win.rs") {
+            assert!(code.contains("use windows_sys::Win32::Globalization::{"));
+            assert_eq!(code.matches("GetLocaleInfoEx(").count(), 1);
+            assert!(code.contains("GetLocaleInfoEx(null(), kind,"));
+            assert!(code.contains("load_number_format(locale_string)"));
+            assert_eq!(code.matches("read(LOCALE_").count(), 3);
+            for kind in ["LOCALE_STHOUSAND", "LOCALE_SDECIMAL", "LOCALE_SGROUPING"] {
+                assert!(code.contains(&format!("read({kind})")));
+            }
+        } else {
+            assert!(!code.contains("Win32::Globalization"), "{}", file.display());
+            assert!(!code.contains("GetLocaleInfoEx("), "{}", file.display());
+        }
+    }
+}
+
 /// The source file that may start this program in either privilege mode.
 const ELEVATION_FILE: &str = "elevation.rs";
 const SHELL_EXECUTE: &str = "ShellExecute";
@@ -171,16 +195,32 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             .replace(",)", ")");
         let acpi = is_file_named(&file, "fan.rs");
         let hub = is_file_named(&file, "surface_fan.rs");
+        let battery = is_file_named(&file, "battery.rs");
         assert_eq!(compact.matches("CreateFileW(").count(), usize::from(acpi));
         assert_eq!(
             compact.matches("DeviceIoControl(").count(),
-            usize::from(acpi || hub)
+            usize::from(acpi || hub || battery)
         );
         if acpi {
             assert!(compact.contains(concat!(
                 "CreateFileW(path.as_ptr(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,",
                 "null(),OPEN_EXISTING,flags,null_mut())"
             )));
+        }
+        if battery {
+            assert!(compact.contains("crate::fan::open_read_only(path,0)"));
+            assert!(compact.contains("enumQuery{Tag,Information,Status,}"));
+            assert!(compact.contains(
+                "matchself{Self::Tag=>IOCTL_BATTERY_QUERY_TAG,Self::Information=>IOCTL_BATTERY_QUERY_INFORMATION,Self::Status=>IOCTL_BATTERY_QUERY_STATUS,}"
+            ));
+            assert!(
+                compact.contains(
+                    "DeviceIoControl(handle,kind.code(),input,input_len,output,output_len,"
+                )
+            );
+            assert!(compact.contains("InformationLevel:BatteryInformation"));
+            assert_eq!(compact.matches("query(control,Query::").count(), 3);
+            assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
         }
         if hub {
             assert!(compact.contains("open_read_only(path,FILE_FLAG_OVERLAPPED)"));

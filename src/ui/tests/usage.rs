@@ -1,5 +1,29 @@
 use super::*;
 
+fn format_cpu(value: Option<u32>) -> String {
+    super::format_cpu(value, &NumberFormat::invariant())
+}
+
+fn format_megabytes(value: u32) -> String {
+    super::format_megabytes(value, &NumberFormat::invariant())
+}
+
+fn format_memory(usage: &ProcessUsage) -> String {
+    super::format_memory(usage, &NumberFormat::invariant())
+}
+
+fn process_rows(usage: Option<&ProcessUsage>, elevated: Option<bool>) -> Vec<Row> {
+    super::process_rows(usage, elevated, &NumberFormat::invariant())
+}
+
+// Positive tests
+#[test]
+fn process_usage_uses_regional_grouping_and_decimal_separator() {
+    let de = NumberFormat::new(".", ",", "3;0").unwrap();
+    assert_eq!(super::format_megabytes(12_345, &de), "1.234,5 MB");
+    assert_eq!(super::format_cpu(Some(125), &de), "12,5%");
+}
+
 const SECOND: u64 = 10_000_000;
 
 fn values(rows: &[Row], label: &str) -> Vec<String> {
@@ -105,6 +129,11 @@ fn only_the_private_label_and_amount_are_accented_even_when_the_row_wraps() {
         ("123.4 MB", " / 76.6 MB", "/ 200.0 MB")
     );
     assert_eq!(memory_spans("n/a", |_| true), ("", "n/a", ""));
+    let custom = "1 / 234,5 MB / 0,0 MB / 1 / 234,5 MB";
+    assert_eq!(
+        memory_spans(custom, |_| true),
+        ("1 / 234,5 MB", " / 0,0 MB / 1 / 234,5 MB", "")
+    );
 }
 
 #[test]

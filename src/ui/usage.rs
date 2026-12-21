@@ -1,6 +1,7 @@
 //! Arithmetic and formatting for this program's own CPU and memory use. Pure
 //! functions; the Windows readers live in `process.rs`.
 
+use hardware_info::number_format::NumberFormat;
 use hardware_info::report::Row;
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
@@ -51,47 +52,53 @@ pub fn tenth_mb(bytes: u64) -> u32 {
 }
 
 /// Formats tenths of a unit with one decimal place.
-fn one_decimal(tenths: u32) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
+fn one_decimal(tenths: u32, numbers: &NumberFormat) -> String {
+    numbers.fixed(f64::from(tenths) / 10.0, 1)
 }
 
 /// `0.3%`, or `measuring` until a reading exists.
-pub fn format_cpu(tenths: Option<u32>) -> String {
+pub fn format_cpu(tenths: Option<u32>, numbers: &NumberFormat) -> String {
     match tenths {
-        Some(value) => format!("{}%", one_decimal(value)),
+        Some(value) => format!("{}%", one_decimal(value, numbers)),
         None => "measuring".to_string(),
     }
 }
 
 /// `20.1 MB`.
-pub fn format_megabytes(tenths: u32) -> String {
-    format!("{} MB", one_decimal(tenths))
+pub fn format_megabytes(tenths: u32, numbers: &NumberFormat) -> String {
+    format!("{} MB", one_decimal(tenths, numbers))
 }
 
 /// Label of the single row that shows private, shared and total memory.
 pub const MEMORY_LABEL: &str = "Private / Shared / Total";
 
 /// `5.4 MB / 15.2 MB / 20.6 MB`: private, shared and total, in that order.
-pub fn format_memory(usage: &ProcessUsage) -> String {
+pub fn format_memory(usage: &ProcessUsage, numbers: &NumberFormat) -> String {
     format!(
         "{} / {} / {}",
-        format_megabytes(usage.private_tenth_mb),
-        format_megabytes(usage.shared_tenth_mb()),
-        format_megabytes(usage.total_tenth_mb)
+        format_megabytes(usage.private_tenth_mb, numbers),
+        format_megabytes(usage.shared_tenth_mb(), numbers),
+        format_megabytes(usage.total_tenth_mb, numbers)
     )
 }
 
 /// Separate the private field from the rest of the first line and any wrapped
 /// text. Keep the slash with the neutral text, not the highlighted field.
 pub fn memory_spans(text: &str, fits: impl Fn(&str) -> bool) -> (&str, &str, &str) {
-    let Some(split) = text.find(" / ") else {
+    let delimiter = if text == MEMORY_LABEL {
+        " / "
+    } else {
+        " MB / "
+    };
+    let offset = if text == MEMORY_LABEL { 0 } else { 3 };
+    let Some(split) = text.find(delimiter).map(|index| index + offset) else {
         return ("", text, "");
     };
     if fits(text) {
         return (&text[..split], &text[split..], "");
     }
     // Move the whole total to the next line rather than stranding its unit.
-    let mut end = text.rfind(" / ").unwrap_or(split);
+    let mut end = text.rfind(delimiter).map_or(split, |index| index + offset);
     while end > split && !fits(&text[..end]) {
         end = text[..end].rfind(' ').unwrap_or(split);
     }
@@ -107,7 +114,11 @@ pub const MEMORY_NOTE: &str = "Private is RAM used only by this app, like Task M
 ///
 /// `elevated` is whether the process is running as Administrator, or `None`
 /// when Windows would not say.
-pub fn process_rows(usage: Option<&ProcessUsage>, elevated: Option<bool>) -> Vec<Row> {
+pub fn process_rows(
+    usage: Option<&ProcessUsage>,
+    elevated: Option<bool>,
+    numbers: &NumberFormat,
+) -> Vec<Row> {
     let privileges = match elevated {
         Some(true) => Row::found("Privileges", "Administrator"),
         Some(false) => Row::found("Privileges", "Standard user"),
@@ -116,8 +127,8 @@ pub fn process_rows(usage: Option<&ProcessUsage>, elevated: Option<bool>) -> Vec
     let mut rows = vec![privileges];
     rows.extend(match usage {
         Some(usage) => [
-            Row::found("CPU", format_cpu(usage.cpu_tenths)),
-            Row::found(MEMORY_LABEL, format_memory(usage)),
+            Row::found("CPU", format_cpu(usage.cpu_tenths, numbers)),
+            Row::found(MEMORY_LABEL, format_memory(usage, numbers)),
         ],
         None => [
             Row::missing("CPU", "n/a"),

@@ -2,23 +2,30 @@
 //! I/O.
 
 use hardware_info::model::{Snapshot, SystemInfo};
+use hardware_info::number_format::NumberFormat;
 use hardware_info::report::{
-    detail_sections, fan_explanation, format_rpm, group_explanation, system_rows, visible_groups,
+    battery_rows, detail_sections, fan_explanation, format_rpm, group_explanation, system_rows,
+    visible_groups,
 };
 
 /// Formats a Celsius reading, or `n/a` when there is no valid reading.
-fn format_celsius(celsius: Option<f64>) -> String {
+fn format_celsius(celsius: Option<f64>, numbers: &NumberFormat) -> String {
     match celsius {
-        Some(value) => format!("{value:.1} \u{b0}C"),
+        Some(value) => format!("{} \u{b0}C", numbers.fixed(value, 1)),
         None => "n/a".to_string(),
     }
 }
 
 /// Multi-line human-readable report.
-pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> String {
+pub fn render_text(
+    info: &SystemInfo,
+    snapshot: &Snapshot,
+    version: &str,
+    numbers: &NumberFormat,
+) -> String {
     let mut out = String::new();
     out.push_str(&format!("Hardware Info {version}\n"));
-    for row in system_rows(info) {
+    for row in system_rows(info, numbers) {
         if row.label.is_empty() {
             out.push_str(&format!("{:<15}{}\n", "", row.value));
         } else {
@@ -42,7 +49,7 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
                 out.push_str(&format!(
                     "    {:<width$}  {:>9}\n",
                     temperature.label,
-                    format_celsius(temperature.celsius),
+                    format_celsius(temperature.celsius, numbers),
                 ));
             }
         }
@@ -50,7 +57,7 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
     if let Some(hottest) = snapshot.hottest() {
         out.push_str(&format!(
             "  Hottest: {} ({})\n",
-            format_celsius(hottest.celsius),
+            format_celsius(hottest.celsius, numbers),
             hottest.label
         ));
     }
@@ -60,13 +67,27 @@ pub fn render_text(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
 
     out.push_str("\nFans\n");
     for fan in &snapshot.fans {
-        out.push_str(&format!("  {}  {}\n", fan.label, format_rpm(fan.rpm)));
+        out.push_str(&format!(
+            "  {}  {}\n",
+            fan.label,
+            format_rpm(fan.rpm, numbers)
+        ));
     }
     if let Some(message) = fan_explanation(snapshot) {
         out.push_str(&format!("  {message}\n"));
     }
 
-    for section in detail_sections(info, snapshot) {
+    out.push_str("\nPower & Battery\n");
+    for row in battery_rows(snapshot, numbers) {
+        let label = if row.label.is_empty() {
+            String::new()
+        } else {
+            format!("{}:", row.label)
+        };
+        out.push_str(&format!("  {:<22}{}\n", label, row.value));
+    }
+
+    for section in detail_sections(info, snapshot, numbers) {
         out.push_str(&format!("\n{}\n", section.heading));
         let width = section
             .rows
@@ -129,6 +150,10 @@ fn json_list(values: &[String]) -> String {
 }
 
 fn json_u32(value: Option<u32>) -> String {
+    value.map_or_else(|| "null".to_string(), |v| v.to_string())
+}
+
+fn json_i32(value: Option<i32>) -> String {
     value.map_or_else(|| "null".to_string(), |v| v.to_string())
 }
 
@@ -273,9 +298,29 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .chain(snapshot.fan_note)
         .map(json_string)
         .collect();
+    let batteries: Vec<String> = snapshot
+        .batteries
+        .iter()
+        .map(|battery| {
+            format!(
+                "{{\"label\":{},\"chargePercent\":{},\"remainingMwh\":{},\"designMwh\":{},\"fullMwh\":{},\"cycleCount\":{},\"retentionPercent\":{},\"powerState\":{},\"rateMw\":{},\"temperatureTenthKelvin\":{},\"estimatedMinutes\":{}}}",
+                json_string(&battery.label),
+                json_u32(battery.charge_percent),
+                json_u32(battery.remaining_mwh),
+                json_u32(battery.design_mwh),
+                json_u32(battery.full_mwh),
+                json_u32(battery.cycle_count),
+                json_u32(battery.retention_percent),
+                json_string(battery.power_state.name()),
+                json_i32(battery.rate_mw),
+                json_u32(battery.temperature_tenth_kelvin),
+                json_u32(battery.estimated_minutes),
+            )
+        })
+        .collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -294,6 +339,9 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         json_mainboard(info),
         temperatures.join(","),
         fans.join(","),
+        batteries.join(","),
+        json_string(snapshot.battery_availability.key()),
+        json_u32(snapshot.charger_watts),
         warnings.join(","),
     )
 }

@@ -15,6 +15,13 @@
 
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
 
+The battery reader follows CODE-001 from `docs/guides/style-and-coding.md` in the private best-practices collection at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: `src/lib/battery.rs` confines Windows I/O, while `src/lib/tests/battery.rs` uses synthetic responses.
+This adapts the guidance to the existing `windows-sys` boundary; no reference asset was copied.
+Battery detail labels are prepared in `src/lib/report.rs` and aligned by `src/ui/window.rs`; `src/ui/tests/view.rs` covers available and missing values.
+For regional number formatting, CODE-001's separation of pure logic and platform calls maps `docs/guides/style-and-coding.md` at the same commit to
+`src/lib/number_format.rs` and `src/lib/win.rs`. The UI uses the existing interactive-profile scope in `src/ui/settings_store.rs`; deterministic tests use synthetic regional settings.
+
 Rust unit-test files are included by their parent source module with `#[cfg(test)]` and `#[path = "tests/<module>.rs"]`. This keeps tests out of production builds while preserving access to private
 implementation. They are not standalone Cargo integration-test targets. Rust integration tests remain under the Cargo-discovered `tests/` directory. The privacy source checks scan production Rust
 files and intentionally skip the `tests/` subdirectories under `src/`.

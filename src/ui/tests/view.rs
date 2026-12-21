@@ -1,6 +1,14 @@
 use super::*;
 use hardware_info::device::DeviceInfo;
-use hardware_info::model::{Arch, Temperature};
+use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
+
+fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
+    DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
+}
+
+fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
+    super::format_temperature(celsius, unit, &NumberFormat::invariant())
+}
 
 fn fixture_system() -> SystemInfo {
     SystemInfo {
@@ -32,7 +40,7 @@ fn dashboard_rows_refresh_live_values_and_temperature_units() {
         }],
         ..Snapshot::default()
     };
-    let mut rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(rows.cpu.iter().any(|row| row.value == "2400 MHz"));
     assert!(rows.graphics.iter().any(|row| row.value.contains("20.0")));
 
@@ -40,6 +48,125 @@ fn dashboard_rows_refresh_live_values_and_temperature_units() {
     rows.update_live(&info, &snapshot, TemperatureUnit::Fahrenheit);
     assert!(rows.cpu.iter().any(|row| row.value == "2800 MHz"));
     assert!(rows.graphics.iter().any(|row| row.value.contains("68.0")));
+}
+
+#[test]
+fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
+    let info = fixture_system();
+    let mut snapshot = Snapshot::default();
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "Battery information unavailable")
+    );
+    snapshot.battery_availability = BatteryAvailability::Available;
+    snapshot.batteries.push(Battery {
+        label: "Battery 1".into(),
+        charge_percent: Some(50),
+        remaining_mwh: Some(20_000),
+        design_mwh: Some(50_000),
+        full_mwh: Some(40_000),
+        cycle_count: Some(10),
+        retention_percent: Some(80),
+        power_state: BatteryPowerState::Charging,
+        rate_mw: Some(10_000),
+        temperature_tenth_kelvin: None,
+        estimated_minutes: Some(120),
+    });
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(rows.power.iter().any(|row| row.value == "50% charge"));
+    for (label, value) in [
+        ("Design", "50000 mWh"),
+        ("Full charge", "40000 mWh"),
+        ("Cycles", "10"),
+    ] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == value && !row.missing)
+        );
+    }
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "10.00 W battery rate")
+    );
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "Estimated: 120 min to full")
+    );
+    snapshot.batteries[0].charge_percent = Some(51);
+    snapshot.batteries[0].design_mwh = None;
+    snapshot.batteries[0].full_mwh = None;
+    snapshot.batteries[0].cycle_count = None;
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(rows.power.iter().any(|row| row.value == "51% charge"));
+    for label in ["Design", "Full charge", "Cycles"] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == "unavailable" && row.missing)
+        );
+    }
+    let mut second = snapshot.batteries[0].clone();
+    second.label = "Battery 2".into();
+    second.charge_percent = Some(25);
+    snapshot.batteries.push(second);
+    snapshot.battery_availability = BatteryAvailability::Partial;
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(rows.power.iter().any(|row| row.value == "Battery 1"));
+    assert!(rows.power.iter().any(|row| row.value == "Battery 2"));
+    assert!(rows.power.iter().any(|row| row.value == "25% charge"));
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "Some battery information is unavailable")
+    );
+}
+
+#[test]
+fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
+    let info = fixture_system();
+    let snapshot = Snapshot {
+        cpu_mhz: Some(2400),
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: Some(20_000),
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(1200),
+            retention_percent: Some(80),
+            power_state: BatteryPowerState::Discharging,
+            rate_mw: Some(-1470),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(1200),
+        }],
+        ..Snapshot::default()
+    };
+    let de = NumberFormat::new(".", ",", "3;0").unwrap();
+    let rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius, de);
+    for (label, value) in [
+        ("Design", "50.000 mWh"),
+        ("Full charge", "40.000 mWh"),
+        ("Cycles", "1.200"),
+        ("", "-1,47 W battery rate"),
+        ("", "Estimated: 1.200 min remaining"),
+    ] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == value)
+        );
+    }
+    assert!(rows.cpu.iter().any(|row| row.value == "2.400 MHz"));
+    assert_eq!(
+        super::format_temperature(Some(54.7), TemperatureUnit::Celsius, &rows.numbers),
+        "54,7 \u{b0}C"
+    );
 }
 
 // Negative tests: a missing adapter must not acquire a temperature card row.
@@ -55,9 +182,28 @@ fn dashboard_rows_do_not_attribute_readings_to_missing_adapters() {
         }],
         ..Snapshot::default()
     };
-    let rows = DashboardRows::new(&info, &snapshot, TemperatureUnit::Celsius);
+    let rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
     assert!(!rows.graphics.iter().any(|row| row.value.contains("20.0")));
     assert!(!rows.cpu.iter().any(|row| row.label == "Current clock"));
+}
+
+#[test]
+fn dashboard_distinguishes_unavailable_inventory_from_confirmed_empty() {
+    let info = fixture_system();
+    let mut snapshot = Snapshot::default();
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "Battery information unavailable")
+    );
+    snapshot.battery_availability = BatteryAvailability::NoBattery;
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.value == "No battery detected")
+    );
 }
 
 // Positive tests

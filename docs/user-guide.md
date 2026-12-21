@@ -2,13 +2,20 @@
 
 ## Window
 
-The window displays a System card, optional Mainboard and BIOS details, Fans, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+The window displays a System card, optional Mainboard and BIOS details, Power & Battery, Fans, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+
+Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
+Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
+Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
 
 The window opens while its first sensor sample is collected in the background. Fans and Temperatures show a collecting message until the sample arrives. Additional readings can require scrolling after
 the initial window sizing.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
+
+Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid
+number preferences, the window reports the error and displays ungrouped numbers with a decimal point.
 
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
@@ -25,6 +32,8 @@ cargo run --release --locked --bin hardware-info-cli
 ```
 
 Add `--json` for a single-line JSON document or `--help` for usage. The release executables are self-contained and can be copied outside the repository.
+Terminal text follows the current user's Windows regional number settings; JSON numbers remain locale-independent. If settings cannot be read, text mode warns on standard error and uses ungrouped
+numbers with a decimal point.
 
 The CLI prints the same supported sensor and system data as the window except for the process meter. It does not request elevation automatically; run an elevated terminal if an existing sensor source
 requires it.
