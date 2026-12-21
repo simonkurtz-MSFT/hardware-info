@@ -18,6 +18,8 @@ fn saved_settings_load_back() {
         theme: Theme::Dark,
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: false,
+        include_prereleases: false,
     };
     assert!(save_to(&key, &settings));
     assert_eq!(load_from(&key), settings);
@@ -133,6 +135,8 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         theme: Theme::Dark,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::SystemTray,
+        check_for_updates: false,
+        include_prereleases: false,
     };
     assert!(save_to(&key, &original));
     for (elevated, mode) in [(false, RunAs::StandardUser), (true, RunAs::Administrator)] {

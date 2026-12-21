@@ -57,6 +57,11 @@ fn dashboard() -> App {
         bar_hot: None,
         tray_icon: null_mut(),
         taskbar_created: 0,
+        release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
+        release_check_pending: false,
+        release_last_checked: None,
+        release_tag: None,
+        release_log: Vec::new(),
     }
 }
 

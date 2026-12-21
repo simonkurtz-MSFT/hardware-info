@@ -26,16 +26,22 @@ one file and pins its destination, arguments and command activation path.
 No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already
 used by elevation and the tray. The source repository address stays plain text.
 
-## Approved exception for a future version
+## Approved release-check exception
 
-**Not implemented in the current build.** The [repository instructions](../.github/copilot-instructions.md#github-release-check-and-links)
-permit a window setting to check GitHub releases at startup. It must be off
-by default and after reset. Only an explicit opt-in permits one anonymous
-HTTPS request at startup to this repository's releases API. The CLI stays
-offline. GitHub can see the public IP address, request time and HTTP headers.
-The app must not send readings, hardware details, identifiers, credentials or
-the installed version. It compares versions locally and may notify you of a
-newer release, never download or install it. Only the preference may be saved.
+The window may be opted in to one anonymous HTTPS request at startup, and users
+may also check manually from About. The check is off by default and after reset.
+It sends a fixed, version-free User-Agent to
+`https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases` with no
+body, query parameters, credentials or cookies and forbids redirects. It has
+bounded time and response size. The CLI stays offline. GitHub necessarily
+receives the public IP address, request time and normal HTTP metadata.
+
+The app sends no readings, hardware details, identifiers, credentials or
+installed version. It compares stable release tags locally and may show a newer
+stable or opt-in prerelease tag and a validated release-page link. Stable releases
+are selected by default; prereleases require the separate opt-in. It never downloads or installs a
+release. Only the opt-in preference is saved; check results and logs remain in
+memory and disappear when the window closes.
 
 Separately, you may choose to open the source repository or a release page in
 your default browser. Opening a link does not enable checks. The browser makes
@@ -45,9 +51,10 @@ its own request and may use its normal cookies or signed-in GitHub session.
 
 The current build provides the following guarantees:
 
-- **No network access.** No sockets, HTTP, DNS, update checks, telemetry, crash
-  reporting, accounts or licensing. The program does not even link a networking
-  library.
+- **No sensor data leaves the computer.** The opt-in release check sends only an
+  anonymous fixed-host, fixed-path HTTPS request; it never sends readings,
+  hardware details or the installed version. Telemetry, crash reporting,
+  accounts and licensing remain disabled.
 - **No code loading; narrow launch exceptions.** It never loads libraries at
   run time. The window may start **itself** through the UAC prompt or with the
   interactive shell's standard-user token when switching Run as modes (see

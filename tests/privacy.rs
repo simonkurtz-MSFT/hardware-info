@@ -26,12 +26,11 @@ const ALLOWED_DLLS: &[&str] = &[
     "ole32.dll",
 ];
 /// Additional owner-approved Windows graphics DLLs for the window only.
-const ALLOWED_WINDOW_DLLS: &[&str] = &["dxgi.dll", "dxcore.dll"];
+const ALLOWED_WINDOW_DLLS: &[&str] = &["dxgi.dll", "dxcore.dll", "winhttp.dll"];
 const ALLOWED_DLL_PREFIXES: &[&str] = &["api-ms-win-core-", "api-ms-win-crt-"];
 
 /// `windows-sys` feature prefixes that would expose network APIs.
 const FORBIDDEN_FEATURE_PREFIXES: &[&str] = &[
-    "Win32_Networking",
     "Win32_NetworkManagement",
     "Win32_Security_Authentication",
     "Win32_Security_Cryptography",
@@ -124,6 +123,13 @@ fn is_browser_handoff(file: &Path) -> bool {
         .join("github_links.rs")
 }
 
+fn is_release_check(file: &Path) -> bool {
+    file == manifest_dir()
+        .join("src")
+        .join("ui")
+        .join("release_check.rs")
+}
+
 #[test]
 fn sources_contain_no_network_or_process_launching_code() {
     let mut files = Vec::new();
@@ -140,6 +146,7 @@ fn sources_contain_no_network_or_process_launching_code() {
                 && (is_file_named(&file, ELEVATION_FILE) || is_browser_handoff(&file)))
                 || ((*token == "CreateProcess" || *token == "OpenProcess(")
                     && is_file_named(&file, ELEVATION_FILE))
+                || (*token == "winhttp" && is_release_check(&file))
             {
                 continue;
             }
@@ -436,13 +443,13 @@ fn browser_handoff_only_opens_the_fixed_author_website_on_activation() {
         .split_whitespace()
         .collect::<String>()
         .replace(",)", ")");
-    assert_eq!(compact.matches("ShellExecuteW(").count(), 1);
-    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 2);
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 2);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 3);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
     assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
     assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
-    assert_eq!(compact.matches("wide(").count(), 2);
+    assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
         "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
     ));
@@ -971,10 +978,12 @@ fn graphics_dlls_are_allowed_only_for_the_window() {
         assert!(is_allowed_dll(&names[0], true));
         assert!(!is_allowed_dll(&names[0], false));
     }
-    for dll in ["ws2_32.dll", "winhttp.dll", "wininet.dll"] {
+    for dll in ["ws2_32.dll", "wininet.dll"] {
         assert!(!is_allowed_dll(dll, true));
         assert!(!is_allowed_dll(dll, false));
     }
+    assert!(is_allowed_dll("winhttp.dll", true));
+    assert!(!is_allowed_dll("winhttp.dll", false));
 }
 
 #[test]

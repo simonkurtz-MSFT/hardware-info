@@ -11,8 +11,12 @@ const ID_UNIT: u32 = 1200;
 const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
+const ID_UPDATE_CHECK: u32 = 1600;
+const ID_PRERELEASE_CHECK: u32 = 1610;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
+pub const ID_CHECK_RELEASE: u32 = 2001;
+pub const ID_OPEN_RELEASE: u32 = 2002;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
@@ -75,12 +79,14 @@ impl BarMenu {
 }
 
 /// One row of the drop-down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// The name of the program, larger than other text.
     Title(&'static str),
     /// A plain line of text that cannot be chosen.
     Text(&'static str),
+    /// A plain line of text built for the current window state.
+    TextOwned(String),
     /// Names the group of choices or facts below it.
     Heading(&'static str),
     Separator,
@@ -100,7 +106,11 @@ impl Entry {
     pub fn id(&self) -> Option<u32> {
         match self {
             Self::Choice { id, .. } | Self::Command { id, .. } => Some(*id),
-            Self::Title(_) | Self::Text(_) | Self::Heading(_) | Self::Separator => None,
+            Self::Title(_)
+            | Self::Text(_)
+            | Self::TextOwned(_)
+            | Self::Heading(_)
+            | Self::Separator => None,
         }
     }
 
@@ -112,7 +122,7 @@ impl Entry {
     fn height(&self) -> i32 {
         match self {
             Self::Title(_) => 40,
-            Self::Text(_) => 26,
+            Self::Text(_) | Self::TextOwned(_) => 26,
             Self::Heading(_) => 30,
             Self::Separator => 11,
             Self::Choice { .. } | Self::Command { .. } => 34,
@@ -127,6 +137,13 @@ pub fn about_entries() -> Vec<Entry> {
     vec![
         Entry::Title("Hardware Info"),
         Entry::Text(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+        Entry::Separator,
+        Entry::Heading("Releases"),
+        Entry::Command {
+            id: ID_CHECK_RELEASE,
+            label: "Check for a newer release",
+        },
+        Entry::Text("Automatic startup checks are opt-in."),
         Entry::Separator,
         Entry::Heading("Developer"),
         Entry::Text(env!("CARGO_PKG_AUTHORS")),
@@ -144,6 +161,60 @@ pub fn about_entries() -> Vec<Entry> {
         Entry::Text("Hardware readings stay on this computer."),
         Entry::Text("Only selecting the website opens a browser."),
     ]
+}
+
+pub fn about_entries_with_status(
+    status: &crate::release_check::ReleaseStatus,
+    last_checked: Option<&str>,
+    log: &[String],
+) -> Vec<Entry> {
+    let mut entries = about_entries();
+    let status_text = match status {
+        crate::release_check::ReleaseStatus::NeverChecked => "Release status: not checked yet.",
+        crate::release_check::ReleaseStatus::Checking => "Release status: checking...",
+        crate::release_check::ReleaseStatus::UpToDate => "Release status: up to date.",
+        crate::release_check::ReleaseStatus::Failed(error) => {
+            entries.push(Entry::TextOwned(format!("Release status: {error}")));
+            entries.push(Entry::Text("GitHub request metadata may be visible."));
+            entries.extend(
+                log.iter()
+                    .rev()
+                    .take(5)
+                    .map(|line| Entry::TextOwned(format!("Log: {line}"))),
+            );
+            return entries;
+        }
+        crate::release_check::ReleaseStatus::Newer { tag, published_at } => {
+            entries.push(Entry::TextOwned(format!("Newer release available: {tag}")));
+            if let Some(date) = published_at {
+                entries.push(Entry::TextOwned(format!("Release updated: {date}")));
+            }
+            entries.push(Entry::Command {
+                id: ID_OPEN_RELEASE,
+                label: "Open release page",
+            });
+            entries.push(Entry::Text("GitHub request metadata may be visible."));
+            entries.extend(
+                log.iter()
+                    .rev()
+                    .take(5)
+                    .map(|line| Entry::TextOwned(format!("Log: {line}"))),
+            );
+            return entries;
+        }
+    };
+    entries.push(Entry::TextOwned(status_text.to_string()));
+    if let Some(checked) = last_checked {
+        entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
+    }
+    entries.push(Entry::Text("GitHub request metadata may be visible."));
+    entries.extend(
+        log.iter()
+            .rev()
+            .take(5)
+            .map(|line| Entry::TextOwned(format!("Log: {line}"))),
+    );
+    entries
 }
 
 /// The drop-down for `settings`: each group of choices under its heading, with
@@ -194,6 +265,28 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
                 checked: *v == settings.minimize_to,
             }),
     );
+    entries.push(Entry::Heading("Automatic release checks"));
+    entries.push(Entry::Choice {
+        id: ID_UPDATE_CHECK,
+        label: "Off",
+        checked: !settings.check_for_updates,
+    });
+    entries.push(Entry::Choice {
+        id: ID_UPDATE_CHECK + 1,
+        label: "On",
+        checked: settings.check_for_updates,
+    });
+    entries.push(Entry::Heading("Prerelease releases"));
+    entries.push(Entry::Choice {
+        id: ID_PRERELEASE_CHECK,
+        label: "Stable releases only",
+        checked: !settings.include_prereleases,
+    });
+    entries.push(Entry::Choice {
+        id: ID_PRERELEASE_CHECK + 1,
+        label: "Include prereleases",
+        checked: settings.include_prereleases,
+    });
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -240,6 +333,30 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if let Some(i) = index(ID_MINIMIZE, MinimizeTo::ALL.len()) {
         return Some(Settings {
             minimize_to: MinimizeTo::ALL[i],
+            ..current
+        });
+    }
+    if id == ID_UPDATE_CHECK {
+        return Some(Settings {
+            check_for_updates: false,
+            ..current
+        });
+    }
+    if id == ID_UPDATE_CHECK + 1 {
+        return Some(Settings {
+            check_for_updates: true,
+            ..current
+        });
+    }
+    if id == ID_PRERELEASE_CHECK {
+        return Some(Settings {
+            include_prereleases: false,
+            ..current
+        });
+    }
+    if id == ID_PRERELEASE_CHECK + 1 {
+        return Some(Settings {
+            include_prereleases: true,
             ..current
         });
     }

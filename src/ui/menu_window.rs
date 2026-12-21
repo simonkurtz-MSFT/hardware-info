@@ -657,6 +657,10 @@ fn draw(dc: HDC, client: &RECT, menu: &Menu, objects: &Objects) {
                 let mut rect = label_rect(s(16));
                 draw_text(dc, objects.body, colors.text, text, &mut rect, line);
             }
+            Entry::TextOwned(text) => {
+                let mut rect = label_rect(s(16));
+                draw_text(dc, objects.body, colors.text, text, &mut rect, line);
+            }
             Entry::Heading(label) => {
                 let mut rect = RECT {
                     top: top + s(6),
