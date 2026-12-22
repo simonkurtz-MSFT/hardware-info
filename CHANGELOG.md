@@ -10,6 +10,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
 
+## [1.1.0] - 2026-12-22
+
+### Added
+
+- Added left/right label alignment choices for window label/value rows, with right-aligned labels and vertically aligned colons.
+- Added drag-and-drop and keyboard controls for rearranging dashboard sections, with a hand cursor on the drag grip and layout saved in the user's settings.
+- Added a single-line fixed footer with a larger font, the installed version, a green link only when a newer release
+  is available, privilege context and Hardware Info's own CPU and private working-set memory readings,
+  including explicit unavailable CPU-query status.
+- Added optional x64 and ARM64 Microsoft Store MSIX packaging with a separate standard-user-only build; package generation waits for reserved Store identity configuration.
+- Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
+
+### Changed
+
+- Open the Settings menu on hover as well as by click or keyboard.
+- Stable release preparation now accumulates changes since the previous stable release, including intervening prereleases, and preserves their changelog history.
+- Published stable releases are explicitly marked Latest; prereleases are not.
+- Label the battery charge, capacity, retention, state, rate and time estimate in the window.
+- Restrict automatic MSIX packaging to the highest published stable SemVer release and verify the downloaded MSIX assets before publishing.
+- Raise the minimum window width so the beta.2 footer can remain visible with the installed version and update details.
+- Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
+
+### Fixed
+
+- Keep Settings open after choosing an option or resetting defaults, updating its checkmarks and colors immediately.
+- Keep previously displayed battery fields visible as unavailable when their readings disappear while the battery remains listed.
+- Keep menu-header hover highlighting from opening Settings before the user opens a menu.
+
 ## [1.1.0-beta.2] - 2026-12-22
 
 ### Added
