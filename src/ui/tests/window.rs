@@ -478,6 +478,127 @@ fn measure_synthetic_dashboard_repaints() {
     eprintln!("1000 synthetic draws: {:?}", start.elapsed());
 }
 
+#[test]
+#[ignore = "manual README fixture export"]
+fn export_synthetic_readme_fixture() {
+    use std::fs::File;
+    use std::io::Write;
+    use windows_sys::Win32::Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleBitmap, DIB_RGB_COLORS, DeleteObject,
+        GetDIBits, SelectObject,
+    };
+
+    let mut app = dashboard();
+    app.info.device.placeholder = true;
+    app.info.hardware.board.model = Some("Fixture mainboard".into());
+    app.info.gpus.push("Fixture display adapter".into());
+    app.info.npus.push("Fixture compute adapter".into());
+    app.settings.show_unavailable = true;
+    app.snapshot = Snapshot {
+        temperatures: [
+            (Group::Cpu, Some(44.0)),
+            (Group::Gpu, Some(72.0)),
+            (Group::System, Some(38.0)),
+            (Group::Npu, None),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (group, celsius))| Temperature {
+            id: format!("fixture-{i}"),
+            label: format!("Zone {i}"),
+            celsius,
+            group,
+        })
+        .collect(),
+        fans: vec![Fan {
+            label: "Fan 1".into(),
+            rpm: Some(1700),
+        }],
+        ..Snapshot::default()
+    };
+    app.rows = RefCell::new(fixture_rows(&app.info, &app.snapshot, app.settings.unit));
+    app.rebuild_resources();
+
+    let dc = Canvas::new();
+    let width = 1080i32;
+    let height = 560i32;
+    // SAFETY: the screen-compatible DC and bitmap belong to this fixture.
+    let bitmap = unsafe { CreateCompatibleBitmap(dc.0, width, height) };
+    assert!(!bitmap.is_null());
+    // SAFETY: the DC and bitmap are owned by this fixture.
+    let previous = unsafe { SelectObject(dc.0, bitmap as _) };
+    assert!(!previous.is_null());
+
+    let client = RECT {
+        right: width,
+        bottom: height,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    draw(dc.0, client, &app, &mut hints);
+
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: 0,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: [windows_sys::Win32::Graphics::Gdi::RGBQUAD::default()],
+    };
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    // SAFETY: the DC, bitmap, header and pixel buffer describe one compatible DIB.
+    let copied = unsafe {
+        GetDIBits(
+            dc.0,
+            bitmap,
+            0,
+            height as u32,
+            pixels.as_mut_ptr().cast(),
+            &mut info,
+            DIB_RGB_COLORS,
+        )
+    };
+    assert_ne!(copied, 0);
+
+    // SAFETY: cleanup uses the DC and bitmap objects owned by this fixture.
+    unsafe {
+        SelectObject(dc.0, previous);
+        DeleteObject(bitmap as _);
+    }
+
+    let pixel_offset = 54u32;
+    let file_size = pixel_offset + pixels.len() as u32;
+    let mut bmp = Vec::with_capacity(file_size as usize);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&pixel_offset.to_le_bytes());
+    bmp.extend_from_slice(&(40u32).to_le_bytes());
+    bmp.extend_from_slice(&width.to_le_bytes());
+    bmp.extend_from_slice(&height.to_le_bytes());
+    bmp.extend_from_slice(&1u16.to_le_bytes());
+    bmp.extend_from_slice(&32u16.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&(pixels.len() as u32).to_le_bytes());
+    bmp.extend_from_slice(&0i32.to_le_bytes());
+    bmp.extend_from_slice(&0i32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&0u32.to_le_bytes());
+    bmp.extend_from_slice(&pixels);
+
+    std::fs::create_dir_all("docs/assets").unwrap();
+    let mut file = File::create("docs/assets/hardware-info-window.bmp").unwrap();
+    file.write_all(&bmp).unwrap();
+}
+
 // Positive: synthetic readings use the same drawing and measurement paths as the window.
 #[test]
 fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
