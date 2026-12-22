@@ -30,6 +30,12 @@ normalization and movement remain platform-independent; persistence uses the exi
 settings boundary, and hidden-window and isolated-registry tests use deterministic fixtures. No
 reference assets or code were copied.
 
+The developer CLI adapts CLI-001 from `docs/guides/developer-cli.md` and the command catalog pattern in
+`templates/automation/cli/dev.mjs` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`.
+The local implementation in `.github/scripts/dev.cjs` uses CommonJS, the pinned Rust toolchain and
+the existing Node test runner; `tests/automation/dev.test.cjs` tests its process boundary with fakes.
+It omits menus, deployment and arbitrary timeouts for builds or interactive application runs.
+
 The battery reader follows CODE-001 from `docs/guides/style-and-coding.md` in the private best-practices collection at commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: `src/lib/battery.rs` confines Windows I/O, while `src/lib/tests/battery.rs` uses synthetic responses.
 This adapts the guidance to the existing `windows-sys` boundary; no reference asset was copied.
@@ -65,6 +71,42 @@ Change documentation in the same commit as code and remove stale comments. Do no
 reviewed through code review and the objective Rustdoc/link and Markdown lint gates; coverage percentages remain informational and do not define documentation quality.
 
 ## Local and CI commands
+
+### Developer CLI
+
+Install Node.js, rustup, the toolchain and components pinned in `rust-toolchain.toml`, and the Windows
+MSVC build tools. Install a missing Rust target explicitly with
+`rustup target add <target> --toolchain 1.91.0`. `doctor` inspects the installed toolchain and targets;
+it never installs them. Help and inspection work offline. Run the entrypoint from any directory by
+using its path, quoting paths containing spaces:
+
+```powershell
+node .github\scripts\dev.cjs --help
+node .github\scripts\dev.cjs doctor
+node .github\scripts\dev.cjs restore
+node .github\scripts\dev.cjs validate
+node .github\scripts\dev.cjs build --target arm64 --release
+node .github\scripts\dev.cjs cli --release -- --help
+```
+
+`restore` explicitly fetches locked dependencies and can access the network. All Cargo commands use
+`--locked` where supported and may download missing dependencies; they do not update the lockfile.
+Install prerequisites separately; the CLI invokes `rustup run` without its `--install` option.
+`fmt` checks without rewriting; `lint`, `test`, `build`, `gui` and `cli` are also available separately.
+Build defaults to the development profile; `--release` selects release. `lint` and `build` accept
+`--target x64` or `--target arm64`; no target means the host. Cross-compiling does not run ARM64
+tests. Use `--` to forward all remaining arguments literally to the chosen application. Launches are
+never part of validation. Commands inherit the console; Ctrl+C interrupts the console process group.
+The CLI does not currently guarantee cleanup of descendants that do not receive that console signal,
+including a launched GUI process.
+Failures return nonzero; missing tools or targets must be installed explicitly before retrying.
+
+`validate` runs the blocking Windows host format, Clippy, Rustdoc and Rust test checks plus automation
+tests. CI additionally runs Markdown lint in its Node job, ARM64 cross-lint in a separate Windows job,
+and optional coverage in its own job. Release packaging and executable metadata verification remain
+release-specific. Markdown lint may download its pinned tool through `npx`; coverage has separate
+prerequisites. Neither is silently installed by `validate`. CI explicitly initializes the toolchain
+from `rust-toolchain.toml` before calling the developer CLI.
 
 CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; a separate informational job collects coverage
 after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints all targets but cannot run them without a hosted ARM64 Windows runner. Tests may compile

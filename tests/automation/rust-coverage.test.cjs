@@ -73,7 +73,7 @@ test('workflow keeps Rust tests required and coverage collection and upload opti
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
   const requiredJob = workflow.split('  windows-x64:')[1].split('  rust-coverage:')[0];
   const coverageJob = workflow.split('  rust-coverage:')[1].split('  windows-arm64-build:')[0];
-  assert.match(requiredJob, /- run: cargo test --locked/);
+  assert.match(requiredJob, /- run: node \.github\/scripts\/dev\.cjs validate/);
   assert.doesNotMatch(requiredJob, /continue-on-error/);
   assert.match(coverageJob, /needs: windows-x64/);
   assert.match(coverageJob, /^    continue-on-error: true$/m);
