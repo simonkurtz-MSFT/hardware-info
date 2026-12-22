@@ -1,6 +1,8 @@
 //! Native Win32 window: a custom-drawn, double-buffered view of the latest
 //! snapshot. Sampling runs on a worker thread so a slow driver call can never
-//! freeze the window, and it pauses while the window is minimized.
+//! freeze the window. Sampling pauses while minimized or in the native
+//! move/size loop. Reading updates also pause during move/size, but layout
+//! and painting remain responsive.
 #![allow(unsafe_code)]
 
 use std::cell::{Cell, Ref, RefCell};
@@ -56,10 +58,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE,
     WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
-    WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER,
-    WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
+    WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -410,6 +412,8 @@ struct App {
     rows: RefCell<DashboardRows>,
     rows_dirty: Cell<bool>,
     sampling_pending: bool,
+    minimized: bool,
+    in_size_move: bool,
     process: Option<ProcessUsage>,
     shared: Arc<Shared>,
     worker: Option<Thread>,
@@ -461,6 +465,17 @@ struct App {
 }
 
 impl App {
+    fn sync_sampling_pause(&self) {
+        let paused = self.minimized || self.in_size_move;
+        let was_paused = self.shared.paused.swap(paused, Ordering::Relaxed);
+        if was_paused
+            && !paused
+            && let Some(worker) = &self.worker
+        {
+            worker.unpark();
+        }
+    }
+
     fn update_displays(&mut self, displays: DisplayInventory) -> bool {
         if self.displays == displays {
             return false;
@@ -510,6 +525,11 @@ impl App {
     }
 
     fn accept_sample(&mut self, sample: Sample, live_visible: impl FnOnce(&Self) -> bool) -> bool {
+        // A poll already in flight may finish inside Windows' modal move/size
+        // loop. Discard it rather than changing the values used by resize paints.
+        if self.in_size_move {
+            return false;
+        }
         let was_pending = std::mem::replace(&mut self.sampling_pending, false);
         let structural = sample.snapshot.differs_beyond_live(&self.snapshot)
             || sample.storage != self.storage
@@ -644,6 +664,8 @@ pub fn run() -> i32 {
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
         sampling_pending: true,
+        minimized: false,
+        in_size_move: false,
         process: None,
         shared: Arc::clone(&shared),
         worker: None,
@@ -1642,14 +1664,20 @@ fn sampling_loop(hwnd: usize, shared: &Shared, logical_processors: u32) {
     // Created here because the sensor handles must stay on one thread.
     let mut sampler = Sampler::new();
     let mut dxcore = dxcore_reader::Reader::new();
-    sample_on_worker(hwnd, shared, logical_processors, || {
-        (
-            sampler.sample(),
-            dxcore
-                .as_mut()
-                .map_or_else(dxcore::Snapshot::default, dxcore_reader::Reader::sample),
-        )
-    });
+    sample_on_worker(
+        hwnd,
+        shared,
+        logical_processors,
+        || {
+            (
+                sampler.sample(),
+                dxcore
+                    .as_mut()
+                    .map_or_else(dxcore::Snapshot::default, dxcore_reader::Reader::sample),
+            )
+        },
+        storage::read,
+    );
 }
 
 fn sample_on_worker(
@@ -1657,6 +1685,7 @@ fn sample_on_worker(
     shared: &Shared,
     logical_processors: u32,
     mut sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
+    mut read_storage: impl FnMut() -> StorageSnapshot,
 ) {
     let mut meter = ProcessMeter::new(logical_processors);
     let mut storage_snapshot = StorageSnapshot::default();
@@ -1664,13 +1693,18 @@ fn sample_on_worker(
     while !shared.stop.load(Ordering::Relaxed) {
         if shared.paused.load(Ordering::Relaxed) {
             thread::park();
-            // Do not average CPU use over the time spent minimized.
+            // Do not average CPU use over time spent paused.
             meter.reset();
             continue;
         }
         let (snapshot, dxcore) = sample();
+        // Native sensor calls cannot be canceled safely. If a pause began
+        // during one, skip the remaining reads and wait before polling again.
+        if shared.paused.load(Ordering::Relaxed) {
+            continue;
+        }
         if Instant::now() >= next_storage_refresh {
-            storage_snapshot = storage::read();
+            storage_snapshot = read_storage();
             next_storage_refresh = Instant::now() + STORAGE_REFRESH_INTERVAL;
         }
         let process = meter.read();
@@ -3111,7 +3145,14 @@ unsafe extern "system" fn window_proc(
             }
             0
         }
+        WM_ENTERSIZEMOVE => {
+            app.in_size_move = true;
+            app.sync_sampling_pause();
+            0
+        }
         WM_EXITSIZEMOVE => {
+            app.in_size_move = false;
+            app.sync_sampling_pause();
             save_normal_placement(hwnd, app);
             0
         }
@@ -3138,17 +3179,14 @@ unsafe extern "system" fn window_proc(
             app.hints.buttons.clear();
             app.hints.sections.clear();
             menu_window::close(app.menu_popup);
-            let minimized = wparam == SIZE_MINIMIZED as usize;
-            app.shared.paused.store(minimized, Ordering::Relaxed);
-            if minimized {
+            app.minimized = wparam == SIZE_MINIMIZED as usize;
+            app.sync_sampling_pause();
+            if app.minimized {
                 if app.settings.minimize_to == MinimizeTo::SystemTray {
                     // SAFETY: posting to this live window.
                     unsafe { PostMessageW(hwnd, WM_HIDE_TO_TRAY, 0, 0) };
                 }
             } else {
-                if let Some(worker) = &app.worker {
-                    worker.unpark();
-                }
                 clamp_scroll(hwnd, app);
                 invalidate(hwnd);
                 sync_scrollbar(hwnd);
