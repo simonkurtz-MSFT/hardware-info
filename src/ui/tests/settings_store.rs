@@ -1,6 +1,6 @@
 use super::*;
 use crate::placement::{Bounds, SavedPlacement};
-use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
+use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
 
 /// A throwaway top-level key per test, so tests never touch the real saved
 /// settings and cannot interfere with each other when run in parallel.
@@ -21,9 +21,24 @@ fn saved_settings_load_back() {
         check_for_updates: false,
         include_prereleases: false,
         show_unavailable: true,
+        label_alignment: LabelAlignment::Right,
     };
     assert!(save_to(&key, &settings));
     assert_eq!(load_from(&key), settings);
+    assert!(clear_at(&key));
+}
+
+#[test]
+fn label_alignment_round_trips_and_invalid_values_fall_back_to_left() {
+    let key = test_key("label-alignment");
+    let right = Settings {
+        label_alignment: LabelAlignment::Right,
+        ..Settings::default()
+    };
+    assert!(save_to(&key, &right));
+    assert_eq!(load_from(&key).label_alignment, LabelAlignment::Right);
+    assert!(set_dword_for_test(&key, LABEL_ALIGNMENT_VALUE, u32::MAX));
+    assert_eq!(load_from(&key).label_alignment, LabelAlignment::Left);
     assert!(clear_at(&key));
 }
 
@@ -172,6 +187,7 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         check_for_updates: false,
         include_prereleases: false,
         show_unavailable: true,
+        label_alignment: LabelAlignment::Left,
     };
     assert!(save_to(&key, &original));
     for (elevated, mode) in [(false, RunAs::StandardUser), (true, RunAs::Administrator)] {

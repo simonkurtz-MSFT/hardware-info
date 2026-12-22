@@ -11,6 +11,36 @@ fn defaults_match_the_original_behavior() {
     assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
     assert!(!settings.check_for_updates);
     assert!(!settings.show_unavailable);
+    assert_eq!(settings.label_alignment, LabelAlignment::Left);
+}
+
+#[test]
+fn label_alignment_defaults_and_invalid_values_fall_back_to_left() {
+    assert_eq!(
+        Settings::from_stored([None, None, None, None, None, None, None, None, None,])
+            .label_alignment,
+        LabelAlignment::Left
+    );
+    assert_eq!(
+        Settings::from_stored([
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(u32::MAX),
+        ])
+        .label_alignment,
+        LabelAlignment::Left
+    );
+    assert_eq!(
+        Settings::from_stored([None, None, None, None, None, None, None, None, Some(1),])
+            .label_alignment,
+        LabelAlignment::Right
+    );
 }
 
 #[test]
@@ -29,6 +59,7 @@ fn every_choice_survives_a_round_trip() {
                             check_for_updates: false,
                             include_prereleases: false,
                             show_unavailable: true,
+                            label_alignment: LabelAlignment::Right,
                         };
                         assert_eq!(
                             Settings::from_stored(settings.to_stored().map(Some)),
@@ -53,6 +84,7 @@ fn unknown_or_missing_values_fall_back_one_by_one() {
         Some(1),
         Some(0),
         None,
+        None,
     ]);
     assert_eq!(restored.refresh, RefreshInterval::OneSecond);
     assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
@@ -62,6 +94,7 @@ fn unknown_or_missing_values_fall_back_one_by_one() {
     assert_eq!(
         Settings::from_stored([
             None,
+            Some(99),
             Some(99),
             Some(99),
             Some(99),
@@ -98,6 +131,7 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
         check_for_updates: false,
         include_prereleases: false,
         show_unavailable: true,
+        label_alignment: LabelAlignment::Left,
     };
     assert_eq!(
         settings.with_active_mode(false),
@@ -147,6 +181,7 @@ fn automatic_release_checks_are_saved_as_a_yes_or_no_value() {
             Some(99),
             Some(99),
             Some(99),
+            Some(99),
         ]),
         Settings::default()
     );
@@ -165,15 +200,34 @@ fn prerelease_inclusion_is_saved_as_a_yes_or_no_value() {
 
 #[test]
 fn settings_saved_before_run_as_existed_ask_for_administrator() {
-    let restored = Settings::from_stored([Some(2), Some(0), Some(1), None, None, None, None, None]);
+    let restored = Settings::from_stored([
+        Some(2),
+        Some(0),
+        Some(1),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]);
     assert_eq!(restored.run_as, RunAs::Administrator);
     assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
 }
 
 #[test]
 fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
-    let restored =
-        Settings::from_stored([Some(2), Some(0), Some(1), Some(0), None, None, None, None]);
+    let restored = Settings::from_stored([
+        Some(2),
+        Some(0),
+        Some(1),
+        Some(0),
+        None,
+        None,
+        None,
+        None,
+        None,
+    ]);
     assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
     assert_eq!(restored.run_as, RunAs::StandardUser);
 }

@@ -310,6 +310,11 @@ pub fn row_column_edges(
     (divider - half_gap, divider + half_gap)
 }
 
+/// A label/value row gets a colon only when it actually has a label.
+pub fn labeled_row(label: &str) -> bool {
+    !label.is_empty()
+}
+
 /// Leave room below the last card or warning when scrolling, but never
 /// introduce a scrollbar just to reveal empty space.
 pub fn scroll_limit(bottom: i32, viewport: i32, margin: i32) -> i32 {

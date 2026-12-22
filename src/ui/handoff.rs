@@ -29,9 +29,10 @@ pub fn arguments(request: HandoffRequest) -> String {
         check_for_updates,
         include_prereleases,
         show_unavailable,
+        label_alignment,
     ] = request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{show_unavailable},{}",
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{show_unavailable},{label_alignment},{}",
         u8::from(request.reset)
     )
 }
@@ -52,6 +53,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         check_for_updates,
         include_prereleases,
         show_unavailable,
+        label_alignment,
         reset,
     ] = values.as_slice()
     else {
@@ -69,6 +71,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         Some(*check_for_updates),
         Some(*include_prereleases),
         Some(*show_unavailable),
+        Some(*label_alignment),
     ]);
     (settings.to_stored()
         == [
@@ -80,6 +83,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
             *check_for_updates,
             *include_prereleases,
             *show_unavailable,
+            *label_alignment,
         ])
     .then_some(HandoffRequest {
         settings,

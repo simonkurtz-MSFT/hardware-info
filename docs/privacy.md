@@ -37,7 +37,7 @@ The current build provides the following guarantees:
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
   switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also explicitly hand the fixed author website to the default browser as described above. These are the only
   program launches; no other document or URL may be opened.
-- **No sensor data at rest.** Readings, device details and history are never written anywhere, and closing the window discards them. The one thing saved is your five settings (see
+- **No sensor data at rest.** Readings, device details and history are never written anywhere, and closing the window discards them. The only items saved are window preferences (see
   [What it writes](#what-it-writes)). No files are written.
 - **No identifying data.** The Processor, Memory and Mainboard details are descriptive only. The program never reads serial numbers, asset tags, unique IDs, MAC addresses or the computer or user name
   (see [Identifying data is never read](#identifying-data-is-never-read)).
@@ -168,6 +168,7 @@ profile when it is elevated; when running unelevated without a shell token it us
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 | `ShowUnavailable`    | 0 hides unavailable values (default), 1 shows placeholders      |
+| `LabelAlignment`     | 0 for left-aligned labels (default), 1 for right-aligned labels |
 | `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
 | `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |
 | `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
@@ -176,6 +177,9 @@ profile when it is elevated; when running unelevated without a shell token it us
 
 The owner requested the `ShowUnavailable` preference in [issue #77](https://github.com/simonkurtz-MSFT/hardware-info/issues/77).
 Only `1` enables it; missing, unreadable, invalid and reset values mean off. This extends settings persistence only, not hardware-data access, network access or DLL permissions.
+
+The owner requested label alignment in [issue #61](https://github.com/simonkurtz-MSFT/hardware-info/issues/61).
+Only `0` and `1` select valid modes; missing, unreadable or invalid values fall back to left alignment. Reset to defaults restores left alignment.
 
 They hold preferences only, never readings or anything about the machine, and only that user's own registry hive is touched. Window placement stores only the normal rectangle and its scale; it does
 not store monitor names, identifiers or display details. It is written after a completed move or resize, not during interactive dragging. Minimized, tray-hidden and maximized bounds are not saved. On
