@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0-beta.2] - 2026-12-22
+
 ### Added
 
 - Added a single-line fixed footer with a larger font, the installed version, a green link only when a newer release
@@ -17,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Label the battery charge, capacity, retention, state, rate and time estimate in the window.
 - Restrict automatic MSIX packaging to the highest published stable SemVer release and verify the downloaded MSIX assets before publishing.
+- Raise the minimum window width so the beta.2 footer can remain visible with the installed version and update details.
 
 ### Fixed
 
