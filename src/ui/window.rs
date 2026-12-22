@@ -120,7 +120,7 @@ const WHEEL_DELTA: i32 = 120;
 /// this size and then fitted to its content, see `initial_placement`.
 const START_WIDTH: i32 = 1080;
 const START_HEIGHT: i32 = 760;
-const MIN_WIDTH: i32 = 380;
+const MIN_WIDTH: i32 = 420;
 const MIN_HEIGHT: i32 = 320;
 const FOOTER_HEIGHT: i32 = 36;
 const FOOTER_TOP_GAP: i32 = 8;
