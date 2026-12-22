@@ -24,6 +24,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Keep Settings open after choosing an option or resetting defaults, updating its checkmarks and colors immediately.
 - Restored the beta.7 changelog heading and expanded the 1.0.0 notes to cover the full stable release, not only the last beta's changes.
 
+## [1.1.0-beta.1] - 2026-12-21
+
+### Added
+
+- Added left/right label alignment choices for window label/value rows, with right-aligned labels and vertically aligned colons. Left alignment remains the default and reset behavior.
+- Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
+- Drag-and-drop and keyboard controls for rearranging dashboard sections, with a hand cursor on the drag grip and the layout saved in the user's settings.
+
+### Changed
+
+- Open the Settings menu on hover as well as by click or keyboard.
+- Stable release preparation now accumulates changes since the previous stable release, including intervening prereleases, and preserves their changelog history.
+- Published stable releases are explicitly marked Latest; prereleases are not.
+- The README distinguishes an unsigned-publisher warning from a malware or potentially unwanted software detection and advises investigation rather than bypassing a detection.
+
+### Fixed
+
+- Keep Settings open after choosing an option or resetting defaults, updating its checkmarks and colors immediately.
+- Restored the beta.7 changelog heading and expanded the 1.0.0 notes to cover the full stable release, not only the last beta's changes.
+
 ## [1.0.0] - 2026-12-21
 
 The first stable release includes the work from all 1.0.0 prereleases. The window and CLI require Windows 11 on x64 or ARM64.
