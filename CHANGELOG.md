@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
+The window and CLI require Windows 11 on x64 or ARM64. Readings depend on Windows and firmware support; unavailable values are not guessed.
+
 ### Added
 
 - Added left/right label alignment choices for window label/value rows, with right-aligned labels and vertically aligned colons. Left alignment remains the default and reset behavior.
