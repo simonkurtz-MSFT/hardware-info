@@ -16,26 +16,14 @@ fn usage() -> ProcessUsage {
 
 // Positive tests
 #[test]
-fn footer_reports_version_and_each_release_check_state_without_checking() {
+fn footer_shows_newer_release_as_a_link() {
     let make = |release| footer_status(Some("1.2.3"), &release, Some(false), None, &numbers());
-
-    let never_checked = make(ReleaseStatus::NeverChecked);
-    assert_eq!(never_checked.version, "v1.2.3");
-    assert_eq!(never_checked.update, "Not checked");
-    assert_eq!(never_checked.release_tag, None);
-
-    assert_eq!(make(ReleaseStatus::Checking).update, "Checking...");
-    assert_eq!(make(ReleaseStatus::UpToDate).update, "Up to date");
-    assert_eq!(
-        make(ReleaseStatus::Failed("offline".into())).update,
-        "Check unavailable"
-    );
 
     let newer = make(ReleaseStatus::Newer {
         tag: "v1.3.0".into(),
         published_at: None,
     });
-    assert_eq!(newer.update, "Update v1.3.0");
+    assert_eq!(newer.update.as_deref(), Some("Update v1.3.0"));
     assert_eq!(newer.release_tag.as_deref(), Some("v1.3.0"));
     assert!(!newer.line().contains('\n'));
     assert_eq!(
@@ -69,6 +57,21 @@ fn footer_labels_process_usage_and_privilege_state() {
 }
 
 // Negative tests
+#[test]
+fn footer_omits_update_status_unless_a_new_release_is_available() {
+    for release in [
+        ReleaseStatus::NeverChecked,
+        ReleaseStatus::Checking,
+        ReleaseStatus::UpToDate,
+        ReleaseStatus::Failed("offline".into()),
+    ] {
+        let status = footer_status(Some("1.2.3"), &release, Some(false), None, &numbers());
+        assert_eq!(status.update, None);
+        assert_eq!(status.release_tag, None);
+        assert_eq!(status.line(), "v1.2.3 | Standard | App CPU n/a, RAM n/a");
+    }
+}
+
 #[test]
 fn footer_marks_privilege_and_process_readings_unavailable() {
     let status = footer_status(

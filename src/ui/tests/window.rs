@@ -791,9 +791,15 @@ fn footer_status_fits_the_minimum_supported_width() {
         visible_height: 400,
     };
     let status = current_footer_status(&app);
-    let width = painter
-        .line_size(app.resources.as_ref().unwrap().footer, &status.line())
-        .right;
+    let font = app.resources.as_ref().unwrap().footer;
+    let width: i32 = [
+        format!("{} | ", status.version),
+        status.update.unwrap(),
+        format!(" | {} | {}", status.privilege, status.usage),
+    ]
+    .iter()
+    .map(|part| painter.line_size(font, part).right)
+    .sum();
     assert!(
         width <= scale(MIN_WIDTH - 2 * MARGIN, app.dpi),
         "footer line needs {width}px"

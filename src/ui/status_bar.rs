@@ -8,7 +8,7 @@ use crate::usage::{ProcessUsage, format_megabytes, format_process_cpu};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FooterStatus {
     pub version: String,
-    pub update: String,
+    pub update: Option<String>,
     pub privilege: String,
     pub usage: String,
     pub release_tag: Option<String>,
@@ -16,9 +16,13 @@ pub struct FooterStatus {
 
 impl FooterStatus {
     pub fn line(&self) -> String {
+        let update = self
+            .update
+            .as_ref()
+            .map_or_else(String::new, |update| format!(" | {update}"));
         format!(
-            "{} | {} | {} | {}",
-            self.version, self.update, self.privilege, self.usage
+            "{}{update} | {} | {}",
+            self.version, self.privilege, self.usage
         )
     }
 }
@@ -35,11 +39,8 @@ pub fn footer_status(
         |version| format!("v{version}"),
     );
     let (update, release_tag) = match release {
-        ReleaseStatus::NeverChecked => ("Not checked".to_string(), None),
-        ReleaseStatus::Checking => ("Checking...".to_string(), None),
-        ReleaseStatus::Newer { tag, .. } => (format!("Update {tag}"), Some(tag.clone())),
-        ReleaseStatus::UpToDate => ("Up to date".to_string(), None),
-        ReleaseStatus::Failed(_) => ("Check unavailable".to_string(), None),
+        ReleaseStatus::Newer { tag, .. } => (Some(format!("Update {tag}")), Some(tag.clone())),
+        _ => (None, None),
     };
     let privilege = match elevated {
         Some(true) => "Admin",

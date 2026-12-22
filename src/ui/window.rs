@@ -3808,25 +3808,46 @@ fn draw_footer(dc: HDC, client: RECT, app: &App) {
         resources.border,
     );
 
-    let mut bounds = rect(footer_line_area(client, app.dpi));
-    let color = if status.release_tag.is_some() {
-        if app.footer_hot || app.footer_link_focused {
-            palette.text
-        } else {
-            palette.accent
+    let bounds = rect(footer_line_area(client, app.dpi));
+    if let Some(update) = &status.update {
+        let prefix = format!("{} | ", status.version);
+        let suffix = format!(" | {} | {}", status.privilege, status.usage);
+        let mut left = bounds.left;
+        for (text, color) in [
+            (prefix.as_str(), palette.text),
+            (update.as_str(), palette.cool),
+            (suffix.as_str(), palette.text),
+        ] {
+            if left >= bounds.right {
+                break;
+            }
+            let width = painter.line_size(resources.footer, text).right;
+            let mut part = RECT {
+                left,
+                right: (left + width).min(bounds.right),
+                ..bounds
+            };
+            painter.text(
+                resources.footer,
+                color,
+                text,
+                &mut part,
+                DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+            );
+            left += width;
         }
     } else {
-        palette.text
-    };
-    painter.text(
-        resources.footer,
-        color,
-        &status.line(),
-        &mut bounds,
-        DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
-    );
+        let mut bounds = bounds;
+        painter.text(
+            resources.footer,
+            palette.text,
+            &status.line(),
+            &mut bounds,
+            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+        );
+    }
 
-    if app.footer_link_focused && status.release_tag.is_some() {
+    if (app.footer_hot || app.footer_link_focused) && status.release_tag.is_some() {
         let focus = rect(footer_line_area(client, app.dpi));
         let thickness = scale(1, app.dpi).max(1);
         for edge in [
@@ -3847,7 +3868,7 @@ fn draw_footer(dc: HDC, client: RECT, app: &App) {
                 ..focus
             },
         ] {
-            painter.fill(&edge, resources.accent);
+            painter.fill(&edge, resources.cool);
         }
     }
 }
