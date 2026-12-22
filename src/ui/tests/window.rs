@@ -745,6 +745,8 @@ fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
         let link = footer_link_area(&app, client).unwrap();
         assert_eq!(footer.bottom, client.bottom);
         assert_eq!(footer.top, client.bottom - scale(FOOTER_HEIGHT, dpi));
+        assert_eq!(footer.bottom - footer.top, scale(FOOTER_HEIGHT, dpi));
+        assert_eq!(link.top, footer.top + scale(FOOTER_TOP_GAP + 3, dpi));
         assert!(link.top >= footer.top && link.bottom <= footer.bottom);
     }
 
@@ -766,6 +768,36 @@ fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
     window.send(WM_LBUTTONDOWN, 0, point);
     let command = window.take_message(WM_COMMAND).unwrap();
     assert_eq!(command.wParam, menu::ID_OPEN_RELEASE as WPARAM);
+}
+
+// Positive: compact status labels fit on one line at the minimum client width.
+#[test]
+fn footer_status_fits_the_minimum_supported_width() {
+    let mut app = dashboard();
+    app.rebuild_resources();
+    app.process = Some(ProcessUsage {
+        cpu_tenths: Some(24),
+        cpu_unavailable: false,
+        private_tenth_mb: 21,
+        total_tenth_mb: 56,
+    });
+    *app.release_status.lock().unwrap() = release_check::ReleaseStatus::Newer {
+        tag: "v1.2.0".into(),
+        published_at: None,
+    };
+    let dc = Canvas::new();
+    let painter = Painter {
+        dc: dc.0,
+        visible_height: 400,
+    };
+    let status = current_footer_status(&app);
+    let width = painter
+        .line_size(app.resources.as_ref().unwrap().footer, &status.line())
+        .right;
+    assert!(
+        width <= scale(MIN_WIDTH - 2 * MARGIN, app.dpi),
+        "footer line needs {width}px"
+    );
 }
 
 // Negative: only a validated newer-release state makes a footer row interactive.

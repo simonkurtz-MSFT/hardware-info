@@ -122,7 +122,8 @@ const START_WIDTH: i32 = 1080;
 const START_HEIGHT: i32 = 760;
 const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
-const FOOTER_HEIGHT: i32 = 76;
+const FOOTER_HEIGHT: i32 = 36;
+const FOOTER_TOP_GAP: i32 = 8;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
@@ -314,6 +315,7 @@ struct Resources {
     group: HFONT,
     body: HFONT,
     small: HFONT,
+    footer: HFONT,
     background: HBRUSH,
     card: HBRUSH,
     border: HBRUSH,
@@ -333,6 +335,7 @@ impl Resources {
             group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
+            footer: font(dpi, 10, FW_NORMAL),
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
@@ -362,6 +365,7 @@ impl Drop for Resources {
             self.group,
             self.body,
             self.small,
+            self.footer,
             self.background,
             self.card,
             self.border,
@@ -3731,20 +3735,15 @@ fn footer_bounds(client: RECT, dpi: u32) -> RECT {
     }
 }
 
-fn footer_row(client: RECT, dpi: u32, row: i32) -> Area {
+fn footer_line_area(client: RECT, dpi: u32) -> Area {
     let footer = footer_bounds(client, dpi);
-    let padding = scale(4, dpi);
-    let line_height = ((footer.bottom - footer.top - 2 * padding) / 4).max(1);
-    let top = footer.top + padding + row * line_height;
+    let vertical_padding = scale(3, dpi);
+    let top = footer.top + scale(FOOTER_TOP_GAP + 3, dpi);
     Area {
         left: client.left + scale(MARGIN, dpi),
         top,
         right: client.right - scale(MARGIN, dpi),
-        bottom: if row == 3 {
-            footer.bottom - padding
-        } else {
-            top + line_height
-        },
+        bottom: footer.bottom - vertical_padding,
     }
 }
 
@@ -3761,7 +3760,7 @@ fn newer_release_tag(app: &App) -> Option<String> {
 
 fn footer_link_area(app: &App, client: RECT) -> Option<Area> {
     newer_release_tag(app)?;
-    Some(footer_row(client, app.dpi, 1))
+    Some(footer_line_area(client, app.dpi))
 }
 
 fn current_footer_status(app: &App) -> FooterStatus {
@@ -3791,49 +3790,44 @@ fn draw_footer(dc: HDC, client: RECT, app: &App) {
         visible_height: client.bottom,
     };
     let status = current_footer_status(app);
-    painter.fill(&footer, resources.card);
+    painter.fill(&footer, resources.background);
+    let rule_top = footer.top + scale(FOOTER_TOP_GAP, app.dpi);
     painter.fill(
         &RECT {
-            bottom: footer.top + scale(1, app.dpi).max(1),
+            top: rule_top,
+            ..footer
+        },
+        resources.card,
+    );
+    painter.fill(
+        &RECT {
+            top: rule_top,
+            bottom: rule_top + scale(1, app.dpi).max(1),
             ..footer
         },
         resources.border,
     );
 
-    for (index, text) in [
-        status.version.as_str(),
-        status.update.as_str(),
-        status.privilege.as_str(),
-        status.usage.as_str(),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut bounds = rect(footer_row(client, app.dpi, index as i32));
-        let color = match index {
-            1 if status.release_tag.is_some() => {
-                if app.footer_hot || app.footer_link_focused {
-                    palette.text
-                } else {
-                    palette.accent
-                }
-            }
-            1 => palette.muted,
-            2 if app.elevated.is_none() => palette.muted,
-            3 if app.process.is_none() => palette.muted,
-            _ => palette.text,
-        };
-        painter.text(
-            resources.small,
-            color,
-            text,
-            &mut bounds,
-            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
-        );
-    }
+    let mut bounds = rect(footer_line_area(client, app.dpi));
+    let color = if status.release_tag.is_some() {
+        if app.footer_hot || app.footer_link_focused {
+            palette.text
+        } else {
+            palette.accent
+        }
+    } else {
+        palette.text
+    };
+    painter.text(
+        resources.footer,
+        color,
+        &status.line(),
+        &mut bounds,
+        DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+    );
 
     if app.footer_link_focused && status.release_tag.is_some() {
-        let focus = rect(footer_row(client, app.dpi, 1));
+        let focus = rect(footer_line_area(client, app.dpi));
         let thickness = scale(1, app.dpi).max(1);
         for edge in [
             RECT {

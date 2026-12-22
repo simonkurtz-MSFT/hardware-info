@@ -32,8 +32,9 @@ minimize behavior. **Settings > Label alignment** chooses left-aligned or right-
 label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and
 keeps values in the same column. Sensor-bar layouts and unlabeled continuation rows are unchanged.
 
-A fixed footer stays visible while dashboard cards scroll. It shows the installed version, release
-check state, current privilege context and Hardware Info's own CPU and working-set memory use.
+A fixed, single-line footer stays visible while dashboard cards scroll. It shows the installed
+version, release-check state, current privilege context and Hardware Info's own CPU and working-set
+memory use. Compact labels use `n/a` when Windows cannot provide a reading.
 Process CPU is a share of the machine's total CPU capacity; it is not system-wide CPU use. It shows
 `measuring` until a CPU baseline exists and `unavailable` if Windows cannot read the process times.
 Working-set memory is unavailable if Windows cannot read it. A newer release appears as a
