@@ -13,6 +13,8 @@ pub struct ProcessUsage {
     /// Tenths of a percent of the whole machine's CPU capacity, or `None`
     /// until a second reading exists to measure against.
     pub cpu_tenths: Option<u32>,
+    /// Whether Windows could not read this process's CPU time.
+    pub cpu_unavailable: bool,
     /// Memory in RAM right now that only this program uses (its private working
     /// set, which Task Manager shows as Memory), in tenths of a megabyte.
     pub private_tenth_mb: u32,
@@ -61,6 +63,16 @@ pub fn format_cpu(tenths: Option<u32>, numbers: &NumberFormat) -> String {
     match tenths {
         Some(value) => format!("{}%", one_decimal(value, numbers)),
         None => "measuring".to_string(),
+    }
+}
+
+/// Formats a process CPU reading without confusing a failed OS query with its
+/// initial baseline interval.
+pub fn format_process_cpu(usage: &ProcessUsage, numbers: &NumberFormat) -> String {
+    if usage.cpu_unavailable {
+        "unavailable".to_string()
+    } else {
+        format_cpu(usage.cpu_tenths, numbers)
     }
 }
 
@@ -127,7 +139,7 @@ pub fn process_rows(
     let mut rows = vec![privileges];
     rows.extend(match usage {
         Some(usage) => [
-            Row::found("CPU", format_cpu(usage.cpu_tenths, numbers)),
+            Row::found("CPU", format_process_cpu(usage, numbers)),
             Row::found(MEMORY_LABEL, format_memory(usage, numbers)),
         ],
         None => [

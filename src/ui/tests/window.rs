@@ -104,6 +104,8 @@ fn dashboard() -> App {
         menu_popup: null_mut(),
         open_menu: None,
         bar_hot: None,
+        footer_hot: false,
+        footer_link_focused: false,
         tray_icon: null_mut(),
         taskbar_created: 0,
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
@@ -490,6 +492,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
     app.info.npus.push("Fixture compute adapter".into());
     app.process = Some(ProcessUsage {
         cpu_tenths: Some(24),
+        cpu_unavailable: false,
         private_tenth_mb: 21,
         total_tenth_mb: 56,
     });
@@ -719,6 +722,70 @@ fn release_results_refresh_only_an_open_about_menu() {
     let entries = menu_window::test_entries(popup);
     window.send(WM_RELEASE_RESULT, 0, 0);
     assert_eq!(menu_window::test_entries(popup), entries);
+}
+
+// Positive: the release link remains inside the fixed footer at each DPI and
+// can be reached and activated without issuing a release check.
+#[test]
+fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
+    let mut app = dashboard();
+    *app.release_status.lock().unwrap() = release_check::ReleaseStatus::Newer {
+        tag: "v1.2.0".into(),
+        published_at: None,
+    };
+
+    for (dpi, height) in [(96, 360), (144, 540), (192, 720)] {
+        app.dpi = dpi;
+        let client = RECT {
+            right: 380 * dpi as i32 / 96,
+            bottom: height,
+            ..RECT::default()
+        };
+        let footer = footer_bounds(client, dpi);
+        let link = footer_link_area(&app, client).unwrap();
+        assert_eq!(footer.bottom, client.bottom);
+        assert_eq!(footer.top, client.bottom - scale(FOOTER_HEIGHT, dpi));
+        assert!(link.top >= footer.top && link.bottom <= footer.bottom);
+    }
+
+    app.dpi = 96;
+    app.hints.buttons.clear();
+    let window = HiddenWindow::new(app);
+    window.send(WM_KEYDOWN, VK_TAB as WPARAM, 0);
+    assert!(app_from_window(window.0).unwrap().footer_link_focused);
+    window.send(WM_KEYDOWN, VK_RETURN as WPARAM, 0);
+    let command = window.take_message(WM_COMMAND).unwrap();
+    assert_eq!(command.wParam, menu::ID_OPEN_RELEASE as WPARAM);
+    assert!(!app_from_window(window.0).unwrap().release_check_pending);
+
+    let client = window_client_rect(window.0);
+    let link = footer_link_area(app_from_window(window.0).unwrap(), client).unwrap();
+    let x = (link.left + link.right) / 2;
+    let y = (link.top + link.bottom) / 2;
+    let point = (((y as u16 as u32) << 16) | x as u16 as u32) as LPARAM;
+    window.send(WM_LBUTTONDOWN, 0, point);
+    let command = window.take_message(WM_COMMAND).unwrap();
+    assert_eq!(command.wParam, menu::ID_OPEN_RELEASE as WPARAM);
+}
+
+// Negative: only a validated newer-release state makes a footer row interactive.
+#[test]
+fn footer_release_row_is_not_a_link_for_other_check_states() {
+    let app = dashboard();
+    let client = RECT {
+        right: 500,
+        bottom: 360,
+        ..RECT::default()
+    };
+    for status in [
+        release_check::ReleaseStatus::NeverChecked,
+        release_check::ReleaseStatus::Checking,
+        release_check::ReleaseStatus::UpToDate,
+        release_check::ReleaseStatus::Failed("offline".into()),
+    ] {
+        *app.release_status.lock().unwrap() = status;
+        assert_eq!(footer_link_area(&app, client), None);
+    }
 }
 
 impl HiddenWindow {

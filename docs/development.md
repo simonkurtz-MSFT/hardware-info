@@ -37,6 +37,14 @@ Battery detail labels are prepared in `src/lib/report.rs` and aligned by `src/ui
 For regional number formatting, CODE-001's separation of pure logic and platform calls maps `docs/guides/style-and-coding.md` at the same commit to
 `src/lib/number_format.rs` and `src/lib/win.rs`. The UI uses the existing interactive-profile scope in `src/ui/settings_store.rs`; deterministic tests use synthetic regional settings.
 
+The fixed footer adopts THEME-001, CODE-001 and QA-001 from
+`docs/guides/themes-and-appearance.md`, `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` in the private best-practices collection at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. Their local destinations are `src/ui/window.rs`,
+`src/ui/status_bar.rs`, `src/ui/tests/window.rs` and `src/ui/tests/status_bar.rs`. The adaptation
+uses the existing native light/dark palette and process meter, keeps release checks opt-in, and
+tests derived footer state with synthetic data; no reference code or assets were copied.
+
 Rust unit-test files are included by their parent source module with `#[cfg(test)]` and `#[path = "tests/<module>.rs"]`. This keeps tests out of production builds while preserving access to private
 implementation. They are not standalone Cargo integration-test targets. Rust integration tests remain under the Cargo-discovered `tests/` directory. The privacy source checks scan production Rust
 files and intentionally skip the `tests/` subdirectories under `src/`.

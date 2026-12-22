@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Added a fixed footer with the installed version, release status, privilege context and Hardware Info's own CPU and working-set memory readings, including explicit unavailable CPU-query status.
 - Added optional x64 and ARM64 Microsoft Store MSIX packaging with a separate standard-user-only build; package generation waits for the reserved Store identity configuration.
 
 ### Changed

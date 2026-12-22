@@ -27,9 +27,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC, DT_CALCRECT,
     DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC,
     DeleteObject, EndPaint, EnumDisplayMonitors, FW_NORMAL, FW_SEMIBOLD, FillRect, GetMonitorInfoW,
-    HBRUSH, HDC, HFONT, HGDIOBJ, HMONITOR, HPEN, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY, ScreenToClient, SelectObject,
-    SetBkMode, TRANSPARENT,
+    HBRUSH, HDC, HFONT, HGDIOBJ, HMONITOR, HPEN, IntersectClipRect, InvalidateRect,
+    MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY,
+    ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -89,6 +89,7 @@ use crate::settings::{
     TransitionDecision, transition_decision,
 };
 use crate::settings_store;
+use crate::status_bar::{FooterStatus, footer_status};
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
@@ -121,6 +122,7 @@ const START_WIDTH: i32 = 1080;
 const START_HEIGHT: i32 = 760;
 const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
+const FOOTER_HEIGHT: i32 = 76;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
@@ -442,6 +444,8 @@ struct App {
     open_menu: Option<BarMenu>,
     /// The bar item the mouse is over.
     bar_hot: Option<BarMenu>,
+    footer_hot: bool,
+    footer_link_focused: bool,
     /// Registered on first minimize to the tray and retained across restores.
     tray_icon: HICON,
     /// The message Explorer sends when its taskbar is created again.
@@ -482,11 +486,15 @@ impl App {
     }
 
     fn page_height(&self, height: i32) -> i32 {
-        (height - scale(menu::BAR_HEIGHT, self.dpi)).max(1)
+        (height - scale(menu::BAR_HEIGHT, self.dpi) - scale(FOOTER_HEIGHT, self.dpi)).max(1)
     }
 
     fn scroll_limit(&self, height: i32) -> i32 {
-        scroll_limit(self.content_height, height, scale(MARGIN, self.dpi))
+        scroll_limit(
+            self.content_height,
+            (height - scale(FOOTER_HEIGHT, self.dpi)).max(1),
+            scale(MARGIN, self.dpi),
+        )
     }
 
     fn rebuild_resources(&mut self) {
@@ -658,6 +666,8 @@ pub fn run() -> i32 {
         menu_popup: null_mut(),
         open_menu: None,
         bar_hot: None,
+        footer_hot: false,
+        footer_link_focused: false,
         tray_icon: null_mut(),
         taskbar_created: 0,
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
@@ -785,6 +795,8 @@ fn start_release_check(hwnd: HWND, app: &mut App) {
         return;
     }
     app.release_check_pending = true;
+    app.footer_hot = false;
+    app.footer_link_focused = false;
     *app.release_status
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = release_check::ReleaseStatus::Checking;
@@ -2678,7 +2690,8 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
             content = measure_content(app, actual_width);
         }
     }
-    let client_height = (content + scale(MARGIN, dpi)).clamp(min_client, max_client);
+    let client_height =
+        (content + scale(MARGIN, dpi) + scale(FOOTER_HEIGHT, dpi)).clamp(min_client, max_client);
     let height = client_height + extra_height;
     let work_area = Area {
         left: work.left,
@@ -3055,6 +3068,10 @@ unsafe extern "system" fn window_proc(
 
     if message == WM_RELEASE_RESULT {
         app.release_check_pending = false;
+        if newer_release_tag(app).is_none() {
+            app.footer_link_focused = false;
+            app.footer_hot = false;
+        }
         refresh_about_menu(hwnd);
         invalidate(hwnd);
         return 0;
@@ -3243,7 +3260,10 @@ unsafe extern "system" fn window_proc(
                 if unsafe { GetCursorPos(&mut point) } != 0 {
                     // SAFETY: `hwnd` is the live window receiving this message.
                     let converted = unsafe { ScreenToClient(hwnd, &mut point) };
-                    converted != 0 && section_hand_cursor_at(app, point)
+                    converted != 0
+                        && (section_hand_cursor_at(app, point)
+                            || footer_link_area(app, window_client_rect(hwnd))
+                                .is_some_and(|area| area.contains(point.x, point.y)))
                 } else {
                     false
                 }
@@ -3264,6 +3284,20 @@ unsafe extern "system" fn window_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = client_point(lparam);
+            if footer_link_area(app, window_client_rect(hwnd))
+                .is_some_and(|area| area.contains(x, y))
+            {
+                app.footer_link_focused = true;
+                app.hints.dismiss();
+                // SAFETY: the live window handles this command after the
+                // current window-procedure borrow has ended.
+                unsafe { PostMessageW(hwnd, WM_COMMAND, menu::ID_OPEN_RELEASE as WPARAM, 0) };
+                invalidate(hwnd);
+                return 0;
+            }
+            if std::mem::replace(&mut app.footer_link_focused, false) {
+                invalidate(hwnd);
+            }
             if app.keyboard_reorder.is_some() {
                 cancel_reordering(app, false);
                 invalidate(hwnd);
@@ -3308,6 +3342,12 @@ unsafe extern "system" fn window_proc(
                     invalidate(hwnd);
                 }
             } else {
+                let footer_hot = footer_link_area(app, window_client_rect(hwnd))
+                    .is_some_and(|area| area.contains(x, y));
+                if footer_hot != app.footer_hot {
+                    app.footer_hot = footer_hot;
+                    invalidate(hwnd);
+                }
                 menu_bar_mouse_move(hwnd, x, y, menu_window::open);
             }
             0
@@ -3333,7 +3373,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSELEAVE => {
             let hint_changed = app.hints.hover(None);
-            if app.bar_hot.take().is_some() || hint_changed {
+            if app.bar_hot.take().is_some() || std::mem::take(&mut app.footer_hot) || hint_changed {
                 invalidate(hwnd);
             }
             0
@@ -3517,15 +3557,23 @@ unsafe extern "system" fn window_proc(
                 VK_TAB => {
                     // SAFETY: reads only the Shift modifier for this keyboard event.
                     let backwards = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
-                    if let Some(button) = app.hints.tab(backwards) {
+                    let footer_was_focused = app.footer_link_focused;
+                    if let Some(button) = tab_focus(app, backwards) {
                         let top = scale(menu::BAR_HEIGHT + 8, app.dpi);
-                        let bottom = client_height(hwnd) - scale(8, app.dpi);
+                        let bottom = client_height(hwnd) - scale(FOOTER_HEIGHT + 8, app.dpi);
                         let delta = (button.top - top).min(0) + (button.bottom - bottom).max(0);
                         let focused = app.hints.focused;
                         scroll_by(hwnd, app, delta);
                         app.hints.focused = focused;
                         invalidate(hwnd);
+                    } else if footer_was_focused != app.footer_link_focused {
+                        invalidate(hwnd);
                     }
+                }
+                VK_RETURN | VK_SPACE if app.footer_link_focused => {
+                    // SAFETY: the live window handles this command after the
+                    // current window-procedure borrow has ended.
+                    unsafe { PostMessageW(hwnd, WM_COMMAND, menu::ID_OPEN_RELEASE as WPARAM, 0) };
                 }
                 VK_RETURN | VK_SPACE if app.hints.focused.is_some() => {
                     app.hints.open = if app.hints.open.is_some() {
@@ -3534,6 +3582,10 @@ unsafe extern "system" fn window_proc(
                         app.hints.focused
                     };
                     app.hints.popup = None;
+                    invalidate(hwnd);
+                }
+                VK_ESCAPE if app.footer_link_focused => {
+                    app.footer_link_focused = false;
                     invalidate(hwnd);
                 }
                 VK_ESCAPE if app.hints.dismiss() => invalidate(hwnd),
@@ -3582,6 +3634,11 @@ fn track_mouse_leave(hwnd: HWND) {
 }
 
 fn client_height(hwnd: HWND) -> i32 {
+    let rect = window_client_rect(hwnd);
+    rect.bottom - rect.top
+}
+
+fn window_client_rect(hwnd: HWND) -> RECT {
     let mut rect = RECT {
         left: 0,
         top: 0,
@@ -3590,7 +3647,7 @@ fn client_height(hwnd: HWND) -> i32 {
     };
     // SAFETY: `rect` is a valid out-pointer.
     unsafe { GetClientRect(hwnd, &mut rect) };
-    rect.bottom - rect.top
+    rect
 }
 
 fn clamp_scroll(hwnd: HWND, app: &mut App) {
@@ -3600,7 +3657,9 @@ fn clamp_scroll(hwnd: HWND, app: &mut App) {
 /// Whether any part of the cards that show live readings is on screen.
 fn live_cards_visible(hwnd: HWND, app: &App) -> bool {
     let (top, bottom) = app.live_span.get();
-    bottom > app.scroll && top < app.scroll + client_height(hwnd)
+    let view_top = app.scroll + scale(menu::BAR_HEIGHT, app.dpi);
+    let view_bottom = app.scroll + client_height(hwnd) - scale(FOOTER_HEIGHT, app.dpi);
+    bottom > view_top && top < view_bottom
 }
 
 fn scroll_by(hwnd: HWND, app: &mut App, delta: i32) {
@@ -3623,14 +3682,7 @@ fn paint(hwnd: HWND, app: &mut App) {
     // SAFETY: paired with EndPaint below on the same window.
     let screen = unsafe { BeginPaint(hwnd, &mut ps) };
 
-    let mut client = RECT {
-        left: 0,
-        top: 0,
-        right: 0,
-        bottom: 0,
-    };
-    // SAFETY: `client` is a valid out-pointer.
-    unsafe { GetClientRect(hwnd, &mut client) };
+    let client = window_client_rect(hwnd);
     let (width, height) = (client.right - client.left, client.bottom - client.top);
 
     if width > 0 && height > 0 {
@@ -3640,15 +3692,29 @@ fn paint(hwnd: HWND, app: &mut App) {
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let previous = SelectObject(memory, bitmap as HGDIOBJ);
 
+            let mut content = client;
+            content.bottom = (content.bottom - scale(FOOTER_HEIGHT, app.dpi)).max(0);
+            // SAFETY: the clip rectangle is within this paint's compatible
+            // bitmap, which remains live until the DC is deleted below.
+            IntersectClipRect(
+                memory,
+                content.left,
+                content.top,
+                content.right,
+                content.bottom,
+            );
             let mut hints = std::mem::take(&mut app.hints);
-            app.content_height = draw(memory, client, app, &mut hints);
+            app.content_height = draw(memory, content, app, &mut hints);
             let old_scroll = app.scroll;
             clamp_scroll(hwnd, app);
             if old_scroll != app.scroll {
                 hints.dismiss();
-                draw(memory, client, app, &mut hints);
+                draw(memory, content, app, &mut hints);
             }
             app.hints = hints;
+            // SAFETY: null resets the clip region on this temporary memory DC.
+            SelectClipRgn(memory, null_mut());
+            draw_footer(memory, client, app);
             BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
             SelectObject(memory, previous);
             DeleteObject(bitmap as HGDIOBJ);
@@ -3658,6 +3724,175 @@ fn paint(hwnd: HWND, app: &mut App) {
 
     // SAFETY: matches the BeginPaint above.
     unsafe { EndPaint(hwnd, &ps) };
+}
+
+fn footer_bounds(client: RECT, dpi: u32) -> RECT {
+    let height = scale(FOOTER_HEIGHT, dpi).min(client.bottom - client.top);
+    RECT {
+        left: client.left,
+        top: client.bottom - height,
+        right: client.right,
+        bottom: client.bottom,
+    }
+}
+
+fn footer_row(client: RECT, dpi: u32, row: i32) -> Area {
+    let footer = footer_bounds(client, dpi);
+    let padding = scale(4, dpi);
+    let line_height = ((footer.bottom - footer.top - 2 * padding) / 4).max(1);
+    let top = footer.top + padding + row * line_height;
+    Area {
+        left: client.left + scale(MARGIN, dpi),
+        top,
+        right: client.right - scale(MARGIN, dpi),
+        bottom: if row == 3 {
+            footer.bottom - padding
+        } else {
+            top + line_height
+        },
+    }
+}
+
+fn newer_release_tag(app: &App) -> Option<String> {
+    match &*app
+        .release_status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+    {
+        release_check::ReleaseStatus::Newer { tag, .. } => Some(tag.clone()),
+        _ => None,
+    }
+}
+
+fn footer_link_area(app: &App, client: RECT) -> Option<Area> {
+    newer_release_tag(app)?;
+    Some(footer_row(client, app.dpi, 1))
+}
+
+fn current_footer_status(app: &App) -> FooterStatus {
+    let release = app
+        .release_status
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    let rows = app.dashboard_rows();
+    footer_status(
+        option_env!("CARGO_PKG_VERSION"),
+        &release,
+        app.elevated,
+        app.process.as_ref(),
+        &rows.numbers,
+    )
+}
+
+fn draw_footer(dc: HDC, client: RECT, app: &App) {
+    let Some(resources) = app.resources.as_ref() else {
+        return;
+    };
+    let palette = app.palette();
+    let footer = footer_bounds(client, app.dpi);
+    let painter = Painter {
+        dc,
+        visible_height: client.bottom,
+    };
+    let status = current_footer_status(app);
+    painter.fill(&footer, resources.card);
+    painter.fill(
+        &RECT {
+            bottom: footer.top + scale(1, app.dpi).max(1),
+            ..footer
+        },
+        resources.border,
+    );
+
+    for (index, text) in [
+        status.version.as_str(),
+        status.update.as_str(),
+        status.privilege.as_str(),
+        status.usage.as_str(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut bounds = rect(footer_row(client, app.dpi, index as i32));
+        let color = match index {
+            1 if status.release_tag.is_some() => {
+                if app.footer_hot || app.footer_link_focused {
+                    palette.text
+                } else {
+                    palette.accent
+                }
+            }
+            1 => palette.muted,
+            2 if app.elevated.is_none() => palette.muted,
+            3 if app.process.is_none() => palette.muted,
+            _ => palette.text,
+        };
+        painter.text(
+            resources.small,
+            color,
+            text,
+            &mut bounds,
+            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+        );
+    }
+
+    if app.footer_link_focused && status.release_tag.is_some() {
+        let focus = rect(footer_row(client, app.dpi, 1));
+        let thickness = scale(1, app.dpi).max(1);
+        for edge in [
+            RECT {
+                bottom: focus.top + thickness,
+                ..focus
+            },
+            RECT {
+                top: focus.bottom - thickness,
+                ..focus
+            },
+            RECT {
+                right: focus.left + thickness,
+                ..focus
+            },
+            RECT {
+                left: focus.right - thickness,
+                ..focus
+            },
+        ] {
+            painter.fill(&edge, resources.accent);
+        }
+    }
+}
+
+fn tab_focus(app: &mut App, backwards: bool) -> Option<Area> {
+    let has_release_link = newer_release_tag(app).is_some();
+    if app.footer_link_focused {
+        app.footer_link_focused = false;
+        return app.hints.tab(backwards);
+    }
+
+    let current_index = app.hints.focused.and_then(|focused| {
+        app.hints
+            .buttons
+            .iter()
+            .position(|hint| hint.card == focused)
+    });
+    let reaches_footer = has_release_link
+        && if app.hints.buttons.is_empty() {
+            current_index.is_none()
+        } else {
+            match (current_index, backwards) {
+                (Some(0), true) => true,
+                (Some(index), false) => index + 1 == app.hints.buttons.len(),
+                _ => false,
+            }
+        };
+    if reaches_footer {
+        app.hints.focused = None;
+        app.hints.open = None;
+        app.footer_link_focused = true;
+        return None;
+    }
+    app.hints.tab(backwards)
 }
 
 struct Painter {

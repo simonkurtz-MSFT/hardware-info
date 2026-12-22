@@ -99,6 +99,7 @@ impl ProcessMeter {
 
         Some(ProcessUsage {
             cpu_tenths,
+            cpu_unavailable: cpu.is_none(),
             total_tenth_mb: tenth_mb(total),
             private_tenth_mb: tenth_mb(private),
         })

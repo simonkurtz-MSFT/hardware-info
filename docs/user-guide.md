@@ -32,6 +32,15 @@ minimize behavior. **Settings > Label alignment** chooses left-aligned or right-
 label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and
 keeps values in the same column. Sensor-bar layouts and unlabeled continuation rows are unchanged.
 
+A fixed footer stays visible while dashboard cards scroll. It shows the installed version, release
+check state, current privilege context and Hardware Info's own CPU and working-set memory use.
+Process CPU is a share of the machine's total CPU capacity; it is not system-wide CPU use. It shows
+`measuring` until a CPU baseline exists and `unavailable` if Windows cannot read the process times.
+Working-set memory is unavailable if Windows cannot read it. A newer release appears as a
+keyboard-accessible link in the footer. The footer only displays the result of an existing manual or
+opted-in startup check; it never starts a check itself. Activating the link opens the release page
+in the browser.
+
 Drag a section by its grip (the pointer becomes a hand) to change its order or move it between
 columns. For a keyboard alternative, press F6 to begin rearranging, use Tab or Shift+Tab to select a
 section, Up/Down to reorder it, Left/Right to move it between columns, then Enter or Space to save;
@@ -45,9 +54,10 @@ number preferences, the window reports the error and displays ungrouped numbers 
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
 
-About offers a manual release check and stays open while checking. When a newer release is found, its green version link
-appears directly below the installed version. Select it with the mouse or keyboard to open that release on GitHub; the
-browser makes its own request. Automatic startup checks are off by default and can be enabled in Settings.
+About offers a manual release check and stays open while checking. When a newer release is found,
+its green version link appears directly below the installed version in About and in the footer.
+Select either link with the mouse or keyboard to open that release on GitHub; the browser makes its
+own request. Automatic startup checks are off by default and can be enabled in Settings.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.
