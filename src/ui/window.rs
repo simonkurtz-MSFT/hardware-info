@@ -1778,13 +1778,11 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
     invalidate(hwnd);
 }
 
-fn menu_bar_mouse_move(hwnd: HWND, x: i32, y: i32, open: OpenPopup) {
+fn menu_bar_mouse_move(hwnd: HWND, x: i32, y: i32) {
     let Some(app) = app_from_window(hwnd) else {
         return;
     };
     let hot = menu::bar_menu_at(x, y, |value| scale(value, app.dpi));
-    let open_settings =
-        hot == Some(BarMenu::Settings) && app.bar_hot != hot && app.menu_popup.is_null();
     let over_content = y >= scale(menu::BAR_HEIGHT, app.dpi) && app.menu_popup.is_null();
     let hint_changed = app.hints.hover(over_content.then_some((x, y)));
     if hot != app.bar_hot || hint_changed {
@@ -1793,9 +1791,6 @@ fn menu_bar_mouse_move(hwnd: HWND, x: i32, y: i32, open: OpenPopup) {
         if hot.is_some() || app.hints.open.is_some() {
             track_mouse_leave(hwnd);
         }
-    }
-    if open_settings {
-        toggle_menu_with(hwnd, BarMenu::Settings, false, open);
     }
 }
 
@@ -3308,7 +3303,7 @@ unsafe extern "system" fn window_proc(
                     invalidate(hwnd);
                 }
             } else {
-                menu_bar_mouse_move(hwnd, x, y, menu_window::open);
+                menu_bar_mouse_move(hwnd, x, y);
             }
             0
         }

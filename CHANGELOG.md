@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Restrict automatic MSIX packaging to the highest published stable SemVer release and verify the downloaded MSIX assets before publishing.
 
+### Fixed
+
+- Keep menu-header hover highlighting from opening Settings before the user opens a menu.
+
 ## [1.1.0-beta.1] - 2026-12-21
 
 ### Added
