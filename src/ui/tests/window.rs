@@ -169,7 +169,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
 fn unavailable_cards_take_no_space_and_toggle_without_a_new_sample() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();
-    app.elevated = Some(true);
+    app.elevated = Some(!cfg!(feature = "microsoft-store"));
     app.rebuild_resources();
     let dc = Canvas::new();
     let client = RECT {
@@ -636,7 +636,7 @@ fn open_settings_menu_reflects_applied_choices_and_reset() {
     toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
     let popup = app_from_window(window.0).unwrap().menu_popup;
     let app = app_from_window(window.0).unwrap();
-    app.elevated = Some(true);
+    app.elevated = Some(!cfg!(feature = "microsoft-store"));
     let changed = Settings {
         unit: TemperatureUnit::Fahrenheit,
         theme: Theme::Dark,
@@ -665,7 +665,7 @@ fn open_settings_menu_reflects_applied_choices_and_reset() {
 #[test]
 fn settings_command_refreshes_the_open_popup() {
     let mut app = dashboard();
-    app.elevated = Some(true);
+    app.elevated = Some(!cfg!(feature = "microsoft-store"));
     let window = HiddenWindow::new(app);
     toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
     let popup = app_from_window(window.0).unwrap().menu_popup;
@@ -1231,6 +1231,7 @@ fn a_system_setting_change_preserves_the_explicit_theme() {
 }
 
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn unknown_privilege_blocks_both_a_retry_and_a_new_run_as_selection() {
     let window = HiddenWindow::new(dashboard());
     for change_mode in [false, true] {
@@ -1281,7 +1282,7 @@ fn preferences_remain_active_after_a_save_failure_and_pending_restarts_block_edi
     assert_eq!(window.take_message(WM_SETTINGS_ERROR).unwrap().wParam, 5);
 
     let app = app_from_window(window.0).unwrap();
-    app.elevated = Some(true);
+    app.elevated = Some(!cfg!(feature = "microsoft-store"));
     apply_settings_with(window.0, app, new, false, |_| {
         panic!("unchanged settings should not be saved")
     });
@@ -1306,6 +1307,7 @@ fn preferences_remain_active_after_a_save_failure_and_pending_restarts_block_edi
 
 // Negative: a restart with no profile is reported without saving or launching.
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn privilege_change_without_a_profile_posts_a_handoff_failure() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();
@@ -1570,6 +1572,7 @@ fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
 }
 
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
     fn sample_fixture(hwnd: usize, shared: &Shared, logical_processors: u32) {
         sample_on_worker(hwnd, shared, logical_processors, || {
@@ -1750,6 +1753,7 @@ fn dpi_change_updates_resources_and_remeasures_the_dashboard() {
 // Positive and negative: only a recognized handoff with the verified
 // requested privilege can replace stored preferences at startup.
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn startup_uses_handoff_settings_only_for_a_matching_child() {
     let stored = Settings::default();
     let replacement = Settings {
@@ -1823,14 +1827,22 @@ fn startup_uses_the_selected_profile_and_defers_only_the_placement_error() {
         ..Settings::default()
     };
     let read_settings = |token| {
-        assert_ne!(token, 0);
+        if cfg!(feature = "microsoft-store") {
+            assert_eq!(token, 0);
+        } else {
+            assert_ne!(token, 0);
+        }
         Ok(Settings {
             run_as: RunAs::StandardUser,
             ..Settings::default()
         })
     };
     let read_placement = |token| {
-        assert_ne!(token, 0);
+        if cfg!(feature = "microsoft-store") {
+            assert_eq!(token, 0);
+        } else {
+            assert_ne!(token, 0);
+        }
         Err(5)
     };
     assert_eq!(
@@ -1848,20 +1860,23 @@ fn startup_uses_the_selected_profile_and_defers_only_the_placement_error() {
             placement_load_error: Some(5),
         })
     );
-    let argument = OsString::from(handoff::arguments(HandoffRequest {
-        settings: stored,
-        reset: false,
-    }));
-    assert_eq!(
-        prepare_startup(
-            Some(true),
-            Some(&profile),
-            &[argument],
-            read_settings,
-            |_| Ok(None)
-        ),
-        Err(StartupFailure::InvalidHandoffPrivilege)
-    );
+    #[cfg(not(feature = "microsoft-store"))]
+    {
+        let argument = OsString::from(handoff::arguments(HandoffRequest {
+            settings: stored,
+            reset: false,
+        }));
+        assert_eq!(
+            prepare_startup(
+                Some(true),
+                Some(&profile),
+                &[argument],
+                read_settings,
+                |_| Ok(None)
+            ),
+            Err(StartupFailure::InvalidHandoffPrivilege)
+        );
+    }
 }
 
 // Positive: dispatch a real close message to a hidden dashboard and let

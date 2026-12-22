@@ -17,6 +17,8 @@ const crypto = require('node:crypto');
 const VERSION_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 // Examples: 0 and 01; the latter is rejected as a prerelease identifier below.
 const NUMERIC_IDENTIFIER_PATTERN = /^\d+$/;
+// Existing releases may use a v prefix or build metadata; neither affects stable precedence.
+const STABLE_RELEASE_PATTERN = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 // These patterns target the repository's Cargo and Keep a Changelog formats, not arbitrary TOML or Markdown.
 // Example section: [package]\nname = "hardware-info"\nversion = "1.2.3"\n
@@ -57,6 +59,35 @@ function isPrerelease(version) {
   return version.includes('-');
 }
 
+function isLatestStable(version, pages) {
+  assertVersion(version);
+  if (!Array.isArray(pages) || pages.some((page) => !Array.isArray(page))) {
+    throw new Error('Invalid paginated GitHub releases response');
+  }
+  const candidate = version.split('-')[0].split('.').map(BigInt);
+  let latest = !isPrerelease(version);
+  for (const page of pages) {
+    for (const entry of page) {
+      if (!entry || typeof entry.tag_name !== 'string' ||
+          typeof entry.draft !== 'boolean' || typeof entry.prerelease !== 'boolean') {
+        throw new Error('Invalid GitHub release record');
+      }
+      if (entry.draft || entry.prerelease) continue;
+      const match = STABLE_RELEASE_PATTERN.exec(entry.tag_name);
+      if (!match || match[0] !== entry.tag_name) continue;
+      const existing = match.slice(1, 4).map(BigInt);
+      for (let i = 0; i < 3; i++) {
+        if (existing[i] !== candidate[i]) {
+          if (existing[i] > candidate[i]) latest = false;
+          break;
+        }
+        if (i === 2) latest = false;
+      }
+    }
+  }
+  return latest;
+}
+
 function validateInputs(version, manifest, lock, changelog) {
   assertVersion(version);
   const packageSection = manifest.match(MANIFEST_PACKAGE_PATTERN);
@@ -85,47 +116,67 @@ function validateInputs(version, manifest, lock, changelog) {
   return `${body}\n`;
 }
 
-function assetNames(version) {
+function assetNames(version, includeStorePackages = false) {
   assertVersion(version);
-  return [`hardware-info-${version}-windows-x64.zip`, `hardware-info-${version}-windows-arm64.zip`];
+  if (typeof includeStorePackages !== 'boolean') {
+    throw new Error('Store package selection must be true or false');
+  }
+  if (includeStorePackages && isPrerelease(version)) {
+    throw new Error('Microsoft Store packages require a stable version');
+  }
+  const names = [`hardware-info-${version}-windows-x64.zip`, `hardware-info-${version}-windows-arm64.zip`];
+  if (includeStorePackages) {
+    names.push(`hardware-info-${version}-windows-x64.msix`, `hardware-info-${version}-windows-arm64.msix`);
+  }
+  return names;
 }
 
 function hash(file) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function checksums(directory, version) {
-  return assetNames(version).map((name) => `${hash(path.join(directory, name))}  ${name}`).join('\n') + '\n';
+function checksums(directory, version, includeStorePackages = false) {
+  return assetNames(version, includeStorePackages)
+    .map((name) => `${hash(path.join(directory, name))}  ${name}`).join('\n') + '\n';
 }
 
-function verify(directory, version) {
+function verify(directory, version, includeStorePackages = false) {
   // Reject extra or missing assets as well as altered bytes before publication.
-  const expected = [...assetNames(version), 'SHA256SUMS.txt'];
+  const expected = [...assetNames(version, includeStorePackages), 'SHA256SUMS.txt'];
   const actual = fs.readdirSync(directory).sort();
   if (actual.join('\n') !== expected.sort().join('\n')) {
     throw new Error(`Expected exactly these release assets: ${expected.join(', ')}`);
   }
-  if (fs.readFileSync(path.join(directory, 'SHA256SUMS.txt'), 'utf8') !== checksums(directory, version)) {
+  if (fs.readFileSync(path.join(directory, 'SHA256SUMS.txt'), 'utf8') !== checksums(directory, version, includeStorePackages)) {
     throw new Error('Release asset checksums do not match');
   }
 }
 
 if (require.main === module) {
   try {
-    const [command, version, directory] = process.argv.slice(2);
+    const [command, version, directory, storePackages] = process.argv.slice(2);
+    const storeSelection = command === 'asset-names' ? directory : storePackages;
+    if (storeSelection !== undefined && !['true', 'false'].includes(storeSelection)) {
+      throw new Error('Store package selection must be true or false');
+    }
+    const includeStorePackages = storeSelection === 'true';
     if (command === 'prepare') {
       const read = (file) => fs.readFileSync(file, 'utf8');
       const notes = validateInputs(version, read('Cargo.toml'), read('Cargo.lock'), read('CHANGELOG.md'));
       fs.writeFileSync(directory, notes);
     } else if (command === 'prerelease') {
       console.log(isPrerelease(version));
+    } else if (command === 'latest-stable') {
+      console.log(isLatestStable(version, JSON.parse(fs.readFileSync(directory, 'utf8'))));
+    } else if (command === 'asset-names') {
+      console.log(assetNames(version, includeStorePackages).join('\n'));
     } else if (command === 'checksums') {
-      fs.writeFileSync(path.join(directory, 'SHA256SUMS.txt'), checksums(directory, version));
-      verify(directory, version);
+      fs.writeFileSync(path.join(directory, 'SHA256SUMS.txt'), checksums(directory, version, includeStorePackages));
+      verify(directory, version, includeStorePackages);
     } else if (command === 'verify') {
-      verify(directory, version);
+      verify(directory, version, includeStorePackages);
     } else {
-      throw new Error('Expected prepare, prerelease, checksums or verify');
+      throw new Error('Expected prepare, prerelease, latest-stable, asset-names, checksums or verify');
     }
   } catch (error) {
     console.error(error.message);
@@ -133,4 +184,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assertVersion, isPrerelease, validateInputs, assetNames, checksums, verify };
+module.exports = { assertVersion, isPrerelease, isLatestStable, validateInputs, assetNames, checksums, verify };

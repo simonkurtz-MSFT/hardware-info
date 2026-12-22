@@ -844,18 +844,32 @@ fn startup_settings(
     stored: Settings,
     elevated: Option<bool>,
 ) -> Option<(Settings, StartupAction)> {
-    let request = match arguments {
-        [argument] => argument.to_str().and_then(handoff::parse_argument),
-        _ => None,
-    };
-    let settings = request.map_or(stored, |request| request.settings);
-    let child = request.is_some();
-    if child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
-        return None;
+    #[cfg(feature = "microsoft-store")]
+    {
+        let _ = (arguments, elevated);
+        Some((
+            Settings {
+                run_as: RunAs::StandardUser,
+                ..stored
+            },
+            StartupAction::from_transition(TransitionDecision::AlreadyActive),
+        ))
     }
-    let action =
-        StartupAction::from_transition(transition_decision(settings.run_as, elevated, child));
-    Some((settings, action))
+    #[cfg(not(feature = "microsoft-store"))]
+    {
+        let request = match arguments {
+            [argument] => argument.to_str().and_then(handoff::parse_argument),
+            _ => None,
+        };
+        let settings = request.map_or(stored, |request| request.settings);
+        let child = request.is_some();
+        if child && !elevated.is_some_and(|active| settings.run_as.is_active(active)) {
+            return None;
+        }
+        let action =
+            StartupAction::from_transition(transition_decision(settings.run_as, elevated, child));
+        Some((settings, action))
+    }
 }
 
 fn message_loop() -> i32 {
@@ -1874,6 +1888,11 @@ fn apply_settings_with(
     reset: bool,
     persist: impl FnOnce(usize) -> Result<(), u32>,
 ) {
+    #[cfg(feature = "microsoft-store")]
+    let new = Settings {
+        run_as: RunAs::StandardUser,
+        ..new
+    };
     let old = app.settings;
     if app.handoff_pending {
         return;

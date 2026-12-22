@@ -16,8 +16,8 @@ const notes = '# Changelog\n\n## [Unreleased]\n\n## [1.2.3] - 2026-01-01\n\n### 
 const CHANGE_NOTE_PATTERN = /Fixed a problem/;
 // Example: prerelease: ${{ steps.validate.outputs.prerelease }}
 const VALIDATED_OUTPUT_PATTERN = /prerelease: \$\{\{ steps\.validate\.outputs\.prerelease \}\}/;
-// Example: prerelease=$(node .github/scripts/release.cjs prerelease "$VERSION")
-const CLASSIFICATION_COMMAND_PATTERN = /prerelease=\$\(node \.github\/scripts\/release\.cjs prerelease "\$VERSION"\)/;
+// Example: prerelease="$(node .github/scripts/release.cjs prerelease "$VERSION")"
+const CLASSIFICATION_COMMAND_PATTERN = /prerelease="\$\(node \.github\/scripts\/release\.cjs prerelease "\$VERSION"\)"/;
 // Example: PRERELEASE: ${{ needs.validate.outputs.prerelease }}
 const PUBLISH_INPUT_PATTERN = /PRERELEASE: \$\{\{ needs\.validate\.outputs\.prerelease \}\}/;
 // Example: the indented release_flags=() through gh release create lines, before gh release upload.
@@ -67,6 +67,46 @@ test('classifies only valid prerelease tags for publishing', () => {
     assert.equal(result.status, 0);
     assert.equal(result.stdout.trim(), expected);
   }
+});
+
+test('Store packages are restricted to a new highest published stable SemVer', (t) => {
+  const record = (tag_name, overrides = {}) => ({ tag_name, draft: false, prerelease: false, ...overrides });
+  const pages = [
+    [record('1.9.9'), record('1.11.0-alpha'), record('8.0.0', { draft: true })],
+    [record('2.0.0', { prerelease: true }), record('not-a-version'), record('v1.10.0+build.42')],
+  ];
+  assert.equal(release.isLatestStable('1.10.1', pages), true);
+  assert.equal(release.isLatestStable('1.10.0', pages), false);
+  assert.equal(release.isLatestStable('1.2.0', pages), false);
+  assert.equal(release.isLatestStable('1.10.1-beta.1', pages), false);
+  assert.equal(release.isLatestStable('0.0.0', [[]]), true);
+  assert.equal(release.isLatestStable('65535.0.0', [[record('65536.0.0')]]), false);
+  assert.throws(() => release.isLatestStable('1.0.0', {}), /response/);
+  assert.throws(() => release.isLatestStable('1.0.0', [[{ tag_name: '1.0.0' }]]), /record/);
+  assert.throws(() => release.isLatestStable('invalid', [[]]), /SemVer/);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardware-release-list-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const json = path.join(dir, 'releases.json');
+  fs.writeFileSync(json, JSON.stringify(pages));
+  const script = path.resolve(__dirname, '../../.github/scripts/release.cjs');
+  const result = spawnSync(process.execPath, [script, 'latest-stable', '1.10.1', json], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'true');
+  fs.writeFileSync(json, '{');
+  assert.notEqual(spawnSync(process.execPath, [script, 'latest-stable', '1.10.1', json]).status, 0);
+});
+
+test('release workflow gates Store packaging and verifies downloaded MSIX assets', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
+  const packager = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-release.ps1'), 'utf8');
+  assert.match(workflow, /gh api --paginate --slurp "repos\/\$REPOSITORY\/releases\?per_page=100"/);
+  assert.match(workflow, /STORE_LATEST_STABLE: \$\{\{ needs\.validate\.outputs\.latest_stable \}\}/);
+  assert.match(packager, /\$env:STORE_LATEST_STABLE -eq 'true'/);
+  assert.match(packager, /Prereleases cannot produce Microsoft Store packages/);
+  assert.equal((workflow.match(/^\s+check_store_latest$/gm) ?? []).length, 2);
+  assert.match(workflow, /--pattern '\*\.msix'/);
+  assert.match(workflow, /verify "\$VERSION" "\$RUNNER_TEMP\/downloaded" "\$STORE_PACKAGES"/);
 });
 
 test('requires matching manifest, lockfile and reviewed version notes', () => {
@@ -136,6 +176,30 @@ test('requires exactly the named assets and checks their bytes', (t) => {
   fs.writeFileSync(path.join(dir, x64), 'x64');
   fs.writeFileSync(path.join(dir, 'extra.zip'), '');
   assert.throws(() => release.verify(dir, '1.2.3'), ASSET_SET_ERROR_PATTERN);
+});
+
+test('Store packages are optional stable-only assets covered by the release checksums', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardware-store-release-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const zipNames = release.assetNames('1.2.3');
+  const allNames = release.assetNames('1.2.3', true);
+  assert.equal(zipNames.length, 2);
+  assert.deepEqual(allNames.slice(0, 2), zipNames);
+  assert.ok(allNames.includes('hardware-info-1.2.3-windows-x64.msix'));
+  assert.ok(allNames.includes('hardware-info-1.2.3-windows-arm64.msix'));
+  assert.throws(() => release.assetNames('1.2.3-beta.1', true), /stable version/);
+
+  for (const name of allNames) fs.writeFileSync(path.join(dir, name), name);
+  fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), release.checksums(dir, '1.2.3', true));
+  assert.doesNotThrow(() => release.verify(dir, '1.2.3', true));
+  assert.throws(() => release.verify(dir, '1.2.3'), ASSET_SET_ERROR_PATTERN);
+  fs.writeFileSync(path.join(dir, allNames[2]), 'changed package');
+  assert.throws(() => release.verify(dir, '1.2.3', true), CHECKSUM_ERROR_PATTERN);
+
+  const script = path.resolve(__dirname, '../../.github/scripts/release.cjs');
+  const result = spawnSync(process.execPath, [script, 'asset-names', '1.2.3', 'true'], { encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.deepEqual(result.stdout.trim().split('\n'), allNames);
 });
 
 test('validation failure returns a nonzero process status', () => {

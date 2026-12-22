@@ -570,6 +570,7 @@ fn diagnostics_explain_when_active_mode_cannot_be_saved() {
 }
 
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn failed_transition_remembers_actual_mode_without_changing_other_preferences() {
     for (active, expected) in [(true, RunAs::Administrator), (false, RunAs::StandardUser)] {
         for outcome in [

@@ -241,12 +241,14 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: v.menu_label(),
         checked: *v == settings.theme,
     }));
-    entries.push(Entry::Heading("Run as (restart now)"));
-    entries.extend(RunAs::ALL.iter().enumerate().map(|(i, v)| Entry::Choice {
-        id: ID_RUN_AS + i as u32,
-        label: v.menu_label(),
-        checked: *v == settings.run_as,
-    }));
+    if RunAs::ALL.len() > 1 {
+        entries.push(Entry::Heading("Run as (restart now)"));
+        entries.extend(RunAs::ALL.iter().enumerate().map(|(i, v)| Entry::Choice {
+            id: ID_RUN_AS + i as u32,
+            label: v.menu_label(),
+            checked: *v == settings.run_as,
+        }));
+    }
     entries.push(Entry::Heading("Minimize to"));
     entries.extend(
         MinimizeTo::ALL

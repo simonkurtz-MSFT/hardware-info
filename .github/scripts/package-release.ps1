@@ -11,6 +11,25 @@ public static class ReleaseIconInspection {
 '@
 
 $version = $env:RELEASE_VERSION
+$storeIdentity = @(
+    $env:STORE_PACKAGE_NAME,
+    $env:STORE_PACKAGE_PUBLISHER,
+    $env:STORE_DISPLAY_NAME,
+    $env:STORE_PUBLISHER_DISPLAY_NAME
+)
+$configuredStoreIdentity = @($storeIdentity | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count
+if ($configuredStoreIdentity -ne 0 -and $configuredStoreIdentity -ne $storeIdentity.Count) {
+    throw 'Configure all four Microsoft Store identity variables or leave all four empty.'
+}
+if ($env:STORE_LATEST_STABLE -notin @('true', 'false')) {
+    throw 'STORE_LATEST_STABLE must be true or false.'
+}
+$prerelease = node .github\scripts\release.cjs prerelease $version
+if ($env:STORE_LATEST_STABLE -eq 'true' -and $prerelease -eq 'true') {
+    throw 'Prereleases cannot produce Microsoft Store packages.'
+}
+$includeStorePackages = $configuredStoreIdentity -eq $storeIdentity.Count -and $env:STORE_LATEST_STABLE -eq 'true'
+$storePackages = $includeStorePackages.ToString().ToLowerInvariant()
 $targetDirectory = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).target_directory
 $output = Join-Path $env:RUNNER_TEMP 'release-bundle\release-assets'
 New-Item -ItemType Directory -Path $output -Force | Out-Null
@@ -73,5 +92,27 @@ foreach ($arch in @(
     } else {
         Write-Host 'ARM64 package was cross-built and inspected, not executed.'
     }
+
+    if ($includeStorePackages) {
+        cargo build --release --locked --features microsoft-store --target $arch.Target
+        $storeExe = Join-Path $targetDirectory "$($arch.Target)\release\hardware-info.exe"
+        $msix = Join-Path $output "hardware-info-$version-windows-$($arch.Name).msix"
+        & .github\scripts\package-msix.ps1 `
+            -Executable $storeExe `
+            -OutputPath $msix `
+            -PackageName $env:STORE_PACKAGE_NAME `
+            -Publisher $env:STORE_PACKAGE_PUBLISHER `
+            -DisplayName $env:STORE_DISPLAY_NAME `
+            -PublisherDisplayName $env:STORE_PUBLISHER_DISPLAY_NAME `
+            -Version "$version.0" `
+            -Architecture $arch.Name
+    } elseif ($env:STORE_LATEST_STABLE -ne 'true') {
+        Write-Host 'Microsoft Store packages require the highest stable SemVer release; this release contains ZIP assets only.'
+    } else {
+        Write-Host 'Microsoft Store identity is not configured; this release contains ZIP assets only.'
+    }
 }
-node .github\scripts\release.cjs checksums $version $output
+node .github\scripts\release.cjs checksums $version $output $storePackages
+if ($env:GITHUB_OUTPUT) {
+    "store_packages=$storePackages" | Add-Content -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8
+}
