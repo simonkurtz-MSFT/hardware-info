@@ -59,7 +59,9 @@ not add any of the following, even optionally or "just for diagnostics":
   destinations. `src/ui/tray.rs` may only add, set the version of and delete one icon (`Shell_NotifyIconW` and its flags), never show balloon notifications. The only other permitted Shell action is
   the explicit browser handoff below;
 - persisting or exporting data beyond what the user explicitly prints. Only `src/ui/settings_store.rs` may save window settings under `HKEY_CURRENT_USER\Software\Hardware Info`: refresh interval,
-  temperature unit, theme, run as, minimize to, show unavailable values (off by default), normal window position and size plus its DPI scale, and the release-check opt-in.
+  temperature unit, theme, run as, minimize to, show unavailable values (off by default), dashboard
+  section order and columns, normal window position and size plus its DPI scale, and the release-check
+  opt-in.
   Placement stores no monitor identity. Never persist readings, device details, release responses, check history or logs;
 - reading data that identifies the machine, its parts or its user: serial numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and computer, user or domain names. The Processor,
   Memory and Mainboard details show specifications only. The firmware's SMBIOS table is read only in `src/lib/smbios.rs`, which takes a pinned list of descriptive fields by offset; `tests/privacy.rs`

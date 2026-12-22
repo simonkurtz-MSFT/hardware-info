@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Added left/right label alignment choices for window label/value rows, with right-aligned labels and vertically aligned colons. Left alignment remains the default and reset behavior.
 - Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
+- Drag-and-drop and keyboard controls for rearranging dashboard sections, with a hand cursor on the drag grip and the layout saved in the user's settings.
 
 ### Changed
 
@@ -265,7 +266,7 @@ Readings depend on Windows and firmware support; unavailable values are not gues
   remains. `--json` is unchanged.
 - The Settings drop-down gained a **Minimize to** group, so it is taller. On a screen too short for it, its rows are squeezed (to at most 70% of their height) so the whole drop-down stays inside the
   monitor's work area instead of running off the bottom.
-- The "No data at rest" privacy guarantee now reads "No sensor data at rest": readings and device details are still never written, and the only thing saved is the five settings above.
+- The "No data at rest" privacy guarantee now reads "No sensor data at rest": readings and device details are still never written, and only local preferences are saved.
 - The app installs no drivers and loads no vendor libraries. The existing administrator option can now enable a read-only Surface Serial Hub query. The process-launch policy still has only the UAC
   exception below.
 - The dashboard uses two columns when wide and one when narrow. Multicolor SVG icons identify the cards. Hovering over a blue information icon opens its note without a click; moving away dismisses it.

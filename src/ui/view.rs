@@ -367,6 +367,7 @@ impl Columns {
         }
     }
 
+    #[cfg(test)]
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
             Card::System
@@ -379,6 +380,19 @@ impl Columns {
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
             Card::App => self.next[1] < self.next[0],
         };
+        self.place_on(height, right)
+    }
+
+    pub fn place_in(&mut self, height: i32, column: LayoutColumn) -> Area {
+        let right = match column {
+            LayoutColumn::Left => false,
+            LayoutColumn::Right => true,
+            LayoutColumn::Balanced => self.next[1] < self.next[0],
+        };
+        self.place_on(height, right)
+    }
+
+    fn place_on(&mut self, height: i32, right: bool) -> Area {
         let index = usize::from(self.split && right);
         let left = self.left + index as i32 * (self.width + self.gap);
         let top = self.next[index];
@@ -398,6 +412,409 @@ impl Columns {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutColumn {
+    Left,
+    Right,
+    Balanced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SectionId {
+    System,
+    Displays,
+    Mainboard,
+    Power,
+    Fans,
+    Temperatures,
+    Storage,
+    Processor,
+    Graphics,
+    NeuralProcessing,
+    Memory,
+    App,
+}
+
+impl SectionId {
+    pub const ALL: [Self; 12] = [
+        Self::System,
+        Self::Displays,
+        Self::Mainboard,
+        Self::Power,
+        Self::Fans,
+        Self::Temperatures,
+        Self::Storage,
+        Self::Processor,
+        Self::Graphics,
+        Self::NeuralProcessing,
+        Self::Memory,
+        Self::App,
+    ];
+
+    pub fn card(self) -> Card {
+        match self {
+            Self::System => Card::System,
+            Self::Displays => Card::Displays,
+            Self::Mainboard => Card::Mainboard,
+            Self::Power => Card::Power,
+            Self::Fans => Card::Fans,
+            Self::Temperatures => Card::Temperatures,
+            Self::Storage => Card::Storage,
+            Self::Processor => Card::Processor,
+            Self::Graphics => Card::Graphics,
+            Self::NeuralProcessing => Card::NeuralProcessing,
+            Self::Memory => Card::Memory,
+            Self::App => Card::App,
+        }
+    }
+
+    fn stable_name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Displays => "displays",
+            Self::Mainboard => "mainboard",
+            Self::Power => "power",
+            Self::Fans => "fans",
+            Self::Temperatures => "temperatures",
+            Self::Storage => "storage",
+            Self::Processor => "processor",
+            Self::Graphics => "graphics",
+            Self::NeuralProcessing => "neural-processing",
+            Self::Memory => "memory",
+            Self::App => "app",
+        }
+    }
+
+    fn from_stable_name(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|section| section.stable_name() == name)
+    }
+
+    pub fn default_column(self) -> LayoutColumn {
+        match self {
+            Self::System
+            | Self::Displays
+            | Self::Mainboard
+            | Self::Power
+            | Self::Fans
+            | Self::Temperatures
+            | Self::Storage => LayoutColumn::Left,
+            Self::Processor | Self::Graphics | Self::NeuralProcessing | Self::Memory => {
+                LayoutColumn::Right
+            }
+            Self::App => LayoutColumn::Balanced,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        self.card().title()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionPlacement {
+    pub section: SectionId,
+    pub column: LayoutColumn,
+}
+
+/// User-selected order for the two fixed-width dashboard columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SectionLayout {
+    left: Vec<SectionId>,
+    right: Vec<SectionId>,
+    balanced: Option<SectionId>,
+}
+
+impl Default for SectionLayout {
+    fn default() -> Self {
+        Self {
+            left: vec![
+                SectionId::System,
+                SectionId::Displays,
+                SectionId::Mainboard,
+                SectionId::Power,
+                SectionId::Fans,
+                SectionId::Temperatures,
+                SectionId::Storage,
+            ],
+            right: vec![
+                SectionId::Processor,
+                SectionId::Graphics,
+                SectionId::NeuralProcessing,
+                SectionId::Memory,
+            ],
+            balanced: Some(SectionId::App),
+        }
+    }
+}
+
+impl SectionLayout {
+    pub fn parse(stored: Option<&str>) -> Self {
+        let Some(entries) = stored.and_then(|value| value.strip_prefix("v1;")) else {
+            return Self::default();
+        };
+        let mut layout = Self {
+            left: Vec::new(),
+            right: Vec::new(),
+            balanced: None,
+        };
+        let mut seen = Vec::new();
+        for entry in entries.split(';').filter(|entry| !entry.is_empty()) {
+            let Some((name, column)) = entry.split_once(':') else {
+                return Self::default();
+            };
+            if column.contains(':') {
+                return Self::default();
+            }
+            let Some(section) = SectionId::from_stable_name(name) else {
+                continue;
+            };
+            if seen.contains(&section) {
+                continue;
+            }
+            let Some(column) = (match column {
+                "L" => Some(LayoutColumn::Left),
+                "R" => Some(LayoutColumn::Right),
+                "B" => Some(LayoutColumn::Balanced),
+                _ => None,
+            }) else {
+                return Self::default();
+            };
+            if column == LayoutColumn::Balanced && section != SectionId::App {
+                continue;
+            }
+            seen.push(section);
+            layout.insert(section, column, usize::MAX);
+        }
+
+        if seen.is_empty() {
+            return Self::default();
+        }
+        for section in SectionId::ALL {
+            if !seen.contains(&section) {
+                layout.insert(section, section.default_column(), usize::MAX);
+            }
+        }
+        layout
+    }
+
+    pub fn encode(&self) -> String {
+        let mut entries = Vec::with_capacity(SectionId::ALL.len());
+        for (sections, column) in [
+            (&self.left, LayoutColumn::Left),
+            (&self.right, LayoutColumn::Right),
+        ] {
+            entries.extend(
+                sections
+                    .iter()
+                    .map(|section| format!("{}:{}", section.stable_name(), column.code())),
+            );
+        }
+        if let Some(section) = self.balanced {
+            entries.push(format!("{}:B", section.stable_name()));
+        }
+        format!("v1;{}", entries.join(";"))
+    }
+
+    pub fn placements(&self) -> impl Iterator<Item = SectionPlacement> + '_ {
+        self.left
+            .iter()
+            .map(|section| SectionPlacement {
+                section: *section,
+                column: LayoutColumn::Left,
+            })
+            .chain(self.right.iter().map(|section| SectionPlacement {
+                section: *section,
+                column: LayoutColumn::Right,
+            }))
+            .chain(self.balanced.iter().map(|section| SectionPlacement {
+                section: *section,
+                column: LayoutColumn::Balanced,
+            }))
+    }
+
+    pub fn column(&self, section: SectionId) -> Option<LayoutColumn> {
+        if self.left.contains(&section) {
+            Some(LayoutColumn::Left)
+        } else if self.right.contains(&section) {
+            Some(LayoutColumn::Right)
+        } else {
+            self.balanced
+                .filter(|balanced| *balanced == section)
+                .map(|_| LayoutColumn::Balanced)
+        }
+    }
+
+    pub fn position(&self, section: SectionId) -> Option<usize> {
+        self.left
+            .iter()
+            .position(|candidate| *candidate == section)
+            .or_else(|| {
+                self.right
+                    .iter()
+                    .position(|candidate| *candidate == section)
+            })
+            .or_else(|| {
+                self.balanced
+                    .filter(|candidate| *candidate == section)
+                    .map(|_| 0)
+            })
+    }
+
+    pub fn move_before(&mut self, section: SectionId, target: SectionId, after: bool) -> bool {
+        if section == target {
+            return false;
+        }
+        let Some(target_column) = self.column(target) else {
+            return false;
+        };
+        let (column, mut target_index) = match target_column {
+            LayoutColumn::Left => {
+                let Some(position) = self.position(target) else {
+                    return false;
+                };
+                (target_column, position)
+            }
+            LayoutColumn::Right => {
+                let Some(position) = self.position(target) else {
+                    return false;
+                };
+                (target_column, position)
+            }
+            LayoutColumn::Balanced => (LayoutColumn::Right, self.right.len()),
+        };
+        if target_column != LayoutColumn::Balanced {
+            target_index += usize::from(after);
+        }
+        if self.column(section) == Some(column)
+            && self
+                .position(section)
+                .is_some_and(|position| position < target_index)
+        {
+            target_index -= 1;
+        }
+        self.move_to(section, column, target_index)
+    }
+
+    pub fn move_to(&mut self, section: SectionId, column: LayoutColumn, index: usize) -> bool {
+        if column == LayoutColumn::Balanced && section != SectionId::App {
+            return false;
+        }
+        let old = self.clone();
+        self.remove(section);
+        self.insert(section, column, index);
+        *self != old
+    }
+
+    fn insert(&mut self, section: SectionId, column: LayoutColumn, index: usize) {
+        match column {
+            LayoutColumn::Left => self.left.insert(index.min(self.left.len()), section),
+            LayoutColumn::Right => self.right.insert(index.min(self.right.len()), section),
+            LayoutColumn::Balanced => self.balanced = Some(section),
+        }
+    }
+
+    fn remove(&mut self, section: SectionId) {
+        self.left.retain(|candidate| *candidate != section);
+        self.right.retain(|candidate| *candidate != section);
+        if self.balanced == Some(section) {
+            self.balanced = None;
+        }
+    }
+
+    pub fn move_one_step(&mut self, section: SectionId, down: bool) -> bool {
+        let Some(column) = self.column(section) else {
+            return false;
+        };
+        let (target_column, position, length) = match column {
+            LayoutColumn::Left => {
+                let Some(position) = self.left.iter().position(|candidate| *candidate == section)
+                else {
+                    return false;
+                };
+                (column, position, self.left.len())
+            }
+            LayoutColumn::Right => {
+                let Some(position) = self
+                    .right
+                    .iter()
+                    .position(|candidate| *candidate == section)
+                else {
+                    return false;
+                };
+                (column, position, self.right.len())
+            }
+            LayoutColumn::Balanced => (LayoutColumn::Right, 0, self.right.len()),
+        };
+        let target = if column == LayoutColumn::Balanced {
+            0
+        } else if down {
+            position.saturating_add(1).min(length.saturating_sub(1))
+        } else {
+            position.saturating_sub(1)
+        };
+        if column != LayoutColumn::Balanced && target == position {
+            return false;
+        }
+        self.move_to(section, target_column, target)
+    }
+
+    pub fn move_to_other_column(&mut self, section: SectionId, right: bool) -> bool {
+        let target = if right {
+            LayoutColumn::Right
+        } else {
+            LayoutColumn::Left
+        };
+        if self.column(section) == Some(target) {
+            return false;
+        }
+        let target_index = match target {
+            LayoutColumn::Left => self.left.len(),
+            LayoutColumn::Right => self.right.len(),
+            LayoutColumn::Balanced => unreachable!(),
+        };
+        self.move_to(section, target, target_index)
+    }
+}
+
+impl LayoutColumn {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Left => "L",
+            Self::Right => "R",
+            Self::Balanced => "B",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Left => "left column",
+            Self::Right => "right column",
+            Self::Balanced => "balanced column",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionHit {
+    pub section: SectionId,
+    pub bounds: Area,
+    pub handle: Area,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropTarget {
+    pub section: SectionId,
+    pub after: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardReorder {
+    pub original: SectionLayout,
+    pub section: SectionId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Card {
     System,
     Displays,
@@ -414,6 +831,23 @@ pub enum Card {
 }
 
 impl Card {
+    pub fn section(self) -> SectionId {
+        match self {
+            Self::System => SectionId::System,
+            Self::Displays => SectionId::Displays,
+            Self::Power => SectionId::Power,
+            Self::Storage => SectionId::Storage,
+            Self::Temperatures => SectionId::Temperatures,
+            Self::Fans => SectionId::Fans,
+            Self::Processor => SectionId::Processor,
+            Self::Memory => SectionId::Memory,
+            Self::Mainboard => SectionId::Mainboard,
+            Self::Graphics => SectionId::Graphics,
+            Self::NeuralProcessing => SectionId::NeuralProcessing,
+            Self::App => SectionId::App,
+        }
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
@@ -442,6 +876,7 @@ pub struct Hint {
 #[derive(Default)]
 pub struct Hints {
     pub buttons: Vec<Hint>,
+    pub sections: Vec<SectionHit>,
     pub focused: Option<Card>,
     pub open: Option<Card>,
     pub popup: Option<Area>,
