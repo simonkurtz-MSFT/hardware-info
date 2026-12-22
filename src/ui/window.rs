@@ -85,8 +85,8 @@ use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::release_check;
 use crate::settings::{
-    HandoffWindowAction, MinimizeTo, RunAs, Settings, StartupAction, TransitionDecision,
-    transition_decision,
+    HandoffWindowAction, LabelAlignment, MinimizeTo, RunAs, Settings, StartupAction,
+    TransitionDecision, transition_decision,
 };
 use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
@@ -94,7 +94,7 @@ use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, proces
 use crate::view::{
     Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, Hints, KeyboardReorder, MARGIN,
     ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin, format_temperature,
-    heat, hint_area, reading_visible, row_column_edges, row_top_gap, scroll_limit,
+    heat, hint_area, labeled_row, reading_visible, row_column_edges, row_top_gap, scroll_limit,
     shared_label_width, visible_rows,
 };
 
@@ -3714,6 +3714,7 @@ struct Dashboard<'a> {
     show_unavailable: bool,
     layout: &'a SectionLayout,
     keyboard_reorder: Option<&'a KeyboardReorder>,
+    label_alignment: LabelAlignment,
 }
 
 fn rect(area: Area) -> RECT {
@@ -3919,17 +3920,56 @@ impl Dashboard<'_> {
             };
             top += height;
             if card == Card::App && row.label == MEMORY_LABEL && !row.missing {
-                self.memory_field(font, self.palette.muted, row.label, label);
+                if self.label_alignment == LabelAlignment::Right {
+                    p.text(
+                        font,
+                        self.palette.muted,
+                        row.label,
+                        &mut label,
+                        DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT,
+                    );
+                } else {
+                    self.memory_field(font, self.palette.muted, row.label, label);
+                }
                 self.memory_field(font, self.palette.text, &row.value, value);
+                if self.label_alignment == LabelAlignment::Right && labeled_row(row.label) {
+                    let mut colon = RECT {
+                        left: label.right,
+                        right: value.left,
+                        top: label.top,
+                        bottom: label.bottom,
+                    };
+                    p.text(
+                        font,
+                        self.palette.muted,
+                        ":",
+                        &mut colon,
+                        DT_SINGLELINE | DT_CENTER,
+                    );
+                }
                 continue;
             }
-            p.text(
-                font,
-                self.palette.muted,
-                row.label,
-                &mut label,
-                DT_SINGLELINE | DT_END_ELLIPSIS,
-            );
+            let label_flags = if self.label_alignment == LabelAlignment::Right {
+                DT_SINGLELINE | DT_END_ELLIPSIS | DT_RIGHT
+            } else {
+                DT_SINGLELINE | DT_END_ELLIPSIS
+            };
+            p.text(font, self.palette.muted, row.label, &mut label, label_flags);
+            if self.label_alignment == LabelAlignment::Right && labeled_row(row.label) {
+                let mut colon = RECT {
+                    left: label.right,
+                    right: value.left,
+                    top: label.top,
+                    bottom: label.bottom,
+                };
+                p.text(
+                    font,
+                    self.palette.muted,
+                    ":",
+                    &mut colon,
+                    DT_SINGLELINE | DT_CENTER,
+                );
+            }
             let color = if row.missing {
                 self.palette.muted
             } else {
@@ -4284,6 +4324,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         show_unavailable: app.settings.show_unavailable,
         layout: &app.section_layout,
         keyboard_reorder: app.keyboard_reorder.as_ref(),
+        label_alignment: app.settings.label_alignment,
         columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
     };
     let rows = app.dashboard_rows();
@@ -4335,13 +4376,33 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
                 right: label_right,
                 ..row
             };
+            let label_flags = if app.settings.label_alignment == LabelAlignment::Right {
+                SINGLE_LINE | DT_END_ELLIPSIS | DT_RIGHT
+            } else {
+                SINGLE_LINE | DT_END_ELLIPSIS
+            };
             painter.text(
                 resources.body,
                 palette.text,
                 &fan.label,
                 &mut label,
-                SINGLE_LINE | DT_END_ELLIPSIS,
+                label_flags,
             );
+            if app.settings.label_alignment == LabelAlignment::Right {
+                let mut colon = RECT {
+                    left: label.right,
+                    right: value_left,
+                    top: label.top,
+                    bottom: label.bottom,
+                };
+                painter.text(
+                    resources.body,
+                    palette.muted,
+                    ":",
+                    &mut colon,
+                    SINGLE_LINE | DT_CENTER,
+                );
+            }
             let color = if fan.rpm.is_some() {
                 palette.text
             } else {
@@ -4577,6 +4638,7 @@ fn draw_custom_layout(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i3
         show_unavailable: app.settings.show_unavailable,
         layout: &app.section_layout,
         keyboard_reorder: app.keyboard_reorder.as_ref(),
+        label_alignment: app.settings.label_alignment,
         columns: Columns::new(
             client.right,
             s(menu::BAR_HEIGHT + MARGIN) + status_height - app.scroll,

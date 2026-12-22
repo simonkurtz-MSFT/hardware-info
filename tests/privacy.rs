@@ -808,6 +808,23 @@ fn the_settings_store_writes_only_its_own_key() {
 }
 
 #[test]
+fn label_alignment_persistence_is_a_preference_only() {
+    let store = read(
+        &manifest_dir()
+            .join("src")
+            .join("ui")
+            .join("settings_store.rs"),
+    );
+    let code = code_only(&store);
+    assert!(
+        code.contains("const LABEL_ALIGNMENT_VALUE: &str = \"LabelAlignment\";"),
+        "label alignment registry value must be pinned"
+    );
+    assert!(code.contains("(LABEL_ALIGNMENT_VALUE, label_alignment)"));
+    assert!(!code.contains("LabelAlignment\", sensor"));
+}
+
+#[test]
 fn window_placement_persists_only_normal_bounds_and_dpi() {
     let store = read(
         &manifest_dir()

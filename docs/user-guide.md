@@ -28,14 +28,15 @@ The GPU and NPU cards show supported live DXCore adapter metrics when Windows an
 The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
-minimize behavior. Reset to defaults restores settings and clears saved window placement.
+minimize behavior. **Settings > Label alignment** chooses left-aligned or right-aligned labels for
+label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and
+keeps values in the same column. Sensor-bar layouts and unlabeled continuation rows are unchanged.
 
 Drag a section by its grip (the pointer becomes a hand) to change its order or move it between
 columns. For a keyboard alternative, press F6 to begin rearranging, use Tab or Shift+Tab to select a
 section, Up/Down to reorder it, Left/Right to move it between columns, then Enter or Space to save;
-Escape cancels. The section layout is saved in the current user's settings and Reset to defaults
-restores the original layout.
-
+Escape cancels. The section layout is saved in the current user's settings. Reset to defaults restores
+settings, including left alignment and the original section layout, and clears saved window placement.
 Hover over Settings to open its menu without clicking. The menu remains open after a selection so you can change more than one option. A privilege change may restart the window.
 
 Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid

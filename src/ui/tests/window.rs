@@ -151,6 +151,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                     show_unavailable,
                     layout: &layout,
                     keyboard_reorder: None,
+                    label_alignment: app.settings.label_alignment,
                 };
                 let body = board.rows(Card::Displays, &rows, None).unwrap();
                 let visible_count = visible_rows(&rows, show_unavailable).count();

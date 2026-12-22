@@ -41,6 +41,7 @@ const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
 const INCLUDE_PRERELEASES_VALUE: &str = "IncludePrereleases";
 const SHOW_UNAVAILABLE_VALUE: &str = "ShowUnavailable";
 const SECTION_LAYOUT_VALUE: &str = "SectionLayout";
+const LABEL_ALIGNMENT_VALUE: &str = "LabelAlignment";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_PATH_NOT_FOUND: u32 = 3;
@@ -183,6 +184,7 @@ fn load_at(root: HKEY, key: &str) -> Settings {
         read_dword(root, key, CHECK_FOR_UPDATES_VALUE),
         read_dword(root, key, INCLUDE_PRERELEASES_VALUE),
         read_dword(root, key, SHOW_UNAVAILABLE_VALUE),
+        read_dword(root, key, LABEL_ALIGNMENT_VALUE),
     ])
 }
 
@@ -310,6 +312,7 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         check_for_updates,
         include_prereleases,
         show_unavailable,
+        label_alignment,
     ] = settings.to_stored();
     let mut first_error = None;
     for (name, value) in [
@@ -321,6 +324,7 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         (CHECK_FOR_UPDATES_VALUE, check_for_updates),
         (INCLUDE_PRERELEASES_VALUE, include_prereleases),
         (SHOW_UNAVAILABLE_VALUE, show_unavailable),
+        (LABEL_ALIGNMENT_VALUE, label_alignment),
     ] {
         if let Err(error) = set_dword(handle, name, value) {
             first_error.get_or_insert(error);

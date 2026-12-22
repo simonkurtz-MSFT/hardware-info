@@ -1,5 +1,5 @@
 use super::*;
-use crate::settings::{MinimizeTo, RefreshInterval, TemperatureUnit, Theme};
+use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, TemperatureUnit, Theme};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -79,6 +79,11 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
                                     check_for_updates: false,
                                     include_prereleases: false,
                                     show_unavailable: reset,
+                                    label_alignment: if reset {
+                                        LabelAlignment::Right
+                                    } else {
+                                        LabelAlignment::Left
+                                    },
                                 },
                                 reset,
                             };
@@ -98,7 +103,7 @@ fn malformed_handoff_arguments_are_rejected() {
         "--hardware-info-handoff=1,0,0,0,0,0,0,2,0",
         "--hardware-info-handoff=1,0,0,0,0,0,0,1,2",
         "--hardware-info-handoff=1,0,0,0,0,0,0,1",
-        "--hardware-info-handoff=1,0,0,0,0,0,0,1,0,0",
+        "--hardware-info-handoff=1,0,0,0,0,0,0,1,0,0,0",
         "",
         "--other=1,0,0,0,0,0",
         "--hardware-info-handoff=",
@@ -585,6 +590,7 @@ fn failed_transition_remembers_actual_mode_without_changing_other_preferences() 
                 check_for_updates: false,
                 include_prereleases: false,
                 show_unavailable: true,
+                label_alignment: LabelAlignment::Right,
             };
             let mut settings = original;
             let mut saved = None;

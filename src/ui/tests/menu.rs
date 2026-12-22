@@ -24,7 +24,7 @@ fn menus_keep_both_bar_items_reachable_near_the_bottom_or_on_a_short_screen() {
 }
 
 use super::*;
-use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
+use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
 
 fn identity(value: i32) -> i32 {
     value
@@ -54,6 +54,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Match Windows",
             "Administrator",
             "Taskbar",
+            "Left aligned",
             "Off",
             "Stable releases only"
         ]
@@ -67,6 +68,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         check_for_updates: false,
         include_prereleases: false,
         show_unavailable: false,
+        label_alignment: LabelAlignment::Right,
     };
     assert_eq!(
         checked_labels(&changed),
@@ -76,6 +78,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
             "Dark",
             "Standard user",
             "System tray",
+            "Right aligned",
             "Off",
             "Stable releases only"
         ]
@@ -113,6 +116,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         check_for_updates: false,
         include_prereleases: false,
         show_unavailable: true,
+        label_alignment: LabelAlignment::Right,
     };
     let dark = settings_for_command(current, ID_THEME + 2).unwrap();
     assert_eq!(dark.theme, Theme::Dark);
@@ -159,6 +163,21 @@ fn unavailable_values_toggle_independently_and_reset_to_hidden() {
         !settings_for_command(enabled, ID_RESET)
             .unwrap()
             .show_unavailable
+    );
+}
+
+#[test]
+fn label_alignment_changes_immediately_and_reset_returns_to_left() {
+    let current = Settings::default();
+    let right = settings_for_command(current, ID_LABEL_ALIGNMENT + 1).unwrap();
+    assert_eq!(right.label_alignment, LabelAlignment::Right);
+    assert!(settings_entries(&right).iter().any(|entry| matches!(
+            entry,
+            Entry::Choice { id, checked: true, .. } if *id == ID_LABEL_ALIGNMENT + 1
+    )));
+    assert_eq!(
+        settings_for_command(right, ID_RESET),
+        Some(Settings::default())
     );
 }
 

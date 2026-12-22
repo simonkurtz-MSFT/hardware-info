@@ -1,7 +1,9 @@
 //! The Settings menu as data and geometry, kept free of any drawing or window
 //! code so its behavior can be unit tested.
 
-use crate::settings::{MinimizeTo, RefreshInterval, RunAs, Settings, TemperatureUnit, Theme};
+use crate::settings::{
+    LabelAlignment, MinimizeTo, RefreshInterval, RunAs, Settings, TemperatureUnit, Theme,
+};
 use crate::view::Area;
 
 /// Menu command IDs: each group is a contiguous run, one ID per choice in the
@@ -14,6 +16,7 @@ const ID_MINIMIZE: u32 = 1500;
 const ID_UPDATE_CHECK: u32 = 1600;
 const ID_PRERELEASE_CHECK: u32 = 1610;
 const ID_SHOW_UNAVAILABLE: u32 = 1700;
+const ID_LABEL_ALIGNMENT: u32 = 1800;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
@@ -261,6 +264,17 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: "Show unavailable values",
         checked: settings.show_unavailable,
     });
+    entries.push(Entry::Heading("Label alignment"));
+    entries.extend(
+        LabelAlignment::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Entry::Choice {
+                id: ID_LABEL_ALIGNMENT + i as u32,
+                label: v.menu_label(),
+                checked: *v == settings.label_alignment,
+            }),
+    );
     entries.push(Entry::Heading("Automatic release checks"));
     entries.push(Entry::Choice {
         id: ID_UPDATE_CHECK,
@@ -335,6 +349,12 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
     if let Some(i) = index(ID_MINIMIZE, MinimizeTo::ALL.len()) {
         return Some(Settings {
             minimize_to: MinimizeTo::ALL[i],
+            ..current
+        });
+    }
+    if let Some(i) = index(ID_LABEL_ALIGNMENT, LabelAlignment::ALL.len()) {
+        return Some(Settings {
+            label_alignment: LabelAlignment::ALL[i],
             ..current
         });
     }

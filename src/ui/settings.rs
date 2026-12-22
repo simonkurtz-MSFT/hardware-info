@@ -41,6 +41,35 @@ pub enum TemperatureUnit {
     Fahrenheit,
 }
 
+/// Horizontal alignment for label text in label/value dashboard rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelAlignment {
+    Left,
+    Right,
+}
+
+impl LabelAlignment {
+    pub const ALL: [Self; 2] = [Self::Left, Self::Right];
+
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Left => "Left aligned",
+            Self::Right => "Right aligned",
+        }
+    }
+
+    fn stored(self) -> u32 {
+        match self {
+            Self::Left => 0,
+            Self::Right => 1,
+        }
+    }
+
+    fn from_stored(value: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.stored() == value)
+    }
+}
+
 impl TemperatureUnit {
     pub const ALL: [Self; 2] = [Self::Celsius, Self::Fahrenheit];
 
@@ -271,6 +300,7 @@ pub struct Settings {
     pub include_prereleases: bool,
     /// Show missing readings and details in muted text instead of omitting them.
     pub show_unavailable: bool,
+    pub label_alignment: LabelAlignment,
 }
 
 impl Default for Settings {
@@ -284,13 +314,14 @@ impl Default for Settings {
             check_for_updates: false,
             include_prereleases: false,
             show_unavailable: false,
+            label_alignment: LabelAlignment::Left,
         }
     }
 }
 
 /// Stored settings in order: refresh seconds, unit, theme, run-as, minimize-to,
-/// release checks, prereleases and unavailable-value visibility.
-pub type Stored = [u32; 8];
+/// release checks, prereleases, unavailable-value visibility and label alignment.
+pub type Stored = [u32; 9];
 
 impl Settings {
     pub fn with_active_mode(mut self, elevated: bool) -> Self {
@@ -308,13 +339,14 @@ impl Settings {
             u32::from(self.check_for_updates),
             u32::from(self.include_prereleases),
             u32::from(self.show_unavailable),
+            self.label_alignment.stored(),
         ]
     }
 
     /// Rebuilds settings from stored numbers. A value that is missing or not
     /// one this version knows falls back to its default on its own, so one bad
     /// value never discards the others.
-    pub fn from_stored(values: [Option<u32>; 8]) -> Self {
+    pub fn from_stored(values: [Option<u32>; 9]) -> Self {
         let [
             refresh,
             unit,
@@ -324,6 +356,7 @@ impl Settings {
             check_for_updates,
             include_prereleases,
             show_unavailable,
+            label_alignment,
         ] = values;
         let default = Self::default();
         Self {
@@ -343,6 +376,9 @@ impl Settings {
             check_for_updates: check_for_updates == Some(1),
             include_prereleases: include_prereleases == Some(1),
             show_unavailable: show_unavailable == Some(1),
+            label_alignment: label_alignment
+                .and_then(LabelAlignment::from_stored)
+                .unwrap_or(default.label_alignment),
         }
     }
 }
