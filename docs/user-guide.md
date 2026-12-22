@@ -35,6 +35,12 @@ minimize behavior. **Settings > Label alignment** chooses left-aligned or right-
 label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and
 keeps values in the same column. Sensor-bar layouts and unlabeled continuation rows are unchanged.
 
+Sensor polling pauses while the window is minimized or you hold a border, corner or title bar in
+Windows' interactive move/resize loop. During move/resize, displayed readings stay fixed while
+layout and painting continue. A native query already in progress may finish, but its result will
+not change readings during the drag. Release the mouse or cancel with Escape to resume polling
+without replaying missed refreshes; the configured refresh interval is unchanged.
+
 A fixed, single-line footer stays visible while dashboard cards scroll. It shows the installed
 version, current privilege context and Hardware Info's own CPU and private working-set memory use. Compact
 labels use `n/a` when Windows cannot provide a reading.

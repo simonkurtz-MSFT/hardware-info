@@ -47,6 +47,17 @@ The fixed footer adopts THEME-001, CODE-001 and QA-001 from
 uses the existing native light/dark palette and process meter, keeps release checks opt-in, and
 tests derived footer state with synthetic data; no reference code or assets were copied.
 
+For the interactive move/resize polling pause, CODE-001 and QA-001 from the same reviewed guides
+map to `src/ui/window.rs` and `src/ui/tests/window.rs`. The adaptation retains the existing worker
+and snapshot cache, combines minimize and move/size pause reasons, and wakes the worker only on
+resume. Hidden-window tests inject readings and storage results without sensor access or settings
+writes. They cover frozen readings during resize paints, late results, overlapping pauses, first
+sample loading and resume without extra polls. No reference code or assets were copied.
+On Windows, also drag each border and a corner for longer than the configured refresh interval,
+pause with the mouse held, then release or press Escape. Values must stay fixed during the drag,
+layout must remain responsive, and polling must resume afterward. Native cancellation and
+physical-device timing need this interactive check; synthetic notifications do not prove them.
+
 Rust unit-test files are included by their parent source module with `#[cfg(test)]` and `#[path = "tests/<module>.rs"]`. This keeps tests out of production builds while preserving access to private
 implementation. They are not standalone Cargo integration-test targets. Rust integration tests remain under the Cargo-discovered `tests/` directory. The privacy source checks scan production Rust
 files and intentionally skip the `tests/` subdirectories under `src/`.

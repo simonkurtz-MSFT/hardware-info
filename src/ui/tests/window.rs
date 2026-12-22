@@ -69,6 +69,8 @@ fn dashboard() -> App {
         rows: RefCell::new(rows),
         rows_dirty: Cell::new(false),
         sampling_pending: false,
+        minimized: false,
+        in_size_move: false,
         process: None,
         shared: Arc::new(Shared {
             latest: Mutex::new(None),
@@ -112,6 +114,187 @@ fn dashboard() -> App {
         release_check_pending: false,
         release_last_checked: None,
     }
+}
+
+fn reading_sample(cpu_mhz: u32) -> Sample {
+    Sample {
+        snapshot: Snapshot {
+            cpu_mhz: Some(cpu_mhz),
+            temperatures: vec![Temperature {
+                id: "fixture".into(),
+                label: "Fixture zone".into(),
+                group: Group::Cpu,
+                celsius: Some(f64::from(cpu_mhz) / 100.0),
+            }],
+            ..Snapshot::default()
+        },
+        storage: StorageSnapshot::default(),
+        dxcore: dxcore::Snapshot::default(),
+        process: None,
+    }
+}
+
+// Positive tests
+#[test]
+fn interactive_resize_keeps_readings_fixed_while_layout_paints_and_then_resumes() {
+    let window = HiddenWindow::new(dashboard());
+    let shared = Arc::clone(&app_from_window(window.0).unwrap().shared);
+    for cancel in [false, true] {
+        let app = app_from_window(window.0).unwrap();
+        app.accept_sample(reading_sample(2400), |_| true);
+        let before = app.snapshot.clone();
+        let before_clock = app
+            .dashboard_rows()
+            .cpu
+            .iter()
+            .find(|row| row.label == "Current clock")
+            .unwrap()
+            .value
+            .clone();
+
+        window.send(WM_ENTERSIZEMOVE, 0, 0);
+        for clock in [2500, 2600, 2700] {
+            window.send(WM_SIZE, 0, 0);
+            assert!(shared.paused.load(Ordering::Relaxed));
+            *shared.latest.lock().unwrap() = Some(reading_sample(clock));
+            window.send(WM_APP_SAMPLE, 0, 0);
+            window.send(WM_PAINT, 0, 0);
+            let app = app_from_window(window.0).unwrap();
+            assert_eq!(app.snapshot, before);
+            assert!(!app.rows_dirty.get());
+            assert!(app.content_height > 0);
+            assert_eq!(
+                app.dashboard_rows()
+                    .cpu
+                    .iter()
+                    .find(|row| row.label == "Current clock")
+                    .unwrap()
+                    .value,
+                before_clock
+            );
+            assert!(shared.latest.lock().unwrap().is_none());
+        }
+        if cancel {
+            window.send(WM_CANCELMODE, 0, 0);
+        }
+        // Windows sends the same exit notification after release or Escape.
+        window.send(WM_EXITSIZEMOVE, 0, 0);
+        assert!(!shared.paused.load(Ordering::Relaxed));
+        *shared.latest.lock().unwrap() = Some(reading_sample(2800));
+        window.send(WM_APP_SAMPLE, 0, 0);
+        assert_eq!(
+            app_from_window(window.0).unwrap().snapshot,
+            reading_sample(2800).snapshot
+        );
+    }
+}
+
+#[test]
+fn resize_pauses_worker_until_exit_without_size_messages_triggering_extra_polls() {
+    let window = HiddenWindow::new(dashboard());
+    let shared = Arc::clone(&app_from_window(window.0).unwrap().shared);
+    let interval = shared.interval_secs.load(Ordering::Relaxed);
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let (sample_tx, sample_rx) = std::sync::mpsc::channel();
+    let worker_shared = Arc::clone(&shared);
+    let hwnd = window.0 as usize;
+    let worker = thread::spawn(move || {
+        ready_tx.send(()).unwrap();
+        sample_on_worker(
+            hwnd,
+            &worker_shared,
+            1,
+            || {
+                sample_tx.send(()).unwrap();
+                (reading_sample(2400).snapshot, dxcore::Snapshot::default())
+            },
+            StorageSnapshot::default,
+        );
+    });
+    app_from_window(window.0).unwrap().worker = Some(worker.thread().clone());
+    ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    for _ in 0..3 {
+        window.send(WM_SIZE, 0, 0);
+    }
+    assert_eq!(
+        sample_rx
+            .recv_timeout(Duration::from_secs(u64::from(interval)) + Duration::from_millis(100)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    sample_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let started = Instant::now();
+    while window.take_message(WM_APP_SAMPLE).is_none() {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        thread::sleep(Duration::from_millis(10));
+    }
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert_eq!(
+        app_from_window(window.0).unwrap().snapshot.cpu_mhz,
+        Some(2400)
+    );
+    for _ in 0..3 {
+        window.send(WM_SIZE, 0, 0);
+    }
+    assert_eq!(
+        sample_rx.recv_timeout(Duration::from_millis(100)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    assert_eq!(shared.interval_secs.load(Ordering::Relaxed), interval);
+    drop(window);
+    worker.join().unwrap();
+}
+
+// Negative tests
+#[test]
+fn poll_finishing_after_pause_skips_storage_and_publication() {
+    let window = HiddenWindow::new(dashboard());
+    let shared = Arc::clone(&app_from_window(window.0).unwrap().shared);
+    let storage_reads = Cell::new(0);
+    sample_on_worker(
+        window.0 as usize,
+        &shared,
+        1,
+        || {
+            shared.paused.store(true, Ordering::Relaxed);
+            shared.stop.store(true, Ordering::Relaxed);
+            (reading_sample(2400).snapshot, dxcore::Snapshot::default())
+        },
+        || {
+            storage_reads.set(storage_reads.get() + 1);
+            StorageSnapshot::default()
+        },
+    );
+    assert_eq!(storage_reads.get(), 0);
+    assert!(shared.latest.lock().unwrap().is_none());
+    assert!(window.take_message(WM_APP_SAMPLE).is_none());
+}
+
+#[test]
+fn overlapping_minimize_and_resize_pauses_do_not_resume_each_other() {
+    let window = HiddenWindow::new(dashboard());
+    let shared = Arc::clone(&app_from_window(window.0).unwrap().shared);
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    window.send(WM_SIZE, SIZE_MINIMIZED as WPARAM, 0);
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    assert!(shared.paused.load(Ordering::Relaxed));
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    window.send(WM_SIZE, 0, 0);
+    assert!(shared.paused.load(Ordering::Relaxed));
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    assert!(!shared.paused.load(Ordering::Relaxed));
+
+    let app = app_from_window(window.0).unwrap();
+    app.sampling_pending = true;
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    *shared.latest.lock().unwrap() = Some(reading_sample(2400));
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert!(app_from_window(window.0).unwrap().sampling_pending);
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    *shared.latest.lock().unwrap() = Some(reading_sample(2500));
+    window.send(WM_APP_SAMPLE, 0, 0);
+    assert!(!app_from_window(window.0).unwrap().sampling_pending);
 }
 
 // Positive tests
@@ -1749,15 +1932,21 @@ fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
 #[cfg(not(feature = "microsoft-store"))]
 fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {
     fn sample_fixture(hwnd: usize, shared: &Shared, logical_processors: u32) {
-        sample_on_worker(hwnd, shared, logical_processors, || {
-            (
-                Snapshot {
-                    cpu_mhz: Some(2400),
-                    ..Snapshot::default()
-                },
-                dxcore::Snapshot::default(),
-            )
-        });
+        sample_on_worker(
+            hwnd,
+            shared,
+            logical_processors,
+            || {
+                (
+                    Snapshot {
+                        cpu_mhz: Some(2400),
+                        ..Snapshot::default()
+                    },
+                    dxcore::Snapshot::default(),
+                )
+            },
+            StorageSnapshot::default,
+        );
     }
 
     let class = wide(WINDOW_CLASS);
@@ -1838,17 +2027,23 @@ fn sampler_worker_publishes_only_after_resume() {
     let worker = thread::spawn(move || {
         assert!(worker_shared.paused.load(Ordering::Relaxed));
         send.send(()).unwrap();
-        sample_on_worker(hwnd, &worker_shared, 1, || {
-            worker_shared.stop.store(true, Ordering::Relaxed);
-            thread::current().unpark();
-            (
-                Snapshot {
-                    cpu_mhz: Some(2400),
-                    ..Snapshot::default()
-                },
-                dxcore::Snapshot::default(),
-            )
-        });
+        sample_on_worker(
+            hwnd,
+            &worker_shared,
+            1,
+            || {
+                worker_shared.stop.store(true, Ordering::Relaxed);
+                thread::current().unpark();
+                (
+                    Snapshot {
+                        cpu_mhz: Some(2400),
+                        ..Snapshot::default()
+                    },
+                    dxcore::Snapshot::default(),
+                )
+            },
+            StorageSnapshot::default,
+        );
     });
     let ready = receive.recv_timeout(Duration::from_secs(5));
     let before = shared.latest.lock().unwrap().is_some();
@@ -1877,12 +2072,18 @@ fn dashboard_processes_messages_while_first_sample_is_pending() {
     let worker_shared = Arc::clone(&shared);
     let hwnd = window.0 as usize;
     let worker = thread::spawn(move || {
-        sample_on_worker(hwnd, &worker_shared, 1, || {
-            started_tx.send(()).unwrap();
-            release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            worker_shared.stop.store(true, Ordering::Relaxed);
-            (Snapshot::default(), dxcore::Snapshot::default())
-        });
+        sample_on_worker(
+            hwnd,
+            &worker_shared,
+            1,
+            || {
+                started_tx.send(()).unwrap();
+                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                worker_shared.stop.store(true, Ordering::Relaxed);
+                (Snapshot::default(), dxcore::Snapshot::default())
+            },
+            StorageSnapshot::default,
+        );
     });
     started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     window.send(WM_SIZE, 0, 0);
