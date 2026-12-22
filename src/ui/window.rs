@@ -3726,6 +3726,27 @@ fn rect(area: Area) -> RECT {
     }
 }
 
+fn section_drag_handle(bounds: Area, dpi: u32) -> Area {
+    let s = |value| scale(value, dpi);
+    let left = bounds.right - s(38);
+    Area {
+        left,
+        top: bounds.top + s(6),
+        right: left + s(28),
+        bottom: bounds.top + s(32),
+    }
+}
+
+fn section_info_button(handle: Area, header: RECT, dpi: u32) -> Area {
+    let s = |value| scale(value, dpi);
+    Area {
+        left: handle.left - s(34),
+        top: header.top,
+        right: handle.left - s(4),
+        bottom: header.bottom,
+    }
+}
+
 impl Dashboard<'_> {
     fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
         let s = |v| scale(v, self.dpi);
@@ -3742,29 +3763,24 @@ impl Dashboard<'_> {
             .column(section)
             .unwrap_or_else(|| section.default_column());
         let bounds = rect(self.columns.place_in(body_offset + height + s(10), column));
-        let handle_left = bounds.right - s(if note.is_some() { 68 } else { 38 });
-        let handle = Area {
-            left: handle_left,
-            top: bounds.top + s(6),
-            right: handle_left + s(28),
-            bottom: bounds.top + s(32),
+        let section_bounds = Area {
+            left: bounds.left,
+            top: bounds.top,
+            right: bounds.right,
+            bottom: bounds.bottom,
         };
-        self.hints.sections.push(crate::view::SectionHit {
-            section,
-            bounds: Area {
-                left: bounds.left,
-                top: bounds.top,
-                right: bounds.right,
-                bottom: bounds.bottom,
-            },
-            handle,
-        });
+        let handle = section_drag_handle(section_bounds, self.dpi);
         let header = RECT {
             left: bounds.left + s(16),
             right: bounds.right - s(16),
             top: bounds.top + s(8),
             bottom: bounds.top + s(8) + header_height,
         };
+        self.hints.sections.push(crate::view::SectionHit {
+            section,
+            bounds: section_bounds,
+            handle,
+        });
         if bounds.bottom > 0 && bounds.top < p.visible_height {
             p.card(&bounds, r, s(16));
             r.icons.card(p.dc, card, header.left, header.top + s(3));
@@ -3803,12 +3819,7 @@ impl Dashboard<'_> {
             );
         }
         if let Some(text) = note {
-            let button = Area {
-                left: header.right - s(26),
-                right: header.right + s(4),
-                top: header.top,
-                bottom: header.bottom,
-            };
+            let button = section_info_button(handle, header, self.dpi);
             self.hints.buttons.push(Hint { card, button, text });
             if self.hints.focused == Some(card) || self.hints.open == Some(card) {
                 fill_rounded(p.dc, &rect(button), r.track, s(10));

@@ -370,6 +370,32 @@ fn hand_cursor_is_limited_to_section_grips_and_active_drags() {
 
 // Positive tests
 #[test]
+fn drag_grip_keeps_a_fixed_edge_offset_with_info_icon_to_its_left() {
+    let bounds = Area {
+        left: 100,
+        top: 200,
+        right: 500,
+        bottom: 400,
+    };
+    let header = RECT {
+        left: 116,
+        top: 208,
+        right: 484,
+        bottom: 238,
+    };
+
+    for dpi in [96, 144] {
+        let handle = section_drag_handle(bounds, dpi);
+        let info = section_info_button(handle, header, dpi);
+
+        assert_eq!(handle.right, bounds.right - scale(10, dpi));
+        assert!(info.right < handle.left);
+        assert_eq!(info.right, handle.left - scale(4, dpi));
+    }
+}
+
+// Positive tests
+#[test]
 fn keyboard_reordering_commits_the_selected_section_position() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();
