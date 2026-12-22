@@ -16,7 +16,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Added left/right label alignment choices for window label/value rows, with right-aligned labels and vertically aligned colons.
 - Added drag-and-drop and keyboard controls for rearranging dashboard sections, with a hand cursor on the drag grip and layout saved in the user's settings.
-- Added a single-line fixed footer with a larger font, the installed version, a green link only when a newer release is available, privilege context and Hardware Info's own CPU and private working-set memory readings, including explicit unavailable CPU-query status.
+- Added a single-line fixed footer with a larger font, the installed version, a green link only when a newer release
+  is available, privilege context and Hardware Info's own CPU and private working-set memory readings,
+  including explicit unavailable CPU-query status.
 - Added optional x64 and ARM64 Microsoft Store MSIX packaging with a separate standard-user-only build; package generation waits for reserved Store identity configuration.
 - Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
 
