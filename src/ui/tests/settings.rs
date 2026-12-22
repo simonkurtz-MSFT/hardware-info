@@ -7,7 +7,14 @@ fn defaults_match_the_original_behavior() {
     assert_eq!(settings.refresh.seconds(), 1);
     assert_eq!(settings.unit, TemperatureUnit::Celsius);
     assert_eq!(settings.theme, Theme::System);
-    assert_eq!(settings.run_as, RunAs::Administrator);
+    assert_eq!(
+        settings.run_as,
+        if cfg!(feature = "microsoft-store") {
+            RunAs::StandardUser
+        } else {
+            RunAs::Administrator
+        }
+    );
     assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
     assert!(!settings.check_for_updates);
     assert!(!settings.show_unavailable);
@@ -143,7 +150,11 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
     assert_eq!(
         settings.with_active_mode(true),
         Settings {
-            run_as: RunAs::Administrator,
+            run_as: if cfg!(feature = "microsoft-store") {
+                RunAs::StandardUser
+            } else {
+                RunAs::Administrator
+            },
             ..settings
         }
     );
@@ -211,8 +222,25 @@ fn settings_saved_before_run_as_existed_ask_for_administrator() {
         None,
         None,
     ]);
-    assert_eq!(restored.run_as, RunAs::Administrator);
+    assert_eq!(
+        restored.run_as,
+        if cfg!(feature = "microsoft-store") {
+            RunAs::StandardUser
+        } else {
+            RunAs::Administrator
+        }
+    );
     assert_eq!(restored.refresh, RefreshInterval::TwoSeconds);
+}
+
+#[cfg(feature = "microsoft-store")]
+#[test]
+fn store_build_ignores_saved_administrator_mode() {
+    assert_eq!(RunAs::ALL, [RunAs::StandardUser]);
+    assert_eq!(RunAs::from_elevation(true), RunAs::StandardUser);
+    assert!(!RunAs::Administrator.is_active(true));
+    let restored = Settings::from_stored([None, None, None, Some(1), None, None, None, None, None]);
+    assert_eq!(restored.run_as, RunAs::StandardUser);
 }
 
 #[test]
@@ -233,6 +261,7 @@ fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
 }
 
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn privilege_transition_is_a_no_op_when_the_requested_mode_is_active() {
     for (requested, elevated) in [(RunAs::Administrator, true), (RunAs::StandardUser, false)] {
         assert_eq!(
@@ -267,6 +296,7 @@ fn handoff_children_never_start_another_transition() {
 }
 
 #[test]
+#[cfg(not(feature = "microsoft-store"))]
 fn startup_keeps_relaunch_and_uncommitted_children_hidden() {
     for (requested, active, child, expected) in [
         (

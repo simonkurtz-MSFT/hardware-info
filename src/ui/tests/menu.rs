@@ -46,19 +46,12 @@ fn checked_labels(settings: &Settings) -> Vec<&'static str> {
 
 #[test]
 fn checks_exactly_the_current_choice_in_each_group() {
-    assert_eq!(
-        checked_labels(&Settings::default()),
-        [
-            "Every second",
-            "Celsius (\u{b0}C)",
-            "Match Windows",
-            "Administrator",
-            "Taskbar",
-            "Left aligned",
-            "Off",
-            "Stable releases only"
-        ]
-    );
+    let mut defaults = vec!["Every second", "Celsius (\u{b0}C)", "Match Windows"];
+    if !cfg!(feature = "microsoft-store") {
+        defaults.push("Administrator");
+    }
+    defaults.extend(["Taskbar", "Left aligned", "Off", "Stable releases only"]);
+    assert_eq!(checked_labels(&Settings::default()), defaults);
     let changed = Settings {
         refresh: RefreshInterval::FiveSeconds,
         unit: TemperatureUnit::Fahrenheit,
@@ -70,19 +63,17 @@ fn checks_exactly_the_current_choice_in_each_group() {
         show_unavailable: false,
         label_alignment: LabelAlignment::Right,
     };
-    assert_eq!(
-        checked_labels(&changed),
-        [
-            "Every 5 seconds",
-            "Fahrenheit (\u{b0}F)",
-            "Dark",
-            "Standard user",
-            "System tray",
-            "Right aligned",
-            "Off",
-            "Stable releases only"
-        ]
-    );
+    let mut changed_labels = vec!["Every 5 seconds", "Fahrenheit (\u{b0}F)", "Dark"];
+    if !cfg!(feature = "microsoft-store") {
+        changed_labels.push("Standard user");
+    }
+    changed_labels.extend([
+        "System tray",
+        "Right aligned",
+        "Off",
+        "Stable releases only",
+    ]);
+    assert_eq!(checked_labels(&changed), changed_labels);
 }
 
 /// Choosing a row's ID applies exactly that choice: afterwards the same row
@@ -124,9 +115,13 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
     assert_eq!(dark.unit, current.unit);
     assert_eq!(dark.run_as, current.run_as);
     assert_eq!(dark.minimize_to, current.minimize_to);
-    let standard = settings_for_command(current, ID_RUN_AS + 1).unwrap();
-    assert_eq!(standard.run_as, RunAs::StandardUser);
-    assert_eq!(standard.theme, current.theme);
+    if RunAs::ALL.len() > 1 {
+        let standard = settings_for_command(current, ID_RUN_AS + 1).unwrap();
+        assert_eq!(standard.run_as, RunAs::StandardUser);
+        assert_eq!(standard.theme, current.theme);
+    } else {
+        assert!(settings_for_command(current, ID_RUN_AS + 1).is_none());
+    }
     let tray = settings_for_command(current, ID_MINIMIZE + 1).unwrap();
     assert_eq!(tray.minimize_to, MinimizeTo::SystemTray);
     assert_eq!(tray.run_as, current.run_as);

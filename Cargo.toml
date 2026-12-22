@@ -9,6 +9,9 @@ license = "MIT"
 repository = "https://github.com/simonkurtz-MSFT/hardware-info"
 publish = false
 
+[features]
+microsoft-store = []
+
 # Sensor reading and presentation logic shared by both executables.
 [lib]
 name = "hardware_info"

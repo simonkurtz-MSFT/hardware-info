@@ -158,13 +158,25 @@ pub enum RunAs {
 }
 
 impl RunAs {
+    #[cfg(not(feature = "microsoft-store"))]
     pub const ALL: [Self; 2] = [Self::Administrator, Self::StandardUser];
 
+    #[cfg(feature = "microsoft-store")]
+    pub const ALL: [Self; 1] = [Self::StandardUser];
+
     pub fn from_elevation(elevated: bool) -> Self {
-        if elevated {
-            Self::Administrator
-        } else {
+        #[cfg(feature = "microsoft-store")]
+        {
+            let _ = elevated;
             Self::StandardUser
+        }
+        #[cfg(not(feature = "microsoft-store"))]
+        {
+            if elevated {
+                Self::Administrator
+            } else {
+                Self::StandardUser
+            }
         }
     }
 
@@ -188,10 +200,17 @@ impl RunAs {
     }
 
     pub fn is_active(self, elevated: bool) -> bool {
-        matches!(
-            (self, elevated),
-            (Self::Administrator, true) | (Self::StandardUser, false)
-        )
+        #[cfg(feature = "microsoft-store")]
+        {
+            self == Self::StandardUser && !elevated
+        }
+        #[cfg(not(feature = "microsoft-store"))]
+        {
+            matches!(
+                (self, elevated),
+                (Self::Administrator, true) | (Self::StandardUser, false)
+            )
+        }
     }
 }
 
@@ -309,7 +328,11 @@ impl Default for Settings {
             refresh: RefreshInterval::OneSecond,
             unit: TemperatureUnit::Celsius,
             theme: Theme::System,
-            run_as: RunAs::Administrator,
+            run_as: if cfg!(feature = "microsoft-store") {
+                RunAs::StandardUser
+            } else {
+                RunAs::Administrator
+            },
             minimize_to: MinimizeTo::Taskbar,
             check_for_updates: false,
             include_prereleases: false,

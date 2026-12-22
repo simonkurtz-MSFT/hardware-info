@@ -18,6 +18,7 @@ jobs:
     outputs:
       commit: ${{ steps.validate.outputs.commit }}
       prerelease: ${{ steps.validate.outputs.prerelease }}
+      latest_stable: ${{ steps.validate.outputs.latest_stable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,6 +30,8 @@ jobs:
         shell: bash
         env:
           VERSION: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           node .github/scripts/release.cjs prepare "$VERSION" "$RUNNER_TEMP/notes.md"
@@ -36,7 +39,15 @@ jobs:
           test "$commit" = "$(git rev-parse HEAD)"
           git merge-base --is-ancestor "$commit" origin/main
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$(node .github/scripts/release.cjs prerelease "$VERSION")" >> "$GITHUB_OUTPUT"
+          prerelease="$(node .github/scripts/release.cjs prerelease "$VERSION")"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          if [ "$prerelease" = true ]; then
+            echo "latest_stable=false" >> "$GITHUB_OUTPUT"
+          else
+            gh api --paginate --slurp "repos/$REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+            latest_stable="$(node .github/scripts/release.cjs latest-stable "$VERSION" "$RUNNER_TEMP/releases.json")"
+            echo "latest_stable=$latest_stable" >> "$GITHUB_OUTPUT"
+          fi
 
   ci:
     needs: validate
@@ -48,15 +59,23 @@ jobs:
     needs: [validate, ci]
     runs-on: windows-2025
     timeout-minutes: 30
+    outputs:
+      store_packages: ${{ steps.package.outputs.store_packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate.outputs.commit }}
           persist-credentials: false
       - name: Build and verify final packages
+        id: package
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
+          STORE_LATEST_STABLE: ${{ needs.validate.outputs.latest_stable }}
+          STORE_PACKAGE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
+          STORE_PACKAGE_PUBLISHER: ${{ vars.STORE_PACKAGE_PUBLISHER }}
+          STORE_DISPLAY_NAME: ${{ vars.STORE_DISPLAY_NAME }}
+          STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
         run: .github\scripts\package-release.ps1
       - name: Prepare reviewed release notes
         shell: pwsh
@@ -94,10 +113,11 @@ jobs:
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ needs.validate.outputs.commit }}
           PRERELEASE: ${{ needs.validate.outputs.prerelease }}
+          STORE_PACKAGES: ${{ needs.package.outputs.store_packages }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          node .github/scripts/release.cjs verify "$VERSION" release-input/release-assets
+          node .github/scripts/release.cjs verify "$VERSION" release-input/release-assets "$STORE_PACKAGES"
           node .github/scripts/release.cjs prepare "$VERSION" "$RUNNER_TEMP/expected-notes.md"
           cmp "$RUNNER_TEMP/expected-notes.md" release-input/notes.md
           check_tag() {
@@ -109,7 +129,17 @@ jobs:
             fi
             test "$tag_commit" = "$COMMIT" || { echo "Tag missing or moved; stop and investigate." >&2; exit 1; }
           }
+          check_store_latest() {
+            if [ "$STORE_PACKAGES" = true ]; then
+              gh api --paginate --slurp "repos/$REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+              test "$(node .github/scripts/release.cjs latest-stable "$VERSION" "$RUNNER_TEMP/releases.json")" = true || {
+                echo "A newer or equal stable release exists; do not publish these Store packages." >&2
+                exit 1
+              }
+            fi
+          }
           check_tag
+          check_store_latest
           status="$(curl --silent --show-error --output "$RUNNER_TEMP/release.json" --write-out '%{http_code}' \
             -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
             "https://api.github.com/repos/$REPOSITORY/releases/tags/$VERSION")"
@@ -127,12 +157,15 @@ jobs:
             --title "v$VERSION" --notes-file release-input/notes.md
           gh release upload "$VERSION" release-input/release-assets/* --repo "$REPOSITORY"
           gh release view "$VERSION" --repo "$REPOSITORY" --json assets --jq '.assets[].name' | LC_ALL=C sort > "$RUNNER_TEMP/uploaded-names"
-          printf '%s\n' "hardware-info-$VERSION-windows-x64.zip" "hardware-info-$VERSION-windows-arm64.zip" 'SHA256SUMS.txt' | LC_ALL=C sort > "$RUNNER_TEMP/expected-names"
+          node .github/scripts/release.cjs asset-names "$VERSION" "$STORE_PACKAGES" | LC_ALL=C sort > "$RUNNER_TEMP/expected-names"
+          printf '%s\n' 'SHA256SUMS.txt' >> "$RUNNER_TEMP/expected-names"
+          LC_ALL=C sort -o "$RUNNER_TEMP/expected-names" "$RUNNER_TEMP/expected-names"
           cmp "$RUNNER_TEMP/expected-names" "$RUNNER_TEMP/uploaded-names"
           mkdir "$RUNNER_TEMP/downloaded"
           gh release download "$VERSION" --repo "$REPOSITORY" --dir "$RUNNER_TEMP/downloaded" \
-            --pattern '*.zip' --pattern 'SHA256SUMS.txt'
-          node .github/scripts/release.cjs verify "$VERSION" "$RUNNER_TEMP/downloaded"
+            --pattern '*.zip' --pattern '*.msix' --pattern 'SHA256SUMS.txt'
+          node .github/scripts/release.cjs verify "$VERSION" "$RUNNER_TEMP/downloaded" "$STORE_PACKAGES"
           cmp release-input/release-assets/SHA256SUMS.txt "$RUNNER_TEMP/downloaded/SHA256SUMS.txt"
           check_tag
+          check_store_latest
           gh release edit "$VERSION" --repo "$REPOSITORY" --draft=false --latest="$latest"

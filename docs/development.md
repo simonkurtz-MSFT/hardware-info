@@ -7,7 +7,7 @@
 | `src/lib/` | Sensor readers, shared data and presentation logic used by both executables. |
 | `src/ui/` | The Windows window application and its UI-only code. |
 | `src/cli/` | The terminal executable and its output rendering. |
-| `.github/scripts/` | Implementation scripts called by GitHub workflows. |
+| `.github/scripts/` | Implementation scripts called by GitHub workflows, including the optional MSIX packager. |
 | `src/lib/tests/`, `src/ui/tests/`, `src/cli/tests/` | Unit-test modules attached to their corresponding Rust source modules. |
 | `tests/` | Rust integration-test entrypoints, including `cli.rs` and `privacy.rs`. |
 | `tests/automation/` | Node.js tests for repository automation, including `sync-main.test.cjs`. |
@@ -44,6 +44,10 @@ files and intentionally skip the `tests/` subdirectories under `src/`.
 Test-only fixtures and support code belong in explicit test-owned locations: keep private Rust unit-test support beside its test module in `src/*/tests/`, Rust integration fixtures under
 `tests/fixtures/`, and automation fixtures or helpers under `tests/automation/`. Helpers should be imported by their owning tests, not named as test entrypoints or left for runner discovery.
 
+The `microsoft-store` Cargo feature selects a standard-user-only window build. Its settings, menu and startup behavior are covered by running the Rust tests with that feature; its elevation adapter
+rejects process handoffs without importing the normal build's privilege-launch implementation. The release packager builds this feature only for a new highest stable SemVer release when all Partner
+Center identity variables are configured.
+
 ## Naming
 
 - Rust source and module filenames, module names, and test functions use `snake_case`; test names describe the behavior or component under test.
@@ -66,8 +70,9 @@ reviewed through code review and the objective Rustdoc/link and Markdown lint ga
 
 ## Local and CI commands
 
-CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests; a separate informational job collects coverage
-after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints all targets but cannot run them without a hosted ARM64 Windows runner. Tests may compile
+CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests for both the ordinary and Store builds; a
+separate informational job collects coverage after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints all targets but cannot run them without a
+hosted ARM64 Windows runner. Tests may compile
 test executables; GitHub builds distributable release executables only in the tag-triggered release packaging job. Markdown lint limits prose and headings to 200 characters per line; tables,
 fenced code blocks and lines containing links are exempt.
 
@@ -84,9 +89,11 @@ node --test tests/automation
 cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc -- -D warnings
 cargo build --release --locked
 cargo build --release --locked --target aarch64-pc-windows-msvc
+cargo test --locked --features microsoft-store
 ```
 
 The release build commands above are local validation; GitHub runs them only as part of release packaging.
+Building the MSIX packages additionally requires the Windows SDK `MakeAppx.exe` and the four Partner Center identity variables documented in [releases.md](releases.md).
 
 ### Rust lint and formatting policy
 

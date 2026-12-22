@@ -287,7 +287,11 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         assert_eq!(
             load_from(&key),
             Settings {
-                run_as: mode,
+                run_as: if cfg!(feature = "microsoft-store") {
+                    RunAs::StandardUser
+                } else {
+                    mode
+                },
                 ..original
             }
         );
