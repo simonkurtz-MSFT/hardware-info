@@ -3627,7 +3627,7 @@ impl Dashboard<'_> {
                         self.palette.muted,
                         ":",
                         &mut colon,
-                        SINGLE_LINE | DT_CENTER,
+                        DT_SINGLELINE | DT_CENTER,
                     );
                 }
                 continue;
@@ -3650,7 +3650,7 @@ impl Dashboard<'_> {
                     self.palette.muted,
                     ":",
                     &mut colon,
-                    SINGLE_LINE | DT_CENTER,
+                    DT_SINGLELINE | DT_CENTER,
                 );
             }
             let color = if row.missing {
