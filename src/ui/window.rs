@@ -474,6 +474,9 @@ impl App {
                 .update_storage(&self.storage, self.settings.unit);
             self.rows_dirty.set(false);
         }
+        self.rows
+            .borrow_mut()
+            .update_power_visibility(self.settings.show_unavailable);
         self.rows.borrow()
     }
 
@@ -3899,7 +3902,17 @@ impl Dashboard<'_> {
     }
 
     fn rows(&mut self, card: Card, rows: &[Row], note: Option<&'static str>) -> Option<RECT> {
-        let rows = visible_rows(rows, self.show_unavailable);
+        self.rows_with_visibility(card, rows, None, note)
+    }
+
+    fn rows_with_visibility(
+        &mut self,
+        card: Card,
+        rows: &[Row],
+        retained: Option<&[bool]>,
+        note: Option<&'static str>,
+    ) -> Option<RECT> {
+        let rows = visible_rows(rows, self.show_unavailable, retained);
         rows.clone().next()?;
         let dpi = self.dpi;
         let s = |v| scale(v, dpi);
@@ -4254,9 +4267,10 @@ fn draw_ordered_sections(board: &mut Dashboard<'_>, app: &App, rows: &DashboardR
                 board.rows(card, &rows.mainboard, None);
             }
             Card::Power => {
-                board.rows(
+                board.rows_with_visibility(
                     card,
                     &rows.power,
+                    Some(&rows.power_visible),
                     Some(
                         "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
                     ),
@@ -4359,9 +4373,10 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     if !rows.mainboard.is_empty() {
         board.rows(Card::Mainboard, &rows.mainboard, None);
     }
-    board.rows(
+    board.rows_with_visibility(
         Card::Power,
         &rows.power,
+        Some(&rows.power_visible),
         Some(
             "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
         ),

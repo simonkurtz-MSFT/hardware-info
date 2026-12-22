@@ -12,10 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Label the battery charge, capacity, retention, state, rate and time estimate in the window.
 - Restrict automatic MSIX packaging to the highest published stable SemVer release and verify the downloaded MSIX assets before publishing.
 
 ### Fixed
 
+- Keep previously displayed battery fields visible as unavailable when their readings disappear while the battery remains listed.
 - Keep menu-header hover highlighting from opening Settings before the user opens a menu.
 
 ## [1.1.0-beta.1] - 2026-12-21

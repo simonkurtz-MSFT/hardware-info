@@ -19,6 +19,8 @@ Unavailable-value filtering follows CODE-001 and QA-001 from `docs/guides/style-
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. The local adaptation keeps cached rows intact and filters only window presentation in `src/ui/view.rs` and `src/ui/window.rs`.
 Deterministic tests in `src/ui/tests/view.rs`, `window.rs`, `menu.rs`, `settings_store.rs` and `handoff.rs` cover missing/mixed readings, empty cards, toggling, reset and restart preservation.
 Registry tests use isolated keys; window tests draw synthetic data into a memory DC. No live hardware, UAC, network requests or reference assets are needed or copied for this behavior.
+For battery fields, the window remembers only per-slot visibility flags, not past readings. Tests cover loss and recovery of readings and the default and rearranged layouts; this does not yet retain
+removed batteries or other dashboard fields.
 
 For hover-open and persistent Settings menus, CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` at the same commit map to
 `src/ui/menu_window.rs`, `src/ui/window.rs` and their `src/ui/tests/` modules. Hidden-window tests exercise mouse and keyboard commands with fixture settings, without changing user settings or
