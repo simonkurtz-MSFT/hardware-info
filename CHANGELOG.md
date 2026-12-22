@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
+
 ## [1.1.0-beta.2] - 2026-12-22
 
 ### Added
