@@ -124,6 +124,7 @@ const MIN_WIDTH: i32 = 380;
 const MIN_HEIGHT: i32 = 320;
 const FOOTER_HEIGHT: i32 = 36;
 const FOOTER_TOP_GAP: i32 = 8;
+const FOOTER_SIDE_PADDING: i32 = 12;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
@@ -335,7 +336,7 @@ impl Resources {
             group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
-            footer: font(dpi, 10, FW_NORMAL),
+            footer: font(dpi, 11, FW_NORMAL),
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
@@ -3740,9 +3741,9 @@ fn footer_line_area(client: RECT, dpi: u32) -> Area {
     let vertical_padding = scale(3, dpi);
     let top = footer.top + scale(FOOTER_TOP_GAP + 3, dpi);
     Area {
-        left: client.left + scale(MARGIN, dpi),
+        left: client.left + scale(FOOTER_SIDE_PADDING, dpi),
         top,
-        right: client.right - scale(MARGIN, dpi),
+        right: client.right - scale(FOOTER_SIDE_PADDING, dpi),
         bottom: footer.bottom - vertical_padding,
     }
 }

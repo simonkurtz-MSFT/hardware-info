@@ -774,7 +774,6 @@ fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
 #[test]
 fn footer_status_fits_the_minimum_supported_width() {
     let mut app = dashboard();
-    app.rebuild_resources();
     app.process = Some(ProcessUsage {
         cpu_tenths: Some(24),
         cpu_unavailable: false,
@@ -790,20 +789,40 @@ fn footer_status_fits_the_minimum_supported_width() {
         dc: dc.0,
         visible_height: 400,
     };
-    let status = current_footer_status(&app);
-    let font = app.resources.as_ref().unwrap().footer;
-    let width: i32 = [
-        format!("{} | ", status.version),
-        status.update.unwrap(),
-        format!(" | {} | {}", status.privilege, status.usage),
-    ]
-    .iter()
-    .map(|part| painter.line_size(font, part).right)
-    .sum();
-    assert!(
-        width <= scale(MIN_WIDTH - 2 * MARGIN, app.dpi),
-        "footer line needs {width}px"
-    );
+    for dpi in [96, 144, 192] {
+        app.dpi = dpi;
+        app.rebuild_resources();
+        let status = current_footer_status(&app);
+        let font = app.resources.as_ref().unwrap().footer;
+        let parts = [
+            format!("{} | ", status.version),
+            status.update.unwrap(),
+            format!(" | {} | {}", status.privilege, status.usage),
+        ];
+        let dimensions: Vec<_> = parts
+            .iter()
+            .map(|part| painter.line_size(font, part))
+            .collect();
+        let width: i32 = dimensions.iter().map(|size| size.right).sum();
+        let area = footer_line_area(
+            RECT {
+                right: scale(MIN_WIDTH, dpi),
+                bottom: scale(FOOTER_HEIGHT, dpi),
+                ..RECT::default()
+            },
+            dpi,
+        );
+        assert!(
+            width <= area.right - area.left,
+            "footer line needs {width}px at {dpi} DPI"
+        );
+        assert!(
+            dimensions
+                .iter()
+                .all(|size| size.bottom <= area.bottom - area.top),
+            "footer line is too tall at {dpi} DPI"
+        );
+    }
 }
 
 // Negative: only a validated newer-release state makes a footer row interactive.
