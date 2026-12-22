@@ -498,6 +498,12 @@ fn row_columns_keep_the_same_gap_at_each_dpi() {
     }
 }
 
+#[test]
+fn label_colons_are_used_only_for_labeled_rows() {
+    assert!(labeled_row("Temperature"));
+    assert!(!labeled_row(""));
+}
+
 fn hints() -> Hints {
     let button = Area {
         left: 20,

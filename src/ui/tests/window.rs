@@ -120,6 +120,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                     columns: Columns::new(s(1080), 0, s),
                     hints: &mut hints,
                     show_unavailable,
+                    label_alignment: app.settings.label_alignment,
                 };
                 let body = board.rows(Card::Displays, &rows, None).unwrap();
                 let visible_count = visible_rows(&rows, show_unavailable).count();
