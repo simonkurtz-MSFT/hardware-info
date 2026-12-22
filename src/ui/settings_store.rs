@@ -1,8 +1,9 @@
 //! Saves the window's settings in one small registry key of the interactive
 //! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): display
-//! preferences and the normal window bounds, updated only after user changes
-//! and removed by reset. It also reads regional number preferences under the
-//! intended user's existing profile scope without saving them.
+//! preferences, dashboard section order and columns, and the normal window
+//! bounds, updated only after user changes and removed by reset. It also reads
+//! regional number preferences under the intended user's existing profile
+//! scope without saving them.
 //!
 //! This is the only code in the program that writes anything, and
 //! `tests/privacy.rs` keeps registry writes confined to this file. Failures are
@@ -15,12 +16,14 @@ use windows_sys::Win32::Security::{ImpersonateLoggedOnUser, RevertToSelf};
 #[cfg(test)]
 use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows_sys::Win32::System::Registry::{
-    HKEY, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, RRF_RT_REG_DWORD,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegOpenCurrentUser, RegSetValueExW,
+    HKEY, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW,
+    RegOpenCurrentUser, RegSetValueExW,
 };
 
 use crate::placement::{Bounds, SavedPlacement};
 use crate::settings::Settings;
+use crate::view::SectionLayout;
 use hardware_info::win::wide;
 
 const KEY: &str = "Software\\Hardware Info";
@@ -37,12 +40,14 @@ const WINDOW_DPI_VALUE: &str = "WindowDpi";
 const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
 const INCLUDE_PRERELEASES_VALUE: &str = "IncludePrereleases";
 const SHOW_UNAVAILABLE_VALUE: &str = "ShowUnavailable";
+const SECTION_LAYOUT_VALUE: &str = "SectionLayout";
 
 const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_PATH_NOT_FOUND: u32 = 3;
 const ERROR_MORE_DATA: u32 = 234;
 const ERROR_UNSUPPORTED_TYPE: u32 = 1630;
 const DELETE_ACCESS: u32 = 0x0001_0000;
+const MAX_SECTION_LAYOUT_BYTES: usize = 1024;
 
 /// The saved settings, or the defaults for anything not saved or not valid.
 pub fn load(profile_token: usize) -> Result<Settings, u32> {
@@ -68,6 +73,20 @@ pub fn save(profile_token: usize, settings: &Settings) -> Result<(), u32> {
 /// Loads a valid saved window rectangle, ignoring missing or malformed values.
 pub fn load_placement(profile_token: usize) -> Result<Option<SavedPlacement>, u32> {
     with_current_user(profile_token, KEY_READ, |root| load_placement_at(root, KEY))
+}
+
+/// Loads the saved section order, defaulting when it is absent or malformed.
+pub fn load_section_layout(profile_token: usize) -> Result<SectionLayout, u32> {
+    with_current_user(profile_token, KEY_READ, |root| {
+        load_section_layout_at(root, KEY)
+    })
+}
+
+/// Saves only stable dashboard section IDs and their order and column placement.
+pub fn save_section_layout(profile_token: usize, layout: &SectionLayout) -> Result<(), u32> {
+    with_current_user(profile_token, KEY_WRITE, |root| {
+        save_section_layout_at(root, KEY, layout)
+    })
 }
 
 fn load_placement_at(root: HKEY, key: &str) -> Result<Option<SavedPlacement>, u32> {
@@ -165,6 +184,49 @@ fn load_at(root: HKEY, key: &str) -> Settings {
         read_dword(root, key, INCLUDE_PRERELEASES_VALUE),
         read_dword(root, key, SHOW_UNAVAILABLE_VALUE),
     ])
+}
+
+fn load_section_layout_at(root: HKEY, key: &str) -> Result<SectionLayout, u32> {
+    let subkey = wide(key);
+    let value = wide(SECTION_LAYOUT_VALUE);
+    let mut buffer = [0u16; MAX_SECTION_LAYOUT_BYTES / size_of::<u16>()];
+    let mut size = size_of_val(&buffer) as u32;
+    // SAFETY: the strings are NUL-terminated and the initialized buffer
+    // advertises its exact writable byte capacity.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    match status {
+        0 => {
+            let size = size as usize;
+            if size < size_of::<u16>()
+                || size > size_of_val(&buffer)
+                || !size.is_multiple_of(size_of::<u16>())
+            {
+                return Ok(SectionLayout::default());
+            }
+            let length = size / size_of::<u16>();
+            if buffer[length - 1] != 0 || buffer[..length - 1].contains(&0) {
+                return Ok(SectionLayout::default());
+            }
+            let Ok(value) = String::from_utf16(&buffer[..length - 1]) else {
+                return Ok(SectionLayout::default());
+            };
+            Ok(SectionLayout::parse(Some(&value)))
+        }
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND | ERROR_MORE_DATA | ERROR_UNSUPPORTED_TYPE => {
+            Ok(SectionLayout::default())
+        }
+        error => Err(error),
+    }
 }
 
 fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
@@ -307,6 +369,48 @@ fn save_placement_at(root: HKEY, key: &str, placement: SavedPlacement) -> Result
     // SAFETY: `handle` was opened above and is closed exactly once.
     unsafe { RegCloseKey(handle) };
     first_error.map_or(Ok(()), Err)
+}
+
+fn save_section_layout_at(root: HKEY, key: &str, layout: &SectionLayout) -> Result<(), u32> {
+    let subkey = wide(key);
+    let mut handle: HKEY = null_mut();
+    // SAFETY: `subkey` is NUL-terminated and `handle` is a valid out-pointer;
+    // the optional class, security and disposition arguments are null.
+    let status = unsafe {
+        RegCreateKeyExW(
+            root,
+            subkey.as_ptr(),
+            0,
+            null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            null(),
+            &mut handle,
+            null_mut(),
+        )
+    };
+    if status != 0 {
+        return Err(status);
+    }
+    let value = layout.encode();
+    let value_name = wide(SECTION_LAYOUT_VALUE);
+    let value = wide(&value);
+    let byte_length = size_of_val(value.as_slice()) as u32;
+    // SAFETY: `handle` is open for writing, the strings are NUL-terminated,
+    // and `value` includes exactly one trailing NUL in the supplied size.
+    let status = unsafe {
+        RegSetValueExW(
+            handle,
+            value_name.as_ptr(),
+            0,
+            REG_SZ,
+            value.as_ptr().cast(),
+            byte_length,
+        )
+    };
+    // SAFETY: `handle` was opened above and is closed exactly once.
+    unsafe { RegCloseKey(handle) };
+    (status == 0).then_some(()).ok_or(status)
 }
 
 fn set_dword(handle: HKEY, name: &str, value: u32) -> Result<(), u32> {

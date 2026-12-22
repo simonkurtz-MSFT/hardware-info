@@ -1,6 +1,7 @@
 use super::*;
 use crate::display::{Display, Inventory as DisplayInventory, Orientation};
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
+use crate::view::SectionHit;
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{
     Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
@@ -16,6 +17,28 @@ fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -
         unit,
         hardware_info::number_format::NumberFormat::invariant(),
     )
+}
+
+fn save_section_layout(_: usize, _: &SectionLayout) -> Result<(), u32> {
+    Ok(())
+}
+
+fn section_hit(section: SectionId, top: i32) -> SectionHit {
+    SectionHit {
+        section,
+        bounds: Area {
+            left: 20,
+            top,
+            right: 180,
+            bottom: top + 40,
+        },
+        handle: Area {
+            left: 20,
+            top,
+            right: 44,
+            bottom: top + 24,
+        },
+    }
 }
 
 fn dashboard() -> App {
@@ -55,6 +78,11 @@ fn dashboard() -> App {
         }),
         worker: None,
         settings: Settings::default(),
+        section_layout: SectionLayout::default(),
+        save_section_layout,
+        section_drag: None,
+        drop_target: None,
+        keyboard_reorder: None,
         saved_placement: None,
         placement_load_error: None,
         elevated: Some(false),
@@ -110,6 +138,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                     .collect(),
             );
             let rows = inventory.rows(&hardware_info::number_format::NumberFormat::invariant());
+            let layout = SectionLayout::default();
             for show_unavailable in [false, true] {
                 let mut hints = Hints::default();
                 let mut board = Dashboard {
@@ -120,6 +149,8 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                     columns: Columns::new(s(1080), 0, s),
                     hints: &mut hints,
                     show_unavailable,
+                    layout: &layout,
+                    keyboard_reorder: None,
                 };
                 let body = board.rows(Card::Displays, &rows, None).unwrap();
                 let visible_count = visible_rows(&rows, show_unavailable).count();
@@ -263,6 +294,103 @@ impl Drop for Canvas {
         // SAFETY: the memory DC belongs to this fixture.
         unsafe { DeleteDC(self.0) };
     }
+}
+
+// Positive tests
+#[test]
+fn keyboard_reorder_cancel_restores_the_original_section_layout() {
+    let mut app = dashboard();
+    let original = app.section_layout.clone();
+    app.keyboard_reorder = Some(KeyboardReorder {
+        original: original.clone(),
+        section: SectionId::System,
+    });
+    assert!(
+        app.section_layout
+            .move_before(SectionId::System, SectionId::Processor, false)
+    );
+
+    cancel_reordering(&mut app, false);
+
+    assert_eq!(app.section_layout, original);
+    assert!(app.keyboard_reorder.is_none());
+    assert!(app.section_drag.is_none());
+}
+
+// Negative tests
+#[test]
+fn failed_section_layout_save_rolls_back_the_previewed_order() {
+    let mut app = dashboard();
+    let original = app.section_layout.clone();
+    assert!(
+        app.section_layout
+            .move_before(SectionId::System, SectionId::Processor, false)
+    );
+
+    let result = persist_section_layout_with(&mut app, original.clone(), |_| Err(5));
+
+    assert_eq!(result, Err(5));
+    assert_eq!(app.section_layout, original);
+}
+
+// Positive tests
+#[test]
+fn keyboard_reordering_commits_the_selected_section_position() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.hints.sections = vec![
+        section_hit(SectionId::System, 80),
+        section_hit(SectionId::Displays, 140),
+    ];
+
+    window.send(WM_KEYDOWN, VK_F6.into(), 0);
+    window.send(WM_KEYDOWN, VK_DOWN.into(), 0);
+    window.send(WM_KEYDOWN, VK_RETURN.into(), 0);
+
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.keyboard_reorder.is_none());
+    assert_eq!(app.section_layout.position(SectionId::System), Some(1));
+    assert_eq!(app.section_layout.position(SectionId::Displays), Some(0));
+}
+
+#[test]
+fn dragging_a_section_above_another_commits_the_new_order() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.hints.sections = vec![
+        section_hit(SectionId::System, 80),
+        section_hit(SectionId::Displays, 140),
+    ];
+    let before = app.section_layout.clone();
+
+    window.send(WM_LBUTTONDOWN, 0, 30 | (150 << 16));
+    window.send(WM_MOUSEMOVE, 0, 30 | (90 << 16));
+    window.send(WM_LBUTTONUP, 0, 30 | (90 << 16));
+
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.section_drag.is_none());
+    assert_ne!(app.section_layout, before);
+    assert_eq!(app.section_layout.position(SectionId::Displays), Some(0));
+}
+
+// Negative tests
+#[test]
+fn cancelled_drag_outside_sections_keeps_the_saved_order() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.hints.sections = vec![
+        section_hit(SectionId::System, 80),
+        section_hit(SectionId::Displays, 140),
+    ];
+    let before = app.section_layout.clone();
+
+    window.send(WM_LBUTTONDOWN, 0, 30 | (150 << 16));
+    window.send(WM_MOUSEMOVE, 0, 300 | (300 << 16));
+    window.send(WM_LBUTTONUP, 0, 300 | (300 << 16));
+
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.section_drag.is_none());
+    assert_eq!(app.section_layout, before);
 }
 
 #[test]

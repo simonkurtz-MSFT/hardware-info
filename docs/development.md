@@ -24,6 +24,12 @@ For hover-open and persistent Settings menus, CODE-001 and QA-001 from `docs/gui
 `src/ui/menu_window.rs`, `src/ui/window.rs` and their `src/ui/tests/` modules. Hidden-window tests exercise mouse and keyboard commands with fixture settings, without changing user settings or
 launching a privilege handoff; the existing popup and owner boundaries are retained, and no reference assets were copied.
 
+For dashboard section rearrangement, CODE-001 and QA-001 from the same reviewed guides map to
+`src/ui/view.rs`, `src/ui/window.rs`, `src/ui/settings_store.rs` and their focused tests. Pure layout
+normalization and movement remain platform-independent; persistence uses the existing per-user
+settings boundary, and hidden-window and isolated-registry tests use deterministic fixtures. No
+reference assets or code were copied.
+
 The battery reader follows CODE-001 from `docs/guides/style-and-coding.md` in the private best-practices collection at commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: `src/lib/battery.rs` confines Windows I/O, while `src/lib/tests/battery.rs` uses synthetic responses.
 This adapts the guidance to the existing `windows-sys` boundary; no reference asset was copied.

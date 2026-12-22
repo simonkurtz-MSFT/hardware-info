@@ -37,7 +37,7 @@ The current build provides the following guarantees:
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
   switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also explicitly hand the fixed author website to the default browser as described above. These are the only
   program launches; no other document or URL may be opened.
-- **No sensor data at rest.** Readings, device details and history are never written anywhere, and closing the window discards them. The one thing saved is your five settings (see
+- **No sensor data at rest.** Readings, device details and history are never written anywhere, and closing the window discards them. The window saves only local preferences (see
   [What it writes](#what-it-writes)). No files are written.
 - **No identifying data.** The Processor, Memory and Mainboard details are descriptive only. The program never reads serial numbers, asset tags, unique IDs, MAC addresses or the computer or user name
   (see [Identifying data is never read](#identifying-data-is-never-read)).
@@ -157,7 +157,7 @@ the tray needs, in that one file. This use was added at the owner's request for 
 ## What it writes
 
 Only the window's settings: normally when you change one in the **Settings** menu, and also an attempt to save the active run-as mode after a failed privilege restart so the next start uses the mode
-that actually remained active. These are DWORD values under `HKEY_CURRENT_USER\Software\Hardware Info` in the interactive desktop user's profile. The process uses the shell token to select that
+that actually remained active. These values are under `HKEY_CURRENT_USER\Software\Hardware Info` in the interactive desktop user's profile. The process uses the shell token to select that
 profile when it is elevated; when running unelevated without a shell token it uses its own profile.
 
 | Value                | Meaning                                                         |
@@ -168,6 +168,7 @@ profile when it is elevated; when running unelevated without a shell token it us
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 | `ShowUnavailable`    | 0 hides unavailable values (default), 1 shows placeholders      |
+| `SectionLayout`      | Bounded stable section IDs and their order and column placement |
 | `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
 | `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |
 | `WindowWidth`        | Width of the last normal window rectangle, in screen pixels     |
@@ -177,9 +178,13 @@ profile when it is elevated; when running unelevated without a shell token it us
 The owner requested the `ShowUnavailable` preference in [issue #77](https://github.com/simonkurtz-MSFT/hardware-info/issues/77).
 Only `1` enables it; missing, unreadable, invalid and reset values mean off. This extends settings persistence only, not hardware-data access, network access or DLL permissions.
 
-They hold preferences only, never readings or anything about the machine, and only that user's own registry hive is touched. Window placement stores only the normal rectangle and its scale; it does
-not store monitor names, identifiers or display details. It is written after a completed move or resize, not during interactive dragging. Minimized, tray-hidden and maximized bounds are not saved. On
-startup, the rectangle is fitted to a currently available monitor's work area and scaled uniformly for the current DPI. If the rectangle or display information is missing or invalid, the existing
+They hold preferences only, never readings or anything about the machine, and only that user's own
+registry hive is touched. The section layout contains fixed application section IDs and column choices,
+not sensor data or user-provided text. Window placement stores only the normal rectangle and its scale;
+it does not store monitor names, identifiers or display details. It is written after a completed move or
+resize, not during interactive dragging. Minimized, tray-hidden and maximized bounds are not saved. On
+startup, the rectangle is fitted to a currently available monitor's work area and scaled uniformly for
+the current DPI. If the rectangle or display information is missing or invalid, the existing
 centered, content-sized placement is used. After a failed privilege restart, the app attempts to preserve the other preferences while recording the still-active mode. **Settings > Reset to defaults**
 deletes the key, and deleting `Software\Hardware Info` yourself does the same. An unreadable or unknown value falls back to its default. If the registry cannot be written, the window stays open and
 reports that its preferences may not be remembered. Reset clears saved placement too; the next launch uses the safe default unless the user moves or resizes the window again. The terminal tool ignores

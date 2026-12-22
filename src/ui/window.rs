@@ -39,9 +39,9 @@ use windows_sys::Win32::UI::HiDpi::{
     GetDpiForWindow, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_END, VK_ESCAPE, VK_F1,
-    VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN,
+    VK_END, VK_ESCAPE, VK_F1, VK_F6, VK_F10, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
@@ -55,10 +55,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
-    WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE,
-    WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
+    WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW,
+    WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -91,9 +92,10 @@ use crate::settings_store;
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
-    Area, Card, Columns, DashboardRows, Heat, Hint, Hints, MARGIN, ROW_COLUMN_GAP, bar_fraction,
-    centered_origin, format_temperature, heat, hint_area, reading_visible, row_column_edges,
-    row_top_gap, scroll_limit, shared_label_width, visible_rows,
+    Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, Hints, KeyboardReorder, MARGIN,
+    ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin, format_temperature,
+    heat, hint_area, reading_visible, row_column_edges, row_top_gap, scroll_limit,
+    shared_label_width, visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -105,6 +107,7 @@ const WM_HANDOFF_FINISHED: u32 = WM_APP + 8;
 const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
 const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
 const WM_RELEASE_RESULT: u32 = WM_APP + 11;
+const WM_SECTION_LAYOUT_ERROR: u32 = WM_APP + 12;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
@@ -404,6 +407,11 @@ struct App {
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
+    section_layout: SectionLayout,
+    save_section_layout: fn(usize, &SectionLayout) -> Result<(), u32>,
+    section_drag: Option<SectionId>,
+    drop_target: Option<DropTarget>,
+    keyboard_reorder: Option<KeyboardReorder>,
     saved_placement: Option<SavedPlacement>,
     placement_load_error: Option<u32>,
     /// Whether this process runs as Administrator; `None` if Windows would not say.
@@ -579,6 +587,25 @@ pub fn run() -> i32 {
     let profile_token = profile
         .as_ref()
         .map_or(0, elevation::UserProfile::impersonation_handle);
+    let reset_handoff = arguments
+        .first()
+        .and_then(|argument| argument.to_str())
+        .and_then(handoff::parse_argument)
+        .is_some_and(|request| request.reset);
+    let section_layout = if reset_handoff {
+        SectionLayout::default()
+    } else {
+        match settings_store::load_section_layout(profile_token) {
+            Ok(layout) => layout,
+            Err(error) => {
+                show_startup_error(&format!(
+                    "Hardware Info could not read its saved section layout (Windows error {error}). \
+                     It will use the default section order."
+                ));
+                SectionLayout::default()
+            }
+        }
+    };
     let numbers = match settings_store::load_number_format(profile_token) {
         Ok(numbers) => numbers,
         Err(error) => {
@@ -605,6 +632,11 @@ pub fn run() -> i32 {
         shared: Arc::clone(&shared),
         worker: None,
         settings,
+        section_layout,
+        save_section_layout: settings_store::save_section_layout,
+        section_drag: None,
+        drop_target: None,
+        keyboard_reorder: None,
         saved_placement,
         placement_load_error,
         elevated,
@@ -1877,6 +1909,10 @@ fn apply_settings_with(
         }
     }
 
+    if reset {
+        cancel_reordering(app, true);
+        app.section_layout = SectionLayout::default();
+    }
     app.settings = new;
     if new.unit != old.unit {
         app.rows_dirty.set(true);
@@ -1963,6 +1999,96 @@ fn show_settings_error(hwnd: HWND, error: u32) {
     ));
     // SAFETY: both strings are NUL-terminated and live through the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+fn show_section_layout_error(hwnd: HWND, error: u32) {
+    let title = wide("Hardware Info");
+    let message = wide(&format!(
+        "Hardware Info could not save the section layout (Windows error {error}). \
+         The previous saved order has been restored."
+    ));
+    // SAFETY: hwnd is live and both strings remain valid for the dialog.
+    unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+fn reorder_status(app: &App) -> Option<String> {
+    if let Some(reorder) = &app.keyboard_reorder {
+        let column = app
+            .section_layout
+            .column(reorder.section)
+            .unwrap_or_else(|| reorder.section.default_column());
+        let position = app.section_layout.position(reorder.section).unwrap_or(0) + 1;
+        let count = app
+            .section_layout
+            .placements()
+            .filter(|placement| placement.column == column)
+            .count();
+        return Some(format!(
+            "Reordering {} in the {} (position {position} of {count}). Use arrows to move, Tab to select, Enter to save, or Esc to cancel.",
+            reorder.section.label(),
+            column.label()
+        ));
+    }
+    let dragged = app.section_drag?;
+    let Some(target) = app.drop_target else {
+        return Some(format!(
+            "Dragging {}: drop on a section to move it; drop outside to cancel.",
+            dragged.label()
+        ));
+    };
+    let column = app
+        .section_layout
+        .column(target.section)
+        .unwrap_or_else(|| target.section.default_column());
+    Some(format!(
+        "Dragging {} {} {} in the {} column.",
+        dragged.label(),
+        if target.after { "below" } else { "above" },
+        target.section.label(),
+        column.label()
+    ))
+}
+
+fn persist_section_layout_with(
+    app: &mut App,
+    previous: SectionLayout,
+    persist: impl FnOnce(&SectionLayout) -> Result<(), u32>,
+) -> Result<(), u32> {
+    if app.section_layout == previous {
+        return Ok(());
+    }
+    if let Err(error) = persist(&app.section_layout) {
+        app.section_layout = previous;
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn persist_section_layout(hwnd: HWND, app: &mut App, previous: SectionLayout) {
+    let profile_token = app
+        .profile
+        .as_ref()
+        .map_or(0, elevation::UserProfile::impersonation_handle);
+    let save_section_layout = app.save_section_layout;
+    if let Err(error) = persist_section_layout_with(app, previous, |layout| {
+        save_section_layout(profile_token, layout)
+    }) {
+        // SAFETY: the error is an integer; display it after returning to the
+        // window message loop.
+        unsafe { PostMessageW(hwnd, WM_SECTION_LAYOUT_ERROR, error as usize, 0) };
+    }
+}
+
+fn cancel_reordering(app: &mut App, release_capture: bool) {
+    if let Some(reorder) = app.keyboard_reorder.take() {
+        app.section_layout = reorder.original;
+    }
+    let had_capture = app.section_drag.take().is_some();
+    app.drop_target = None;
+    if release_capture && had_capture {
+        // SAFETY: this window owns capture while `section_drag` is set.
+        unsafe { ReleaseCapture() };
+    }
 }
 
 type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
@@ -2831,6 +2957,11 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_SECTION_LAYOUT_ERROR {
+        show_section_layout_error(hwnd, wparam as u32);
+        return 0;
+    }
+
     if message == WM_PLACEMENT_ERROR {
         show_placement_error(hwnd, wparam as u32, lparam != 0);
         return 0;
@@ -2976,6 +3107,7 @@ unsafe extern "system" fn window_proc(
         WM_SIZE => {
             app.hints.dismiss();
             app.hints.buttons.clear();
+            app.hints.sections.clear();
             menu_window::close(app.menu_popup);
             let minimized = wparam == SIZE_MINIMIZED as usize;
             app.shared.paused.store(minimized, Ordering::Relaxed);
@@ -3094,8 +3226,25 @@ unsafe extern "system" fn window_proc(
         }
         WM_LBUTTONDOWN => {
             let (x, y) = client_point(lparam);
+            if app.keyboard_reorder.is_some() {
+                cancel_reordering(app, false);
+                invalidate(hwnd);
+            }
             if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
                 toggle_menu(hwnd, menu, false);
+            } else if let Some(hit) = app
+                .hints
+                .sections
+                .iter()
+                .find(|hit| hit.handle.contains(x, y))
+            {
+                app.section_drag = Some(hit.section);
+                app.drop_target = None;
+                app.hints.dismiss();
+                // SAFETY: this live window captures the pointer only for an
+                // active section drag, and releases it on drop or cancellation.
+                unsafe { SetCapture(hwnd) };
+                invalidate(hwnd);
             } else if app.hints.focused.is_some()
                 && !app.hints.popup.is_some_and(|r| r.contains(x, y))
             {
@@ -3106,7 +3255,42 @@ unsafe extern "system" fn window_proc(
         }
         WM_MOUSEMOVE => {
             let (x, y) = client_point(lparam);
-            menu_bar_mouse_move(hwnd, x, y, menu_window::open);
+            if let Some(dragged) = app.section_drag {
+                let target = app
+                    .hints
+                    .sections
+                    .iter()
+                    .find(|hit| hit.section != dragged && hit.bounds.contains(x, y))
+                    .map(|hit| DropTarget {
+                        section: hit.section,
+                        after: y >= (hit.bounds.top + hit.bounds.bottom) / 2,
+                    });
+                if target != app.drop_target {
+                    app.drop_target = target;
+                    invalidate(hwnd);
+                }
+            } else {
+                menu_bar_mouse_move(hwnd, x, y, menu_window::open);
+            }
+            0
+        }
+        WM_LBUTTONUP if app.section_drag.is_some() => {
+            let Some(dragged) = app.section_drag.take() else {
+                return 0;
+            };
+            let target = app.drop_target.take();
+            // SAFETY: capture was acquired for this drag in WM_LBUTTONDOWN.
+            unsafe { ReleaseCapture() };
+            if let Some(target) = target {
+                let previous = app.section_layout.clone();
+                if app
+                    .section_layout
+                    .move_before(dragged, target.section, target.after)
+                {
+                    persist_section_layout(hwnd, app, previous);
+                }
+            }
+            invalidate(hwnd);
             0
         }
         WM_MOUSELEAVE => {
@@ -3135,6 +3319,10 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_ACTIVATE => {
+            if (wparam & 0xFFFF) as u32 == WA_INACTIVE && app.keyboard_reorder.is_some() {
+                cancel_reordering(app, false);
+                invalidate(hwnd);
+            }
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
                 if app.hints.dismiss() {
                     invalidate(hwnd);
@@ -3145,12 +3333,19 @@ unsafe extern "system" fn window_proc(
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_CANCELMODE => {
-            if app.hints.dismiss() {
+            let reordering = app.keyboard_reorder.is_some() || app.section_drag.is_some();
+            cancel_reordering(app, true);
+            if app.hints.dismiss() || reordering {
                 invalidate(hwnd);
             }
             menu_window::close(app.menu_popup);
             // SAFETY: default handling.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        }
+        WM_CAPTURECHANGED if app.section_drag.is_some() => {
+            cancel_reordering(app, false);
+            invalidate(hwnd);
+            0
         }
         // F10 and Alt+S open the Settings menu, as its underlined S did in the
         // system menu bar it replaced; Alt+A opens About.
@@ -3217,6 +3412,64 @@ unsafe extern "system" fn window_proc(
                     }
                 } else if menu_window::handles_key(key) {
                     menu_window::send_key(app.menu_popup, key);
+                }
+                return 0;
+            }
+            if wparam as u16 == VK_F6 {
+                if let Some(reorder) = app.keyboard_reorder.take() {
+                    persist_section_layout(hwnd, app, reorder.original);
+                } else if let Some(section) = app.hints.sections.first().map(|hit| hit.section) {
+                    app.keyboard_reorder = Some(KeyboardReorder {
+                        original: app.section_layout.clone(),
+                        section,
+                    });
+                }
+                invalidate(hwnd);
+                return 0;
+            }
+            if let Some(reorder) = app.keyboard_reorder.as_mut() {
+                let section = reorder.section;
+                let changed = match wparam as u16 {
+                    VK_TAB => {
+                        let sections: Vec<_> =
+                            app.hints.sections.iter().map(|hit| hit.section).collect();
+                        let current = sections.iter().position(|candidate| *candidate == section);
+                        // SAFETY: reads only the Shift modifier for this keyboard event.
+                        let backwards = unsafe { GetKeyState(i32::from(VK_SHIFT)) } < 0;
+                        if sections.is_empty() {
+                            false
+                        } else {
+                            let next = match (current, backwards) {
+                                (Some(index), true) => {
+                                    (index + sections.len() - 1) % sections.len()
+                                }
+                                (Some(index), false) => (index + 1) % sections.len(),
+                                (None, true) => sections.len() - 1,
+                                (None, false) => 0,
+                            };
+                            reorder.section = sections[next];
+                            true
+                        }
+                    }
+                    VK_UP => app.section_layout.move_one_step(section, false),
+                    VK_DOWN => app.section_layout.move_one_step(section, true),
+                    VK_LEFT => app.section_layout.move_to_other_column(section, false),
+                    VK_RIGHT => app.section_layout.move_to_other_column(section, true),
+                    VK_RETURN | VK_SPACE => {
+                        let reorder = app.keyboard_reorder.take().unwrap();
+                        persist_section_layout(hwnd, app, reorder.original);
+                        invalidate(hwnd);
+                        return 0;
+                    }
+                    VK_ESCAPE => {
+                        cancel_reordering(app, false);
+                        invalidate(hwnd);
+                        return 0;
+                    }
+                    _ => false,
+                };
+                if changed {
+                    invalidate(hwnd);
                 }
                 return 0;
             }
@@ -3440,6 +3693,8 @@ struct Dashboard<'a> {
     columns: Columns,
     hints: &'a mut Hints,
     show_unavailable: bool,
+    layout: &'a SectionLayout,
+    keyboard_reorder: Option<&'a KeyboardReorder>,
 }
 
 fn rect(area: Area) -> RECT {
@@ -3461,7 +3716,29 @@ impl Dashboard<'_> {
             .wrapped_height(r.heading, card.title(), title_width)
             .max(s(30));
         let body_offset = s(12) + header_height;
-        let bounds = rect(self.columns.place(card, body_offset + height + s(10)));
+        let section = card.section();
+        let column = self
+            .layout
+            .column(section)
+            .unwrap_or_else(|| section.default_column());
+        let bounds = rect(self.columns.place_in(body_offset + height + s(10), column));
+        let handle_left = bounds.right - s(if note.is_some() { 68 } else { 38 });
+        let handle = Area {
+            left: handle_left,
+            top: bounds.top + s(6),
+            right: handle_left + s(28),
+            bottom: bounds.top + s(32),
+        };
+        self.hints.sections.push(crate::view::SectionHit {
+            section,
+            bounds: Area {
+                left: bounds.left,
+                top: bounds.top,
+                right: bounds.right,
+                bottom: bounds.bottom,
+            },
+            handle,
+        });
         let header = RECT {
             left: bounds.left + s(16),
             right: bounds.right - s(16),
@@ -3471,14 +3748,35 @@ impl Dashboard<'_> {
         if bounds.bottom > 0 && bounds.top < p.visible_height {
             p.card(&bounds, r, s(16));
             r.icons.card(p.dc, card, header.left, header.top + s(3));
+            let selected = self
+                .keyboard_reorder
+                .is_some_and(|reorder| reorder.section == section);
+            if selected {
+                fill_rounded(p.dc, &rect(handle), r.track, s(8));
+            }
+            for row in 0..3 {
+                for column in 0..2 {
+                    let left = handle.left + s(6 + column * 6);
+                    let top = handle.top + s(7 + row * 6);
+                    p.fill(
+                        &RECT {
+                            left,
+                            top,
+                            right: left + s(3),
+                            bottom: top + s(3),
+                        },
+                        r.border,
+                    );
+                }
+            }
             let mut title = RECT {
                 left: header.left + s(32),
-                right: header.right - if note.is_some() { s(32) } else { 0 },
+                right: header.right - s(40) - if note.is_some() { s(32) } else { 0 },
                 ..header
             };
             p.text(
                 r.heading,
-                colors.text,
+                if selected { colors.accent } else { colors.text },
                 card.title(),
                 &mut title,
                 DT_WORDBREAK,
@@ -3672,9 +3970,271 @@ impl Dashboard<'_> {
     }
 }
 
+fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
+    let dpi = board.dpi;
+    let s = |value| scale(value, dpi);
+    let fans = app
+        .snapshot
+        .fans
+        .iter()
+        .filter(|fan| reading_visible(fan.rpm.is_some(), app.settings.show_unavailable));
+    let count = fans.clone().count();
+    if !reading_visible(count > 0, app.settings.show_unavailable) {
+        return;
+    }
+    let height = s(26);
+    let label_width = board.row_label_width();
+    let mut row = board.start(
+        Card::Fans,
+        height * count.max(1) as i32,
+        (!app.sampling_pending)
+            .then(|| fan_explanation(&app.snapshot))
+            .flatten(),
+    );
+    if count == 0 {
+        board.painter.text(
+            board.resources.body,
+            board.palette.muted,
+            if app.sampling_pending {
+                "Collecting fan readings..."
+            } else {
+                "Fan speed unavailable."
+            },
+            &mut row,
+            SINGLE_LINE,
+        );
+    }
+    for fan in fans {
+        row.bottom = row.top + height;
+        let (label_right, value_left) = row_column_edges(row.left, label_width, s);
+        let mut label = RECT {
+            right: label_right,
+            ..row
+        };
+        board.painter.text(
+            board.resources.body,
+            board.palette.text,
+            &fan.label,
+            &mut label,
+            SINGLE_LINE | DT_END_ELLIPSIS,
+        );
+        let mut value = RECT {
+            left: value_left,
+            ..row
+        };
+        board.painter.text(
+            board.resources.body,
+            if fan.rpm.is_some() {
+                board.palette.text
+            } else {
+                board.palette.muted
+            },
+            &format_rpm(fan.rpm, &rows.numbers),
+            &mut value,
+            SINGLE_LINE,
+        );
+        row.top += height;
+    }
+}
+
+fn draw_temperatures(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
+    let dpi = board.dpi;
+    let s = |value| scale(value, dpi);
+    let mut groups = visible_groups(&app.snapshot);
+    groups.retain(|group| {
+        app.snapshot.in_group(*group).any(|temperature| {
+            reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable)
+        })
+    });
+    let count = app
+        .snapshot
+        .temperatures
+        .iter()
+        .filter(|temperature| {
+            reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable)
+        })
+        .count();
+    if !reading_visible(count > 0, app.settings.show_unavailable) {
+        return;
+    }
+    let row_height = s(26);
+    let group_height = s(28);
+    let body_height = groups.len() as i32 * group_height + count.max(1) as i32 * row_height;
+    let mut body = board.start(
+        Card::Temperatures,
+        body_height,
+        group_explanation(&app.snapshot),
+    );
+    let (inner_left, inner_right) = (body.left, body.right);
+    let mut row_top = body.top;
+    if groups.is_empty() {
+        board.painter.text(
+            board.resources.body,
+            board.palette.muted,
+            if app.sampling_pending {
+                "Collecting temperature readings..."
+            } else {
+                "No temperature sensors were found."
+            },
+            &mut body,
+            SINGLE_LINE,
+        );
+    }
+    let label_width = s(70);
+    let bar_left = inner_left + label_width + s(8);
+    let bar_right = (inner_right - s(80) - s(12)).max(bar_left + s(20));
+    let bar_height = s(8);
+    for group in groups {
+        let mut heading = RECT {
+            top: row_top + s(4),
+            bottom: row_top + group_height,
+            ..body
+        };
+        board.painter.text(
+            board.resources.group,
+            board.palette.text,
+            group.name(),
+            &mut heading,
+            SINGLE_LINE,
+        );
+        row_top += group_height;
+        for temperature in app.snapshot.in_group(group) {
+            if !reading_visible(temperature.celsius.is_some(), app.settings.show_unavailable) {
+                continue;
+            }
+            let row = RECT {
+                left: inner_left,
+                top: row_top,
+                right: inner_right,
+                bottom: row_top + row_height,
+            };
+            let mut label = RECT {
+                right: inner_left + label_width,
+                ..row
+            };
+            board.painter.text(
+                board.resources.body,
+                board.palette.text,
+                &temperature.label,
+                &mut label,
+                SINGLE_LINE | DT_END_ELLIPSIS,
+            );
+            let bar_top = row_top + (row_height - bar_height) / 2;
+            let track = RECT {
+                left: bar_left,
+                top: bar_top,
+                right: bar_right,
+                bottom: bar_top + bar_height,
+            };
+            board.painter.fill(&track, board.resources.track);
+            if let Some(celsius) = temperature.celsius {
+                let filled = ((bar_right - bar_left) as f64 * bar_fraction(celsius)).round() as i32;
+                board.painter.fill(
+                    &RECT {
+                        right: bar_left + filled,
+                        ..track
+                    },
+                    board.resources.heat_brush(heat(celsius)),
+                );
+            }
+            let mut value = row;
+            board.painter.text(
+                board.resources.body,
+                match temperature.celsius.map(heat) {
+                    Some(Heat::Cool) => board.palette.text,
+                    Some(Heat::Warm) => board.palette.warm,
+                    Some(Heat::Hot) => board.palette.hot,
+                    None => board.palette.muted,
+                },
+                &format_temperature(temperature.celsius, app.settings.unit, &rows.numbers),
+                &mut value,
+                SINGLE_LINE | DT_RIGHT,
+            );
+            row_top += row_height;
+        }
+    }
+}
+
+fn draw_ordered_sections(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) -> (i32, i32) {
+    let mut live_span = (i32::MAX, i32::MIN);
+    for placement in app.section_layout.placements() {
+        let card = placement.section.card();
+        match card {
+            Card::System => {
+                board.rows(card, &rows.system, rows.system_note);
+            }
+            Card::Displays => {
+                board.rows(card, &rows.displays, None);
+            }
+            Card::Mainboard if !rows.mainboard.is_empty() => {
+                board.rows(card, &rows.mainboard, None);
+            }
+            Card::Power => {
+                board.rows(
+                    card,
+                    &rows.power,
+                    Some(
+                        "Capacity retention compares reported full-charge and design capacities; it is not a diagnosis. Smart Charging can limit current charge, but whether it affects the reported capacity is unknown. Charger wattage is shown only when Windows reports it.",
+                    ),
+                );
+            }
+            Card::Fans => draw_fans(board, app, rows),
+            Card::Temperatures => draw_temperatures(board, app, rows),
+            Card::Storage => {
+                board.rows(
+                    card,
+                    &rows.storage,
+                    Some(
+                        "Missing values mean unsupported or failed queries, not zero or a healthy drive. Endurance used is an estimate, not a universal health score, and can exceed 100%. Storage is refreshed every five minutes while the window is active; a query may wake an idle drive.",
+                    ),
+                );
+            }
+            Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory => {
+                let (card_rows, note) = match card {
+                    Card::Processor => (&rows.cpu, None),
+                    Card::Graphics => (
+                        &rows.graphics,
+                        Some(
+                            "Firmware zone names are not proof of a GPU temperature and cannot be matched to an adapter. Fan speeds and clocks are not attributed.",
+                        ),
+                    ),
+                    Card::NeuralProcessing => (
+                        &rows.neural,
+                        Some(
+                            "Windows lists compute accelerators, which are not necessarily NPUs. Firmware zones are not per-device readings; fan speeds and clocks are not attributed.",
+                        ),
+                    ),
+                    Card::Memory => (&rows.memory, None),
+                    _ => unreachable!(),
+                };
+                if let Some(body) = board.rows(card, card_rows, note) {
+                    live_span.0 = live_span.0.min(body.top + app.scroll);
+                    live_span.1 = live_span.1.max(body.bottom + app.scroll);
+                }
+            }
+            Card::App => {
+                board.rows(
+                    card,
+                    &process_rows(app.process.as_ref(), app.elevated, &rows.numbers),
+                    app.process.is_some().then_some(MEMORY_NOTE),
+                );
+            }
+            Card::Mainboard => {}
+        }
+    }
+    live_span
+}
+
 /// Draws the whole view into `dc` and returns the full content height
 /// (independent of the current scroll offset).
 fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
+    if app.section_layout != SectionLayout::default()
+        || app.section_drag.is_some()
+        || app.drop_target.is_some()
+        || app.keyboard_reorder.is_some()
+    {
+        return draw_custom_layout(dc, client, app, hints);
+    }
     let Some(resources) = app.resources.as_ref() else {
         return 0;
     };
@@ -3694,6 +4254,7 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     let right = (client.right - margin).max(left + s(100));
     let bar_height = s(menu::BAR_HEIGHT);
     hints.buttons.clear();
+    hints.sections.clear();
     hints.popup = None;
     let mut board = Dashboard {
         painter: &painter,
@@ -3702,6 +4263,8 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         dpi: app.dpi,
         hints,
         show_unavailable: app.settings.show_unavailable,
+        layout: &app.section_layout,
+        keyboard_reorder: app.keyboard_reorder.as_ref(),
         columns: Columns::new(client.right, bar_height + margin - app.scroll, s),
     };
     let rows = app.dashboard_rows();
@@ -3961,6 +4524,117 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
     draw_menu_bar(&painter, resources, palette, app, client.right);
 
     // Add the scroll offset back so the result is the absolute content height.
+    y + app.scroll
+}
+
+fn draw_custom_layout(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
+    let Some(resources) = app.resources.as_ref() else {
+        return 0;
+    };
+    let palette = app.palette();
+    let s = |value| scale(value, app.dpi);
+    let painter = Painter {
+        dc,
+        visible_height: client.bottom - client.top,
+    };
+    // SAFETY: plain state change on a DC owned by this paint pass.
+    unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+    painter.fill(&client, resources.background);
+
+    let margin = s(MARGIN);
+    let left = margin;
+    let right = (client.right - margin).max(left + s(100));
+    let status = reorder_status(app);
+    let status_height = status.as_ref().map_or(0, |_| s(32));
+    hints.buttons.clear();
+    hints.sections.clear();
+    hints.popup = None;
+    let mut board = Dashboard {
+        painter: &painter,
+        resources,
+        palette,
+        dpi: app.dpi,
+        hints,
+        show_unavailable: app.settings.show_unavailable,
+        layout: &app.section_layout,
+        keyboard_reorder: app.keyboard_reorder.as_ref(),
+        columns: Columns::new(
+            client.right,
+            s(menu::BAR_HEIGHT + MARGIN) + status_height - app.scroll,
+            s,
+        ),
+    };
+    let rows = app.dashboard_rows();
+    let live_span = draw_ordered_sections(&mut board, app, &rows);
+    app.live_span.set(live_span);
+    let mut y = board.columns.bottom();
+    for warning in &app.snapshot.warnings {
+        y += s(8);
+        let message = format!("Warning: {warning}");
+        let height = painter.wrapped_height(resources.small, &message, right - left);
+        let mut bounds = RECT {
+            left,
+            top: y,
+            right,
+            bottom: y + height,
+        };
+        painter.text(
+            resources.small,
+            palette.hot,
+            &message,
+            &mut bounds,
+            DT_WORDBREAK,
+        );
+        y += height;
+    }
+    if let Some(status) = status {
+        let top = s(menu::BAR_HEIGHT);
+        let status_rect = RECT {
+            left: 0,
+            top,
+            right: client.right,
+            bottom: top + status_height,
+        };
+        painter.fill(&status_rect, resources.card);
+        let mut text = RECT {
+            left: s(MARGIN),
+            top: top + s(4),
+            right,
+            bottom: status_rect.bottom - s(4),
+        };
+        painter.text(
+            resources.small,
+            palette.accent,
+            &status,
+            &mut text,
+            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+        );
+    }
+    if let Some(target) = app.drop_target
+        && let Some(hit) = board
+            .hints
+            .sections
+            .iter()
+            .find(|hit| hit.section == target.section)
+    {
+        let edge = if target.after {
+            hit.bounds.bottom
+        } else {
+            hit.bounds.top
+        };
+        let thickness = s(3).max(1);
+        painter.fill(
+            &RECT {
+                left: hit.bounds.left + s(8),
+                top: edge - thickness / 2,
+                right: hit.bounds.right - s(8),
+                bottom: edge + thickness / 2 + 1,
+            },
+            resources.accent,
+        );
+    }
+    board.popup(client);
+    draw_menu_bar(&painter, resources, palette, app, client.right);
     y + app.scroll
 }
 

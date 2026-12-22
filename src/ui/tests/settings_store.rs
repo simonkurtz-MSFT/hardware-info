@@ -1,6 +1,7 @@
 use super::*;
 use crate::placement::{Bounds, SavedPlacement};
 use crate::settings::{MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
+use crate::view::{LayoutColumn, SectionId, SectionLayout};
 
 /// A throwaway top-level key per test, so tests never touch the real saved
 /// settings and cannot interfere with each other when run in parallel.
@@ -77,9 +78,82 @@ fn clear_removes_what_was_saved() {
     };
     assert!(save_to(&key, &settings));
     assert!(save_placement_to(&key, saved_placement()));
+    let mut layout = SectionLayout::default();
+    assert!(layout.move_before(SectionId::System, SectionId::Processor, false));
+    assert!(save_section_layout_to(&key, &layout));
     assert!(clear_at(&key));
     assert_eq!(load_from(&key), Settings::default());
     assert_eq!(load_placement_from(&key), None);
+    assert_eq!(load_section_layout_from(&key), SectionLayout::default());
+}
+
+// Positive tests
+#[test]
+fn saved_section_layout_round_trips_only_order_and_column_preferences() {
+    let key = test_key("section-layout-roundtrip");
+    let mut layout = SectionLayout::default();
+    assert!(layout.move_before(SectionId::System, SectionId::Processor, false));
+    assert_eq!(layout.column(SectionId::System), Some(LayoutColumn::Right));
+    assert!(save_section_layout_to(&key, &layout));
+    assert_eq!(load_section_layout_from(&key), layout);
+    assert!(clear_at(&key));
+}
+
+// Negative tests
+#[test]
+fn missing_or_wrong_type_section_layout_uses_defaults() {
+    let key = test_key("section-layout-invalid");
+    assert_eq!(load_section_layout_from(&key), SectionLayout::default());
+    assert!(set_dword_for_test(&key, SECTION_LAYOUT_VALUE, 42));
+    assert_eq!(load_section_layout_from(&key), SectionLayout::default());
+    assert!(clear_at(&key));
+    assert!(load_section_layout_at(null_mut(), &key).is_err());
+}
+
+#[test]
+fn oversized_section_layout_is_ignored() {
+    let key = test_key("section-layout-oversized");
+    let subkey = wide(&key);
+    let name = wide(SECTION_LAYOUT_VALUE);
+    let mut handle: HKEY = null_mut();
+    // SAFETY: the isolated test key is NUL-terminated and `handle` is writable.
+    let status = unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE,
+            null(),
+            &mut handle,
+            null_mut(),
+        )
+    };
+    assert_eq!(status, 0);
+
+    let value: Vec<u16> = "x"
+        .repeat(MAX_SECTION_LAYOUT_BYTES)
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `value` remains alive and its byte length exactly describes the
+    // initialized UTF-16 REG_SZ buffer passed to the registry.
+    let status = unsafe {
+        RegSetValueExW(
+            handle,
+            name.as_ptr(),
+            0,
+            REG_SZ,
+            value.as_ptr().cast(),
+            (value.len() * size_of::<u16>()) as u32,
+        )
+    };
+    // SAFETY: `handle` was opened above and is closed exactly once.
+    unsafe { RegCloseKey(handle) };
+    assert_eq!(status, 0);
+    assert_eq!(load_section_layout_from(&key), SectionLayout::default());
+    assert!(clear_at(&key));
 }
 
 fn saved_placement() -> SavedPlacement {
@@ -101,6 +175,15 @@ fn save_placement_to(key: &str, placement: SavedPlacement) -> bool {
 fn load_placement_from(key: &str) -> Option<SavedPlacement> {
     with_current_user(0, KEY_READ, |root| load_placement_at(root, key))
         .expect("read isolated placement fixture")
+}
+
+fn save_section_layout_to(key: &str, layout: &SectionLayout) -> bool {
+    save_section_layout_at(HKEY_CURRENT_USER, key, layout).is_ok()
+}
+
+fn load_section_layout_from(key: &str) -> SectionLayout {
+    with_current_user(0, KEY_READ, |root| load_section_layout_at(root, key))
+        .expect("read isolated section layout fixture")
 }
 
 #[test]

@@ -695,3 +695,97 @@ fn bar_fraction_is_clamped() {
     assert_eq!(bar_fraction(50.0), 0.5);
     assert_eq!(bar_fraction(250.0), 1.0);
 }
+
+// Positive tests
+#[test]
+fn section_layout_round_trips_stable_ids_and_column_order() {
+    let layout = SectionLayout::default();
+    let placements: Vec<_> = layout.placements().collect();
+    assert_eq!(placements.len(), SectionId::ALL.len());
+    assert_eq!(
+        placements
+            .iter()
+            .map(|placement| placement.section)
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+        SectionId::ALL.len()
+    );
+    assert_eq!(SectionLayout::parse(Some(&layout.encode())), layout);
+    assert_eq!(layout.column(SectionId::App), Some(LayoutColumn::Balanced));
+}
+
+#[test]
+fn section_layout_moves_within_and_between_columns_without_duplicates() {
+    let mut layout = SectionLayout::default();
+    assert!(layout.move_before(SectionId::System, SectionId::Power, false));
+    assert_eq!(
+        layout
+            .placements()
+            .filter(|placement| placement.column == LayoutColumn::Left)
+            .map(|placement| placement.section)
+            .collect::<Vec<_>>(),
+        [
+            SectionId::Displays,
+            SectionId::Mainboard,
+            SectionId::System,
+            SectionId::Power,
+            SectionId::Fans,
+            SectionId::Temperatures,
+            SectionId::Storage
+        ]
+    );
+    assert!(layout.move_before(SectionId::System, SectionId::Processor, true));
+    assert_eq!(layout.column(SectionId::System), Some(LayoutColumn::Right));
+    assert_eq!(
+        layout
+            .placements()
+            .filter(|placement| placement.section == SectionId::System)
+            .count(),
+        1
+    );
+    assert!(layout.move_one_step(SectionId::System, false));
+    assert_eq!(layout.position(SectionId::System), Some(0));
+}
+
+// Negative tests
+#[test]
+fn section_layout_recovers_from_missing_malformed_duplicate_and_unknown_entries() {
+    let default = SectionLayout::default();
+    for saved in [None, Some("v2;system:L"), Some("v1;system:bad")] {
+        assert_eq!(SectionLayout::parse(saved), default);
+    }
+
+    let recovered = SectionLayout::parse(Some(
+        "v1;system:R;system:L;future-section:L;displays:R;processor:L",
+    ));
+    assert_eq!(
+        recovered.column(SectionId::System),
+        Some(LayoutColumn::Right)
+    );
+    assert_eq!(
+        recovered
+            .placements()
+            .filter(|placement| placement.section == SectionId::System)
+            .count(),
+        1
+    );
+    assert_eq!(
+        recovered.column(SectionId::Mainboard),
+        Some(LayoutColumn::Left)
+    );
+    assert_eq!(recovered.placements().count(), SectionId::ALL.len());
+    assert!(!SectionLayout::default().move_to(SectionId::System, LayoutColumn::Balanced, 0));
+}
+
+#[test]
+fn narrow_windows_keep_every_section_in_order_in_one_nonoverlapping_stack() {
+    let layout = SectionLayout::default();
+    let mut columns = Columns::new(400, 0, |value| value);
+    let areas: Vec<_> = layout
+        .placements()
+        .map(|placement| columns.place_in(40, placement.column))
+        .collect();
+    assert_eq!(areas.len(), SectionId::ALL.len());
+    assert!(areas.windows(2).all(|pair| pair[0].bottom < pair[1].top));
+    assert!(areas.iter().all(|area| area.left == areas[0].left));
+}
