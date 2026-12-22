@@ -1034,57 +1034,57 @@ fn native_popup_toggles_replaces_and_owns_dashboard_key_input() {
 
 // Positive tests
 #[test]
-fn hovering_settings_opens_it_and_reentry_reopens_after_dismissal() {
+fn menu_headers_highlight_on_hover_and_open_when_clicked() {
     let window = HiddenWindow::new(dashboard());
-    let open = menu_window::open_hidden;
-    let settings = menu::bar_item(BarMenu::Settings, |value| value);
-    let x = settings.left + 1;
-    let y = settings.top + 1;
+    for menu in BarMenu::ALL {
+        let item = menu::bar_item(menu, |value| value);
+        menu_bar_mouse_move(window.0, item.left + 1, item.top + 1);
+        let app = app_from_window(window.0).unwrap();
+        assert_eq!(app.bar_hot, Some(menu));
+        assert!(app.menu_popup.is_null());
 
-    menu_bar_mouse_move(window.0, x, y, open);
-    let popup = app_from_window(window.0).unwrap().menu_popup;
-    assert!(is_window(popup));
-    assert_eq!(
-        app_from_window(window.0).unwrap().open_menu,
-        Some(BarMenu::Settings)
-    );
-    menu_bar_mouse_move(window.0, x, y, open);
-    assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
-
-    window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
-    let closed = window.take_message(WM_MENU_CLOSED).unwrap();
-    window.send(closed.message, closed.wParam, closed.lParam);
-    menu_bar_mouse_move(window.0, x, y, open);
-    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
-
-    menu_bar_mouse_move(window.0, 0, 100, open);
-    menu_bar_mouse_move(window.0, x, y, open);
-    let popup = app_from_window(window.0).unwrap().menu_popup;
-    assert!(is_window(popup));
-    toggle_menu_with(window.0, BarMenu::Settings, false, open);
-    assert!(!is_window(popup));
-    menu_bar_mouse_move(window.0, x, y, open);
-    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
-    window.send(WM_MOUSELEAVE, 0, 0);
-    menu_bar_mouse_move(window.0, x, y, open);
-    assert!(is_window(app_from_window(window.0).unwrap().menu_popup));
+        toggle_menu_with(window.0, menu, false, menu_window::open_hidden);
+        let app = app_from_window(window.0).unwrap();
+        assert_eq!(app.open_menu, Some(menu));
+        assert!(is_window(app.menu_popup));
+        toggle_menu_with(window.0, menu, false, menu_window::open_hidden);
+        assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+    }
 }
 
-// Negative tests: hovering outside Settings, including About, does not open a
-// menu, and an existing popup is not replaced by an owner mouse move.
+// Negative tests
 #[test]
-fn hovering_elsewhere_or_over_an_open_menu_does_not_open_settings() {
+fn hovering_after_menu_dismissal_only_highlights_headers() {
     let window = HiddenWindow::new(dashboard());
     let open = menu_window::open_hidden;
-    let about = menu::bar_item(BarMenu::About, |value| value);
-    menu_bar_mouse_move(window.0, about.left + 1, about.top + 1, open);
-    menu_bar_mouse_move(window.0, 0, 100, open);
-    assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+    for menu in BarMenu::ALL {
+        toggle_menu_with(window.0, menu, false, open);
+        toggle_menu_with(window.0, menu, false, open);
+        menu_bar_mouse_move(window.0, 0, 100);
+        let item = menu::bar_item(menu, |value| value);
+        menu_bar_mouse_move(window.0, item.left + 1, item.top + 1);
+        let app = app_from_window(window.0).unwrap();
+        assert_eq!(app.bar_hot, Some(menu));
+        assert!(app.menu_popup.is_null());
+    }
+}
+
+// Negative tests: neither header opens a menu on its initial hover, and an
+// existing popup is not replaced by an owner mouse move.
+#[test]
+fn hovering_either_header_initially_or_over_an_open_menu_does_not_open_it() {
+    let window = HiddenWindow::new(dashboard());
+    let open = menu_window::open_hidden;
+    for menu in BarMenu::ALL {
+        let item = menu::bar_item(menu, |value| value);
+        menu_bar_mouse_move(window.0, item.left + 1, item.top + 1);
+        assert!(app_from_window(window.0).unwrap().menu_popup.is_null());
+    }
 
     toggle_menu_with(window.0, BarMenu::About, false, open);
     let popup = app_from_window(window.0).unwrap().menu_popup;
     let settings = menu::bar_item(BarMenu::Settings, |value| value);
-    menu_bar_mouse_move(window.0, settings.left + 1, settings.top + 1, open);
+    menu_bar_mouse_move(window.0, settings.left + 1, settings.top + 1);
     assert_eq!(app_from_window(window.0).unwrap().menu_popup, popup);
 }
 
