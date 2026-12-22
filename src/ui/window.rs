@@ -2012,39 +2012,20 @@ fn show_section_layout_error(hwnd: HWND, error: u32) {
 }
 
 fn reorder_status(app: &App) -> Option<String> {
-    if let Some(reorder) = &app.keyboard_reorder {
-        let column = app
-            .section_layout
-            .column(reorder.section)
-            .unwrap_or_else(|| reorder.section.default_column());
-        let position = app.section_layout.position(reorder.section).unwrap_or(0) + 1;
-        let count = app
-            .section_layout
-            .placements()
-            .filter(|placement| placement.column == column)
-            .count();
-        return Some(format!(
-            "Reordering {} in the {} (position {position} of {count}). Use arrows to move, Tab to select, Enter to save, or Esc to cancel.",
-            reorder.section.label(),
-            column.label()
-        ));
-    }
-    let dragged = app.section_drag?;
-    let Some(target) = app.drop_target else {
-        return Some(format!(
-            "Dragging {}: drop on a section to move it; drop outside to cancel.",
-            dragged.label()
-        ));
-    };
+    let reorder = app.keyboard_reorder.as_ref()?;
     let column = app
         .section_layout
-        .column(target.section)
-        .unwrap_or_else(|| target.section.default_column());
+        .column(reorder.section)
+        .unwrap_or_else(|| reorder.section.default_column());
+    let position = app.section_layout.position(reorder.section).unwrap_or(0) + 1;
+    let count = app
+        .section_layout
+        .placements()
+        .filter(|placement| placement.column == column)
+        .count();
     Some(format!(
-        "Dragging {} {} {} in the {} column.",
-        dragged.label(),
-        if target.after { "below" } else { "above" },
-        target.section.label(),
+        "Reordering {} in the {} (position {position} of {count}). Use arrows to move, Tab to select, Enter to save, or Esc to cancel.",
+        reorder.section.label(),
         column.label()
     ))
 }

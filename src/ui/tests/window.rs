@@ -335,6 +335,28 @@ fn failed_section_layout_save_rolls_back_the_previewed_order() {
 
 // Positive tests
 #[test]
+fn dragging_does_not_add_a_status_row_or_shift_the_dashboard() {
+    let mut app = dashboard();
+    app.rebuild_resources();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 1080,
+        bottom: 900,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    let original_height = draw(dc.0, client, &app, &mut hints);
+    let original_top = hints.sections[0].bounds.top;
+
+    app.section_drag = Some(SectionId::System);
+    let dragging_height = draw(dc.0, client, &app, &mut hints);
+
+    assert_eq!(dragging_height, original_height);
+    assert_eq!(hints.sections[0].bounds.top, original_top);
+}
+
+// Positive tests
+#[test]
 fn hand_cursor_is_limited_to_section_grips_and_active_drags() {
     let mut app = dashboard();
     app.hints.sections = vec![section_hit(SectionId::System, 80)];
