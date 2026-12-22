@@ -50,11 +50,11 @@ pub fn footer_status(
     .to_string();
     let usage = match process {
         Some(process) => format!(
-            "App CPU {}, RAM {}",
+            "App CPU {}, Private RAM {}",
             format_process_cpu(process, numbers),
-            format_megabytes(process.total_tenth_mb, numbers)
+            format_megabytes(process.private_tenth_mb, numbers)
         ),
-        None => "App CPU n/a, RAM n/a".to_string(),
+        None => "App CPU n/a, Private RAM n/a".to_string(),
     };
 
     FooterStatus {

@@ -28,7 +28,7 @@ fn footer_shows_newer_release_as_a_link() {
     assert!(!newer.line().contains('\n'));
     assert_eq!(
         newer.line(),
-        "v1.2.3 | Update v1.3.0 | Standard | App CPU n/a, RAM n/a"
+        "v1.2.3 | Update v1.3.0 | Standard | App CPU n/a, Private RAM n/a"
     );
 }
 
@@ -42,7 +42,7 @@ fn footer_labels_process_usage_and_privilege_state() {
         &numbers(),
     );
     assert_eq!(status.privilege, "Admin");
-    assert_eq!(status.usage, "App CPU 2.4%, RAM 5.6 MB");
+    assert_eq!(status.usage, "App CPU 2.4%, Private RAM 2.1 MB");
 
     let standard = footer_status(
         None,
@@ -68,7 +68,10 @@ fn footer_omits_update_status_unless_a_new_release_is_available() {
         let status = footer_status(Some("1.2.3"), &release, Some(false), None, &numbers());
         assert_eq!(status.update, None);
         assert_eq!(status.release_tag, None);
-        assert_eq!(status.line(), "v1.2.3 | Standard | App CPU n/a, RAM n/a");
+        assert_eq!(
+            status.line(),
+            "v1.2.3 | Standard | App CPU n/a, Private RAM n/a"
+        );
     }
 }
 
@@ -82,7 +85,7 @@ fn footer_marks_privilege_and_process_readings_unavailable() {
         &numbers(),
     );
     assert_eq!(status.privilege, "Privilege n/a");
-    assert_eq!(status.usage, "App CPU n/a, RAM n/a");
+    assert_eq!(status.usage, "App CPU n/a, Private RAM n/a");
     let cpu_unavailable = ProcessUsage {
         cpu_tenths: None,
         cpu_unavailable: true,
@@ -95,5 +98,5 @@ fn footer_marks_privilege_and_process_readings_unavailable() {
         Some(&cpu_unavailable),
         &numbers(),
     );
-    assert_eq!(status.usage, "App CPU unavailable, RAM 5.6 MB");
+    assert_eq!(status.usage, "App CPU unavailable, Private RAM 2.1 MB");
 }
