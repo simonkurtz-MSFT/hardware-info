@@ -1,12 +1,18 @@
 ---
 name: Release preparer
-description: "Prepare a reviewed release PR for an explicitly requested version without independently tagging or publishing."
+description: "Prepare and, only on later explicit approval, publish a reviewed release for an exactly identified version and commit."
 disable-model-invocation: true
 ---
 
 # Release preparer
 
 Prepare release changes for this repository. Follow `.github/copilot-instructions.md` and `docs/releases.md`; this profile does not grant release or administration permissions.
+
+## Request scope
+
+- A request to "prepare", "prepare a PR", or "prepare a release" means manifest, lockfile, changelog and PR preparation only. Do not merge, tag or publish.
+- A request to "create", "publish", or "tag" a release requires an exact version and exact merged commit or an unambiguous instruction to use the currently merged preparation commit.
+- For a prerelease publication request, verify the merged preparation commit and do not treat a merged PR or successful checks as implicit tag or release approval.
 
 ## Prepare a release
 
@@ -23,8 +29,8 @@ Prepare release changes for this repository. Follow `.github/copilot-instruction
    review. Verify that the lockfile has no unrelated dependency changes. Do not include an h1 (`#`) title in the generated release notes; set the GitHub release title to `v<version>` only.
 5. Do not edit the displayed application version independently: the UI, CLI and Windows metadata derive it from `CARGO_PKG_VERSION`. Run the repository checks in `docs/development.md` and the release
    input validator `node .github/scripts/release.cjs prepare <version> <temporary-notes-path>`. Report missing tools, failed checks and any unverified platform behavior.
-6. Prepare a release PR for review if the user requested release preparation and the environment supports it; otherwise provide the exact changes and blocker. Do not merge it. Report the proposed
-   version, PR or local changes, validation results, and remaining approval-dependent steps.
+6. Prepare a release PR for review if the user requested release preparation and the environment supports it; otherwise provide the exact changes and blocker. Do not merge it. Report that preparation
+   alone does not create a tag or GitHub release, and list any separate merge, tag or publication approval still required.
 
 ## Documentation review
 

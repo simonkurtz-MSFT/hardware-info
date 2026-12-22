@@ -9,6 +9,9 @@ approval. This process does not change the app's offline behavior.
 Select the repository's **Release preparer** custom agent and request a specific version, for example: "Prepare a release PR for `1.0.0-beta.2`." The agent prepares the manifest, lockfile and
 changelog for review and runs the available checks. The About version, CLI version and executable metadata are derived from the manifest at build time.
 
+Preparation and publication are separate requests. "Prepare" means PR preparation only; "create", "publish" or "tag" requires the exact version and exact merged commit or an unambiguous instruction
+to use the currently merged preparation commit. A merged PR is not itself a tag or GitHub release.
+
 The agent does not merge or publish as part of preparation. Tagging the reviewed merged commit requires separate explicit approval and starts the release workflow. The agent profile guides behavior;
 GitHub permissions, branch protections and human review remain necessary controls. Availability depends on the Copilot client and its access to the agent profile.
 
