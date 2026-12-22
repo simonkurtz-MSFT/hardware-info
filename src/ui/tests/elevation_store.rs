@@ -1,5 +1,3 @@
-use super::*;
-
 // Positive tests
 #[test]
 fn profile_access_stays_in_the_interactive_user_context() {
