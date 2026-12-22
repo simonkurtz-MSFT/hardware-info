@@ -30,10 +30,11 @@ The DXCore adapter index is not matched to a SetupAPI device name. The terminal 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. Reset to defaults restores settings and clears saved window placement.
 
-Drag a section by its grip to change its order or move it between columns. For a keyboard alternative,
-press F6 to begin rearranging, use Tab or Shift+Tab to select a section, Up/Down to reorder it,
-Left/Right to move it between columns, then Enter or Space to save; Escape cancels. The section
-layout is saved in the current user's settings and Reset to defaults restores the original layout.
+Drag a section by its grip (the pointer becomes a hand) to change its order or move it between
+columns. For a keyboard alternative, press F6 to begin rearranging, use Tab or Shift+Tab to select a
+section, Up/Down to reorder it, Left/Right to move it between columns, then Enter or Space to save;
+Escape cancels. The section layout is saved in the current user's settings and Reset to defaults
+restores the original layout.
 
 Hover over Settings to open its menu without clicking. The menu remains open after a selection so you can change more than one option. A privilege change may restart the window.
 

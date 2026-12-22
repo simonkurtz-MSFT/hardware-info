@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Expanded shared-library regression tests with mocked battery, storage and Surface hub I/O boundaries, including partial responses and OS errors.
-- Drag-and-drop and keyboard controls for rearranging dashboard sections, with the layout saved in the user's settings.
+- Drag-and-drop and keyboard controls for rearranging dashboard sections, with a hand cursor on the drag grip and the layout saved in the user's settings.
 
 ### Changed
 

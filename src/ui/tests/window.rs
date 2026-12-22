@@ -335,6 +335,18 @@ fn failed_section_layout_save_rolls_back_the_previewed_order() {
 
 // Positive tests
 #[test]
+fn hand_cursor_is_limited_to_section_grips_and_active_drags() {
+    let mut app = dashboard();
+    app.hints.sections = vec![section_hit(SectionId::System, 80)];
+    assert!(section_hand_cursor_at(&app, POINT { x: 30, y: 90 }));
+    assert!(!section_hand_cursor_at(&app, POINT { x: 100, y: 90 }));
+
+    app.section_drag = Some(SectionId::System);
+    assert!(section_hand_cursor_at(&app, POINT { x: 1000, y: 1000 }));
+}
+
+// Positive tests
+#[test]
 fn keyboard_reordering_commits_the_selected_section_position() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();

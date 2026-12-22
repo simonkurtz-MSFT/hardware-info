@@ -28,8 +28,8 @@ use windows_sys::Win32::Graphics::Gdi::{
     DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, DeleteDC,
     DeleteObject, EndPaint, EnumDisplayMonitors, FW_NORMAL, FW_SEMIBOLD, FillRect, GetMonitorInfoW,
     HBRUSH, HDC, HFONT, HGDIOBJ, HMONITOR, HPEN, InvalidateRect, MONITOR_DEFAULTTONEAREST,
-    MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY, SelectObject, SetBkMode,
-    TRANSPARENT,
+    MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY, ScreenToClient, SelectObject,
+    SetBkMode, TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
@@ -45,21 +45,21 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetMessageW,
-    GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HICON, IDC_ARROW,
-    IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK,
-    MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM,
-    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
-    SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON, SM_CXSCREEN,
-    SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SPI_GETWORKAREA,
-    SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageTimeoutW,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE,
-    WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETTINGCHANGE,
-    WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW,
-    WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetCursorPos,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
+    HICON, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
+    LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
+    RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
+    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
+    SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG,
+    SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
+    SWP_NOZORDER, SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE,
+    WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT,
+    WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER,
+    WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -2091,6 +2091,15 @@ fn cancel_reordering(app: &mut App, release_capture: bool) {
     }
 }
 
+fn section_hand_cursor_at(app: &App, point: POINT) -> bool {
+    app.section_drag.is_some()
+        || app
+            .hints
+            .sections
+            .iter()
+            .any(|hit| hit.handle.contains(point.x, point.y))
+}
+
 type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
 
 fn persist_active_mode(app: &mut App, save: &SaveSettings<'_>) -> ActiveModePersistence {
@@ -3223,6 +3232,35 @@ unsafe extern "system" fn window_proc(
                 refresh_settings_menu(hwnd);
             }
             0
+        }
+        WM_SETCURSOR if wparam as HWND == hwnd => {
+            let dragging = app.section_drag.is_some();
+            let over_handle = if dragging {
+                true
+            } else if (lparam as u16 as i16) as i32 == HTCLIENT as i32 {
+                let mut point = POINT::default();
+                // SAFETY: `point` is a writable output buffer.
+                if unsafe { GetCursorPos(&mut point) } != 0 {
+                    // SAFETY: `hwnd` is the live window receiving this message.
+                    let converted = unsafe { ScreenToClient(hwnd, &mut point) };
+                    converted != 0 && section_hand_cursor_at(app, point)
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            if over_handle {
+                // SAFETY: a null instance requests the shared system hand cursor.
+                let cursor = unsafe { LoadCursorW(null_mut(), IDC_HAND) };
+                if !cursor.is_null() {
+                    // SAFETY: `cursor` is the shared system cursor returned above.
+                    unsafe { SetCursor(cursor) };
+                    return 1;
+                }
+            }
+            // SAFETY: preserve the registered arrow cursor outside drag handles.
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_LBUTTONDOWN => {
             let (x, y) = client_point(lparam);
