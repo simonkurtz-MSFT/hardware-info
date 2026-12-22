@@ -14,6 +14,7 @@ mod icon_file;
 mod menu;
 mod placement;
 mod settings;
+mod status_bar;
 mod usage;
 mod view;
 

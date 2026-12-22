@@ -71,6 +71,7 @@ fn formats_for_display() {
 fn usage(private_tenth_mb: u32, total_tenth_mb: u32) -> ProcessUsage {
     ProcessUsage {
         cpu_tenths: Some(4),
+        cpu_unavailable: false,
         private_tenth_mb,
         total_tenth_mb,
     }
@@ -101,6 +102,15 @@ fn process_rows_show_cpu_and_memory_on_one_line_or_n_a() {
     assert_eq!(
         values(&process_rows(Some(&first), Some(false)), "CPU"),
         ["measuring"]
+    );
+    let cpu_unavailable = ProcessUsage {
+        cpu_tenths: None,
+        cpu_unavailable: true,
+        ..usage(54, 206)
+    };
+    assert_eq!(
+        values(&process_rows(Some(&cpu_unavailable), Some(false)), "CPU"),
+        ["unavailable"]
     );
 
     let unread = process_rows(None, Some(false));
