@@ -103,8 +103,7 @@ mod elevation {
     }
 
     #[cfg(test)]
-    #[path = "../tests/elevation_store.rs"]
-    mod tests;
+    include!("tests/elevation_store.rs");
 }
 #[cfg(windows)]
 mod gdi;
