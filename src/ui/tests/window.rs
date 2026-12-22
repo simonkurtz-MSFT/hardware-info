@@ -116,6 +116,56 @@ fn dashboard() -> App {
 
 // Positive tests
 #[test]
+fn battery_estimate_remains_in_layout_when_it_becomes_unavailable() {
+    for custom_layout in [false, true] {
+        let mut app = dashboard();
+        app.snapshot.battery_availability = BatteryAvailability::Available;
+        app.snapshot.batteries.push(Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: None,
+            design_mwh: None,
+            full_mwh: None,
+            cycle_count: None,
+            retention_percent: None,
+            power_state: BatteryPowerState::Charging,
+            rate_mw: Some(1000),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(69),
+        });
+        if custom_layout {
+            app.section_layout
+                .move_to_other_column(SectionId::Power, true);
+        }
+        app.rows_dirty.set(true);
+        app.rebuild_resources();
+        let dc = Canvas::new();
+        let client = RECT {
+            right: 1600,
+            bottom: 2400,
+            ..RECT::default()
+        };
+        let mut hints = Hints::default();
+        let before = draw(dc.0, client, &app, &mut hints);
+        let power_height = |hints: &Hints| {
+            let bounds = hints
+                .sections
+                .iter()
+                .find(|hit| hit.section == SectionId::Power)
+                .unwrap()
+                .bounds;
+            bounds.bottom - bounds.top
+        };
+        let before_power = power_height(&hints);
+        app.snapshot.batteries[0].estimated_minutes = None;
+        app.snapshot.batteries[0].power_state = BatteryPowerState::Unknown;
+        app.rows_dirty.set(true);
+        assert_eq!(draw(dc.0, client, &app, &mut hints), before);
+        assert_eq!(power_height(&hints), before_power);
+    }
+}
+
+#[test]
 fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
     let mut app = dashboard();
     let dc = Canvas::new();
@@ -156,7 +206,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                     label_alignment: app.settings.label_alignment,
                 };
                 let body = board.rows(Card::Displays, &rows, None).unwrap();
-                let visible_count = visible_rows(&rows, show_unavailable).count();
+                let visible_count = visible_rows(&rows, show_unavailable, None).count();
                 assert_eq!(
                     body.bottom - body.top,
                     visible_count as i32 * s(26) + (count - 1).max(0) * s(8),

@@ -15,6 +15,9 @@ cannot perform the query, the card shows the Windows error code. A small vertica
 Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
 Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
+Battery readings are labeled, including their charging state, battery rate and estimated time to full or remaining time.
+While a battery remains listed, a previously displayed battery field stays visible as unavailable if its reading is lost. This visibility history is kept only in the current window process;
+other dashboard values and removed batteries do not yet have this protection.
 
 Storage lists each disk by an ordinal label, with supported capacity, temperature and NVMe health
 readings. Missing values are unavailable, not zero or proof of health. Storage refreshes every five

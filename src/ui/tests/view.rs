@@ -40,10 +40,12 @@ fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {
         Row::found("Fan", "0 RPM"),
         Row::missing("Power", "not collected"),
     ];
-    let visible: Vec<_> = visible_rows(&rows, false).map(|row| row.label).collect();
+    let visible: Vec<_> = visible_rows(&rows, false, None)
+        .map(|row| row.label)
+        .collect();
     assert_eq!(visible, ["Utilization", "Fan"]);
     assert_eq!(
-        visible_rows(&rows, true).collect::<Vec<_>>(),
+        visible_rows(&rows, true, None).collect::<Vec<_>>(),
         rows.iter().collect::<Vec<_>>()
     );
     assert!(reading_visible(true, false));
@@ -54,10 +56,10 @@ fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {
 // Negative tests
 #[test]
 fn dashboard_visibility_omits_empty_and_all_unavailable_sections() {
-    assert!(visible_rows(&[], false).next().is_none());
+    assert!(visible_rows(&[], false, None).next().is_none());
     let rows = [Row::missing("Battery", "No battery detected")];
-    assert!(visible_rows(&rows, false).next().is_none());
-    assert_eq!(visible_rows(&rows, true).next(), Some(&rows[0]));
+    assert!(visible_rows(&rows, false, None).next().is_none());
+    assert_eq!(visible_rows(&rows, true, None).next(), Some(&rows[0]));
 }
 
 // Positive tests
@@ -162,6 +164,134 @@ fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
 }
 
 #[test]
+fn battery_rows_keep_previously_displayed_fields_when_readings_disappear_and_recover() {
+    let info = fixture_system();
+    let mut snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        charger_watts: Some(65),
+        batteries: vec![Battery {
+            label: "Battery 1".into(),
+            charge_percent: Some(50),
+            remaining_mwh: None,
+            design_mwh: Some(50_000),
+            full_mwh: Some(40_000),
+            cycle_count: Some(10),
+            retention_percent: None,
+            power_state: BatteryPowerState::Charging,
+            rate_mw: Some(1000),
+            temperature_tenth_kelvin: None,
+            estimated_minutes: Some(69),
+        }],
+        ..Snapshot::default()
+    };
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    for (label, value) in [
+        ("Charge", "50% charge"),
+        ("State", "Charging"),
+        ("Battery rate", "1.00 W battery rate"),
+        ("Time estimate", "Estimated: 69 min to full"),
+    ] {
+        assert!(
+            rows.power
+                .iter()
+                .any(|row| row.label == label && row.value == value)
+        );
+    }
+    snapshot.charger_watts = None;
+    snapshot.batteries[0].estimated_minutes = None;
+    snapshot.batteries[0].rate_mw = None;
+    snapshot.batteries[0].cycle_count = None;
+    snapshot.batteries[0].design_mwh = None;
+    snapshot.batteries[0].full_mwh = None;
+    snapshot.batteries[0].power_state = BatteryPowerState::Unknown;
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    assert!(
+        rows.power
+            .iter()
+            .any(|row| row.label == "State" && row.value == "Unknown")
+    );
+    for (label, text) in [
+        ("Charger", "Wattage unavailable"),
+        ("Design", "unavailable"),
+        ("Full charge", "unavailable"),
+        ("Cycles", "unavailable"),
+        ("Battery rate", "Charge/discharge rate unavailable"),
+        ("Time estimate", "Time estimate unavailable"),
+    ] {
+        let index = rows
+            .power
+            .iter()
+            .position(|row| row.label == label && row.value == text)
+            .unwrap();
+        assert!(rows.power[index].missing);
+        assert!(rows.power_visible[index]);
+    }
+    let never_seen = rows
+        .power
+        .iter()
+        .position(|row| row.value == "Remaining capacity unavailable")
+        .unwrap();
+    assert!(!rows.power_visible[never_seen]);
+
+    snapshot.batteries[0].estimated_minutes = Some(42);
+    snapshot.batteries[0].power_state = BatteryPowerState::Charging;
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    let recovered = rows
+        .power
+        .iter()
+        .position(|row| row.value == "Estimated: 42 min to full")
+        .unwrap();
+    assert!(rows.power_visible[recovered]);
+}
+
+// Negative tests
+#[test]
+fn unavailable_placeholders_do_not_become_readings_or_survive_a_new_session() {
+    let rows = [
+        Row::found("Battery", "Battery 1"),
+        Row::missing("", "Charge unavailable"),
+    ];
+    let mut history = PowerHistory::default();
+    assert!(history.visibility(&rows, true)[1]);
+    assert!(!history.visibility(&rows, false)[1]);
+
+    history.visibility(
+        &[Row::found("Battery", "Battery 1"), Row::found("", "50%")],
+        false,
+    );
+    assert!(history.visibility(&rows, false)[1]);
+    assert!(!PowerHistory::default().visibility(&rows, false)[1]);
+}
+
+#[test]
+fn battery_visibility_is_per_slot_and_survives_temporarily_missing_other_slots() {
+    let mut history = PowerHistory::default();
+    let battery = |estimate: bool| {
+        let mut rows = vec![Row::found("Battery", "Battery")];
+        rows.extend((0..8).map(|_| Row::missing("", "unavailable")));
+        rows.push(if estimate {
+            Row::found("", "Estimated")
+        } else {
+            Row::missing("", "Time estimate unavailable")
+        });
+        rows
+    };
+    let mut both = battery(false);
+    both.extend(battery(true));
+    history.visibility(&both, false);
+    history.visibility(&battery(false), false);
+    let mut both_missing = battery(false);
+    both_missing.extend(battery(false));
+    let visible = history.visibility(&both_missing, false);
+    assert!(!visible[9]);
+    assert!(visible[19]);
+}
+
+// Positive tests
+#[test]
 fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
     let info = fixture_system();
     let snapshot = Snapshot {
@@ -188,8 +318,8 @@ fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
         ("Design", "50.000 mWh"),
         ("Full charge", "40.000 mWh"),
         ("Cycles", "1.200"),
-        ("", "-1,47 W battery rate"),
-        ("", "Estimated: 1.200 min remaining"),
+        ("Battery rate", "-1,47 W battery rate"),
+        ("Time estimate", "Estimated: 1.200 min remaining"),
     ] {
         assert!(
             rows.power

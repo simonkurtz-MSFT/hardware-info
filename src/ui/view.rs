@@ -17,12 +17,18 @@ pub(crate) fn reading_visible(available: bool, show_unavailable: bool) -> bool {
 }
 
 /// Filters only presentation; cached missing rows remain available for toggling.
-pub(crate) fn visible_rows(
-    rows: &[Row],
+pub(crate) fn visible_rows<'a>(
+    rows: &'a [Row],
     show_unavailable: bool,
-) -> impl Iterator<Item = &Row> + Clone {
+    retained: Option<&'a [bool]>,
+) -> impl Iterator<Item = &'a Row> + Clone {
     rows.iter()
-        .filter(move |row| reading_visible(!row.missing, show_unavailable))
+        .enumerate()
+        .filter(move |(index, row)| {
+            reading_visible(!row.missing, show_unavailable)
+                || retained.is_some_and(|visible| visible.get(*index) == Some(&true))
+        })
+        .map(|(_, row)| row)
 }
 
 /// Extra space in 96-DPI pixels before subsequent display headings. `index`
@@ -47,7 +53,79 @@ pub(crate) struct DashboardRows {
     pub(crate) graphics: Vec<Row>,
     pub(crate) neural: Vec<Row>,
     pub(crate) power: Vec<Row>,
+    pub(crate) power_visible: Vec<bool>,
+    power_history: PowerHistory,
     pub(crate) storage: Vec<Row>,
+}
+
+/// Visibility history contains only flags, never previous sensor values.
+#[derive(Default)]
+struct PowerHistory {
+    charger: bool,
+    // battery_rows emits one heading followed by nine fixed fields per battery.
+    batteries: Vec<[bool; 10]>,
+}
+
+impl PowerHistory {
+    fn visibility(&mut self, rows: &[Row], show_unavailable: bool) -> Vec<bool> {
+        let mut visible = Vec::with_capacity(rows.len());
+        let mut battery = None;
+        let mut next_battery = 0;
+        let mut offset = 0;
+        for row in rows {
+            if row.label == "Battery" && !row.missing {
+                battery = Some(next_battery);
+                next_battery += 1;
+                offset = 0;
+                if self.batteries.len() < next_battery {
+                    self.batteries.resize(next_battery, [false; 10]);
+                }
+            }
+            let shown = reading_visible(!row.missing, show_unavailable);
+            let retained = if let Some(index) = battery {
+                if offset < 10 {
+                    let was_shown = &mut self.batteries[index][offset];
+                    *was_shown |= !row.missing;
+                    offset += 1;
+                    *was_shown || shown
+                } else {
+                    shown
+                }
+            } else if row.label == "Charger" {
+                self.charger |= !row.missing;
+                self.charger || shown
+            } else {
+                shown
+            };
+            visible.push(retained);
+        }
+        visible
+    }
+}
+
+fn label_battery_rows(rows: &mut [Row]) {
+    const LABELS: [&str; 10] = [
+        "Battery",
+        "Charge",
+        "Remaining",
+        "Design",
+        "Full charge",
+        "Cycles",
+        "Retention",
+        "State",
+        "Battery rate",
+        "Time estimate",
+    ];
+    let mut field = LABELS.len();
+    for row in rows {
+        if row.label == "Battery" && !row.missing {
+            field = 0;
+        }
+        if let Some(label) = LABELS.get(field) {
+            row.label = label;
+            field += 1;
+        }
+    }
 }
 
 impl DashboardRows {
@@ -77,10 +155,16 @@ impl DashboardRows {
             graphics: Vec::new(),
             neural: Vec::new(),
             power: Vec::new(),
+            power_visible: Vec::new(),
+            power_history: PowerHistory::default(),
             storage,
         };
         rows.update_live(info, snapshot, unit);
         rows
+    }
+
+    pub(crate) fn update_power_visibility(&mut self, show_unavailable: bool) {
+        self.power_visible = self.power_history.visibility(&self.power, show_unavailable);
     }
 
     pub(crate) fn update_live(
@@ -100,6 +184,7 @@ impl DashboardRows {
         dxcore: &dxcore::Snapshot,
     ) {
         self.power = battery_rows(snapshot, &self.numbers);
+        label_battery_rows(&mut self.power);
         self.cpu = cpu_rows(info, snapshot, &self.numbers);
         self.memory = memory_rows(info, snapshot, &self.numbers);
         self.graphics = gpu_rows(info);

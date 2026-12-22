@@ -551,6 +551,11 @@ fn estimate_time_text(
 }
 
 /// Power and battery details for the left-column card.
+///
+/// Each detected battery has a heading followed by charge, remaining capacity,
+/// design capacity, full capacity, cycles, retention, state, rate and time
+/// rows, including missing rows. The window uses this order for visibility
+/// history; the values themselves are never retained.
 pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
     if snapshot.batteries.is_empty() {
         return vec![
