@@ -25,6 +25,7 @@ fn info() -> SystemInfo {
         npus: vec!["Test NPU".into()],
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
+        network_hardware: hardware_info::model::NetworkHardware::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -305,6 +306,18 @@ fn json_report_describes_the_device_and_accelerators() {
         name: "Test NPU".into(),
         ..Default::default()
     }];
+    machine.network_hardware.network = hardware_info::model::AdapterInventory {
+        adapters: vec![hardware_info::model::HardwareAdapter {
+            kind: hardware_info::model::AdapterKind::Ethernet,
+            name: "Fixture Ethernet".into(),
+            description: None,
+            manufacturer: Some("Fixture maker".into()),
+            bus: Some("PCI".into()),
+        }],
+        availability: hardware_info::model::InventoryAvailability::Available,
+    };
+    machine.network_hardware.bluetooth.availability =
+        hardware_info::model::InventoryAvailability::NotDetected;
     let json = render_json(&machine, &Snapshot::default(), "1.0.0");
     assert!(json.contains(
         "\"device\":{\"manufacturer\":\"Contoso\",\"model\":\"Laptop 7\",\"family\":null,\"placeholder\":false}"
@@ -314,6 +327,9 @@ fn json_report_describes_the_device_and_accelerators() {
     assert!(json.contains("\"gpuDetails\":[{\"name\":\"Test GPU\",\"description\":\"Graphics model\",\"manufacturer\":\"Contoso\",\"driverProvider\":\"Contoso drivers\",\"driverVersion\":\"31.0.1\"}]"));
     assert!(json.contains(
         "\"npuDetails\":[{\"name\":\"Test NPU\",\"description\":null,\"manufacturer\":null,\"driverProvider\":null,\"driverVersion\":null}]"
+    ));
+    assert!(json.contains(
+        "\"networkHardware\":{\"network\":{\"availability\":\"available\",\"adapters\":[{\"kind\":\"ethernet\",\"name\":\"Fixture Ethernet\",\"description\":null,\"manufacturer\":\"Fixture maker\",\"bus\":\"PCI\"}]},\"bluetooth\":{\"availability\":\"notDetected\",\"adapters\":[]}}"
     ));
 
     let mut bare = info();
@@ -340,6 +356,8 @@ fn text_report_lists_the_detail_sections_after_the_fans() {
         "\nNeural Processing Unit (NPU)\n",
         "\nMemory\n",
         "\nMainboard and BIOS\n",
+        "\nNetwork\n",
+        "\nBluetooth\n",
     ]
     .iter()
     .map(|needle| {

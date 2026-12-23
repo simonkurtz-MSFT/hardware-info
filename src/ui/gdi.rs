@@ -65,14 +65,14 @@ pub struct DashboardIcons {
 impl DashboardIcons {
     pub fn new(dpi: u32) -> Self {
         let size = scale(24, dpi);
-        let make = |data| icon_from_pixels(size, &glyph::render(data, size as usize));
         let mut cards = [std::ptr::null_mut(); glyph::CARDS.len()];
         for (card, data) in glyph::CARDS {
-            cards[card as usize] = make(data);
+            cards[card as usize] =
+                icon_from_pixels(size, &glyph::render_card(card, data, size as usize));
         }
         Self {
             cards,
-            info: make(glyph::INFO),
+            info: icon_from_pixels(size, &glyph::render(glyph::INFO, size as usize)),
             size,
         }
     }

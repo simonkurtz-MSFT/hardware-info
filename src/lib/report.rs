@@ -2,7 +2,8 @@
 //! cannot disagree about what a snapshot means. Pure functions: no I/O.
 
 use crate::model::{
-    BatteryAvailability, BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo,
+    AdapterInventory, AdapterKind, BatteryAvailability, BatteryPowerState, Group,
+    InventoryAvailability, MemoryUse, Snapshot, SystemInfo,
 };
 use crate::number_format::NumberFormat;
 use crate::smbios::MemoryModule;
@@ -100,6 +101,81 @@ pub fn system_rows(info: &SystemInfo, numbers: &NumberFormat) -> Vec<Row> {
     rows
 }
 
+fn append_adapter_rows(rows: &mut Vec<Row>, inventory: &AdapterInventory, kinds: &[AdapterKind]) {
+    for kind in kinds {
+        let label = match kind {
+            AdapterKind::Ethernet => "Ethernet",
+            AdapterKind::Wifi => "Wi-Fi",
+            AdapterKind::OtherNetwork => "Network adapter",
+            AdapterKind::Bluetooth => "Bluetooth",
+        };
+        let adapters: Vec<_> = inventory
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.kind == *kind)
+            .collect();
+        if adapters.is_empty() {
+            let missing = match inventory.availability {
+                InventoryAvailability::Unavailable | InventoryAvailability::Partial => {
+                    "unavailable"
+                }
+                InventoryAvailability::NotDetected | InventoryAvailability::Available => {
+                    NOT_DETECTED
+                }
+            };
+            rows.push(Row::missing(label, missing));
+            continue;
+        }
+        for (index, adapter) in adapters.iter().enumerate() {
+            rows.push(Row::found(
+                if index == 0 { label } else { "" },
+                adapter.name.as_str(),
+            ));
+            if let Some(description) = adapter
+                .description
+                .as_deref()
+                .filter(|description| *description != adapter.name)
+            {
+                rows.push(Row::found("Description", description));
+            }
+            rows.push(match adapter.manufacturer.as_deref() {
+                Some(manufacturer) => Row::found("Manufacturer", manufacturer),
+                None => Row::missing("Manufacturer", "unavailable"),
+            });
+            rows.push(match adapter.bus.as_deref() {
+                Some(bus) => Row::found("Bus", bus),
+                None => Row::missing("Bus", "unavailable"),
+            });
+        }
+    }
+}
+
+/// Describes wired, wireless, and other physical network adapters.
+pub fn network_rows(info: &SystemInfo) -> Vec<Row> {
+    let mut rows = Vec::new();
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.network,
+        &[
+            AdapterKind::Ethernet,
+            AdapterKind::Wifi,
+            AdapterKind::OtherNetwork,
+        ],
+    );
+    rows
+}
+
+/// Describes Bluetooth radios without listing paired or nearby peripherals.
+pub fn bluetooth_rows(info: &SystemInfo) -> Vec<Row> {
+    let mut rows = Vec::new();
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.bluetooth,
+        &[AdapterKind::Bluetooth],
+    );
+    rows
+}
+
 /// A titled group of rows, such as the processor details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -114,9 +190,9 @@ pub const CPU_HEADING: &str = "Central Processing Unit (CPU)";
 pub const GPU_HEADING: &str = "Graphics Processing Unit (GPU)";
 pub const NPU_HEADING: &str = "Neural Processing Unit (NPU)";
 
-/// The processor, memory and mainboard sections, in display order. A section
-/// with nothing to say is left out, and so is any line whose value the
-/// machine did not report, rather than shown empty.
+/// Detailed report sections in display order, including adapter inventories.
+/// A section with nothing to say is left out, and so is any line whose value
+/// the machine did not report, rather than shown empty.
 pub fn detail_sections(
     info: &SystemInfo,
     snapshot: &Snapshot,
@@ -140,6 +216,8 @@ pub fn detail_sections(
         (NPU_HEADING, npu, true),
         ("Memory", memory_rows(info, snapshot, numbers), true),
         ("Mainboard and BIOS", mainboard_rows(info), false),
+        ("Network", network_rows(info), false),
+        ("Bluetooth", bluetooth_rows(info), false),
     ]
     .into_iter()
     .filter(|(heading, rows, _)| {

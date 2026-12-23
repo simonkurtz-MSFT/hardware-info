@@ -162,6 +162,7 @@ fn main() {
     }
     for name in [
         "system",
+        "network",
         "storage",
         "temperatures",
         "fans",

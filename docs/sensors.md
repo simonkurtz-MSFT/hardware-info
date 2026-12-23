@@ -159,6 +159,23 @@ may require restarting the window to refresh the enumerated adapter list.
 The CLI's `gpus` and `npus` JSON arrays remain name lists. The `gpuDetails` and `npuDetails` arrays have one object per enumerated device, with `name`, `description`, `manufacturer`, `driverProvider`
 and `driverVersion`; missing optional values are `null`. Firmware zones remain in the separate `temperatures` array and are not linked to an individual device.
 
+### Wired, wireless and Bluetooth hardware
+
+The Network and Bluetooth cards and terminal report inventory the present Windows `Net` setup class and Bluetooth setup class
+through `setupapi.dll`. Network devices are included only when Windows reports a physical bus enumerator;
+software and virtual adapters are omitted. Ethernet and Wi-Fi labels are used only when the device description
+explicitly identifies the type. Other physical network adapters remain visible as an unclassified network
+adapter rather than being guessed.
+The inventory includes each eligible device that Windows currently reports as present, regardless of which
+adapter is carrying traffic; using dock Ethernet does not hide an idle Wi-Fi adapter.
+
+The Bluetooth list includes devices whose driver service identifies a Bluetooth radio (`BTHUSB` or `BTHMINI`).
+Other Bluetooth-class devices, including paired peripherals, are not listed. For each included device, the app
+shows the Windows device name, manufacturer and bus type when available; missing properties remain unavailable.
+The inventory is local and read-only and does not require an active connection. The app does not collect
+connection state, network names, IP or physical addresses, network history, or nearby or paired Bluetooth
+devices. It does not scan for networks or devices, connect to them, or send this information elsewhere.
+
 ## Processor, memory and mainboard details
 
 The **Processor**, **Memory** and **Mainboard and BIOS** cards in the window, and the matching sections in the terminal text and `--json` (`processor`, `memory`, `mainboard`), show the kind of

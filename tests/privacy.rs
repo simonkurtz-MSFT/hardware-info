@@ -938,6 +938,49 @@ fn accelerator_driver_registry_reads_are_limited_to_descriptive_values() {
     assert!(code.contains("DIREG_DRV, KEY_READ"));
 }
 
+#[test]
+fn adapter_inventory_uses_only_present_device_descriptions() {
+    let path = manifest_dir().join("src").join("lib").join("network.rs");
+    let code = code_only(&read(&path));
+    for api in [
+        "SetupDiGetClassDevsW(",
+        "SetupDiEnumDeviceInfo(",
+        "SetupDiGetDeviceRegistryPropertyW(",
+        "SetupDiDestroyDeviceInfoList(",
+    ] {
+        assert!(code.contains(api), "adapter inventory is missing `{api}`");
+    }
+    for property in [
+        "SPDRP_DEVICEDESC",
+        "SPDRP_FRIENDLYNAME",
+        "SPDRP_MFG",
+        "SPDRP_ENUMERATOR_NAME",
+        "SPDRP_SERVICE",
+    ] {
+        assert!(
+            code.contains(property),
+            "adapter inventory is missing approved property `{property}`"
+        );
+    }
+    assert!(code.contains("DIGCF_PRESENT"));
+    for forbidden in [
+        "GetAdaptersAddresses",
+        "GetIfTable",
+        "GetIfEntry",
+        "SPDRP_HARDWAREID",
+        "SPDRP_COMPATIBLEIDS",
+        "SetupDiGetDeviceInstanceId",
+        "BluetoothFindFirstDevice",
+        "BluetoothFindFirstRadio",
+        "WlanEnumInterfaces",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "adapter inventory must not use `{forbidden}`"
+        );
+    }
+}
+
 /// Words that name data identifying a machine, its parts or its user. The
 /// program shows hardware specifications, never identity, so no source may
 /// read, hold or print any of these. Matched case-insensitively against code;

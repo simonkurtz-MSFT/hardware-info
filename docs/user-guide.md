@@ -2,8 +2,9 @@
 
 ## Window
 
-The window displays a System card, active Displays and their reported desktop resolution, refresh rate, orientation and connection type, optional Mainboard and BIOS details, Power & Battery, Fans,
-Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card.
+The window displays System, Network, Bluetooth, active Displays, optional Mainboard and BIOS, Power & Battery,
+Fans, Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card. Displays show their reported
+desktop resolution, refresh rate, orientation and connection type.
 
 Unavailable values and not-detected components are hidden by default, including cards with no visible values. **Settings > Show unavailable values** restores grayed-out placeholders and
 their explanations immediately, without waiting for another sample. This display preference is saved locally and survives privilege restarts. Reset to defaults turns it off.
@@ -32,6 +33,11 @@ everything fits, so cards do not shift sideways when new readings require scroll
 
 The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties are hidden unless unavailable values are enabled.
 The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
+
+The Network and Bluetooth cards and terminal report list present Ethernet, Wi-Fi and Bluetooth radio hardware
+by adapter name, manufacturer and bus type when Windows provides them. This is hardware inventory only;
+using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
+names and addresses, and paired or nearby Bluetooth devices are not collected.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. **Settings > Label alignment** chooses left-aligned or right-aligned labels for

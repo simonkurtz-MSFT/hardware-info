@@ -25,6 +25,7 @@ fn fixture_system() -> SystemInfo {
         npus: Vec::new(),
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
+        network_hardware: hardware_info::model::NetworkHardware::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Default::default(),
@@ -51,6 +52,63 @@ fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {
     assert!(reading_visible(true, false));
     assert!(reading_visible(false, true));
     assert!(!reading_visible(false, false));
+}
+
+#[test]
+fn dashboard_network_and_bluetooth_cards_show_hardware_without_connection_details() {
+    let mut info = fixture_system();
+    info.network_hardware.network = hardware_info::model::AdapterInventory {
+        adapters: vec![hardware_info::model::HardwareAdapter {
+            kind: hardware_info::model::AdapterKind::Wifi,
+            name: "Fixture Wi-Fi".into(),
+            description: None,
+            manufacturer: Some("Fixture maker".into()),
+            bus: Some("PCI".into()),
+        }],
+        availability: hardware_info::model::InventoryAvailability::Available,
+    };
+    info.network_hardware.bluetooth = hardware_info::model::AdapterInventory {
+        adapters: vec![hardware_info::model::HardwareAdapter {
+            kind: hardware_info::model::AdapterKind::Bluetooth,
+            name: "Fixture Bluetooth radio".into(),
+            description: None,
+            manufacturer: Some("Fixture maker".into()),
+            bus: Some("USB".into()),
+        }],
+        availability: hardware_info::model::InventoryAvailability::Available,
+    };
+    let rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    assert!(
+        rows.network
+            .iter()
+            .any(|row| row.label == "Wi-Fi" && row.value == "Fixture Wi-Fi")
+    );
+    assert!(
+        rows.bluetooth
+            .iter()
+            .any(|row| row.label == "Bluetooth" && row.value == "Fixture Bluetooth radio")
+    );
+    assert!(
+        rows.network
+            .iter()
+            .any(|row| row.label == "Manufacturer" && row.value == "Fixture maker")
+    );
+    assert!(
+        rows.network
+            .iter()
+            .any(|row| row.label == "Bus" && row.value == "PCI")
+    );
+    assert!(
+        rows.system
+            .iter()
+            .all(|row| !["Ethernet", "Wi-Fi", "Bluetooth"].contains(&row.label))
+    );
+    assert!(
+        rows.network
+            .iter()
+            .chain(&rows.bluetooth)
+            .all(|row| !row.value.contains("connected"))
+    );
 }
 
 // Negative tests
@@ -899,6 +957,19 @@ fn section_layout_round_trips_stable_ids_and_column_order() {
     );
     assert_eq!(SectionLayout::parse(Some(&layout.encode())), layout);
     assert_eq!(layout.column(SectionId::App), Some(LayoutColumn::Balanced));
+}
+
+#[test]
+fn network_and_bluetooth_cards_are_in_the_default_dashboard_layout() {
+    let layout = SectionLayout::default();
+
+    assert_eq!(SectionId::Network.card().title(), "Network");
+    assert_eq!(SectionId::Bluetooth.card().title(), "Bluetooth");
+    assert_eq!(layout.column(SectionId::Network), Some(LayoutColumn::Right));
+    assert_eq!(
+        layout.column(SectionId::Bluetooth),
+        Some(LayoutColumn::Right)
+    );
 }
 
 #[test]

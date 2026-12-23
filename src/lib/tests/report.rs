@@ -41,6 +41,16 @@ fn info() -> SystemInfo {
         npus: vec!["Test NPU".into()],
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
+        network_hardware: crate::model::NetworkHardware {
+            network: crate::model::AdapterInventory {
+                availability: crate::model::InventoryAvailability::NotDetected,
+                ..Default::default()
+            },
+            bluetooth: crate::model::AdapterInventory {
+                availability: crate::model::InventoryAvailability::NotDetected,
+                ..Default::default()
+            },
+        },
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -118,7 +128,11 @@ fn system_rows_name_every_component() {
     assert_eq!(values(&rows, "CPU"), ["Test CPU"]);
     assert_eq!(values(&rows, "GPU"), ["Test GPU"]);
     assert_eq!(values(&rows, "NPU"), ["Test NPU"]);
-    assert!(rows.iter().all(|row| !row.missing));
+    assert!(
+        rows.iter()
+            .filter(|row| ["Device", "CPU", "GPU", "NPU"].contains(&row.label))
+            .all(|row| !row.missing)
+    );
 }
 
 // Negative tests
@@ -134,6 +148,116 @@ fn system_rows_say_so_when_a_component_is_absent() {
     assert_eq!(values(&rows, "NPU"), [NOT_DETECTED]);
     let missing = rows.iter().filter(|row| row.missing).count();
     assert_eq!(missing, 3);
+}
+
+// Positive tests
+#[test]
+fn network_rows_keep_wifi_visible_when_ethernet_is_present() {
+    let mut machine = info();
+    machine.network_hardware.network = crate::model::AdapterInventory {
+        adapters: vec![
+            crate::model::HardwareAdapter {
+                kind: crate::model::AdapterKind::Ethernet,
+                name: "Dock Ethernet".into(),
+                description: None,
+                manufacturer: Some("Ethernet maker".into()),
+                bus: Some("PCI".into()),
+            },
+            crate::model::HardwareAdapter {
+                kind: crate::model::AdapterKind::Ethernet,
+                name: "Second Ethernet".into(),
+                description: None,
+                manufacturer: None,
+                bus: Some("USB".into()),
+            },
+            crate::model::HardwareAdapter {
+                kind: crate::model::AdapterKind::Wifi,
+                name: "Idle Wi-Fi".into(),
+                description: None,
+                manufacturer: Some("Wireless maker".into()),
+                bus: Some("PCI".into()),
+            },
+        ],
+        availability: crate::model::InventoryAvailability::Available,
+    };
+    machine.network_hardware.bluetooth = crate::model::AdapterInventory {
+        adapters: vec![crate::model::HardwareAdapter {
+            kind: crate::model::AdapterKind::Bluetooth,
+            name: "Fixture Bluetooth radio".into(),
+            description: None,
+            manufacturer: None,
+            bus: Some("USB".into()),
+        }],
+        availability: crate::model::InventoryAvailability::Available,
+    };
+
+    let network = super::network_rows(&machine);
+    let bluetooth = super::bluetooth_rows(&machine);
+    let system = system_rows(&machine);
+    assert_eq!(values(&network, "Ethernet"), ["Dock Ethernet"]);
+    assert_eq!(values(&network, "Wi-Fi"), ["Idle Wi-Fi"]);
+    assert_eq!(values(&bluetooth, "Bluetooth"), ["Fixture Bluetooth radio"]);
+    assert_eq!(
+        values(&network, "Manufacturer"),
+        ["Ethernet maker", "unavailable", "Wireless maker"]
+    );
+    assert_eq!(values(&network, "Bus"), ["PCI", "USB", "PCI"]);
+    assert_eq!(values(&bluetooth, "Manufacturer"), ["unavailable"]);
+    assert_eq!(values(&bluetooth, "Bus"), ["USB"]);
+    assert!(
+        network
+            .iter()
+            .any(|row| row.value == "Second Ethernet" && row.label.is_empty())
+    );
+    assert!(
+        !system
+            .iter()
+            .any(|row| { ["Ethernet", "Wi-Fi", "Bluetooth"].contains(&row.label) })
+    );
+}
+
+// Negative tests
+#[test]
+fn adapter_rows_distinguish_unavailable_inventory_from_not_detected_hardware() {
+    let mut machine = info();
+    machine.network_hardware.network.availability =
+        crate::model::InventoryAvailability::Unavailable;
+    machine.network_hardware.bluetooth.availability =
+        crate::model::InventoryAvailability::Unavailable;
+    let network = super::network_rows(&machine);
+    let bluetooth = super::bluetooth_rows(&machine);
+    assert_eq!(values(&network, "Ethernet"), ["unavailable"]);
+    assert_eq!(values(&network, "Wi-Fi"), ["unavailable"]);
+    assert_eq!(values(&bluetooth, "Bluetooth"), ["unavailable"]);
+
+    let mut machine = info();
+    machine.network_hardware.network.availability =
+        crate::model::InventoryAvailability::NotDetected;
+    machine.network_hardware.bluetooth.availability =
+        crate::model::InventoryAvailability::NotDetected;
+    let network = super::network_rows(&machine);
+    let bluetooth = super::bluetooth_rows(&machine);
+    assert_eq!(values(&network, "Ethernet"), ["not detected"]);
+    assert_eq!(values(&network, "Wi-Fi"), ["not detected"]);
+    assert_eq!(values(&bluetooth, "Bluetooth"), ["not detected"]);
+
+    machine.network_hardware.network = crate::model::AdapterInventory {
+        adapters: vec![crate::model::HardwareAdapter {
+            kind: crate::model::AdapterKind::OtherNetwork,
+            name: "Unclassified physical adapter".into(),
+            description: None,
+            manufacturer: None,
+            bus: Some("PCI".into()),
+        }],
+        availability: crate::model::InventoryAvailability::Partial,
+    };
+    let network = super::network_rows(&machine);
+    assert_eq!(values(&network, "Ethernet"), ["unavailable"]);
+    assert_eq!(values(&network, "Wi-Fi"), ["unavailable"]);
+    assert_eq!(
+        values(&network, "Network adapter"),
+        ["Unclassified physical adapter"]
+    );
 }
 
 #[test]
@@ -261,8 +385,13 @@ fn missing_accelerators_do_not_create_detail_sections() {
     machine.npu_details.clear();
     machine.hardware = Hardware::default();
     let sections = detail_sections(&machine, &Snapshot::default());
-    assert_eq!(sections.len(), 1);
-    assert_eq!(sections[0].heading, CPU_HEADING);
+    assert_eq!(
+        sections
+            .iter()
+            .map(|section| section.heading)
+            .collect::<Vec<_>>(),
+        [CPU_HEADING, "Network", "Bluetooth"]
+    );
 }
 
 #[test]
@@ -493,12 +622,19 @@ fn sections_come_in_a_fixed_order_and_skip_empty_ones() {
     let headings: Vec<_> = sections.iter().map(|section| section.heading).collect();
     assert_eq!(
         headings,
-        [CPU_HEADING, GPU_HEADING, NPU_HEADING, "Mainboard and BIOS"]
+        [
+            CPU_HEADING,
+            GPU_HEADING,
+            NPU_HEADING,
+            "Mainboard and BIOS",
+            "Network",
+            "Bluetooth"
+        ]
     );
     let live: Vec<_> = sections.iter().map(|section| section.live).collect();
     assert_eq!(
         live,
-        [true, true, true, false],
+        [true, true, true, false, false, false],
         "only processor and accelerator sections show live values"
     );
 }

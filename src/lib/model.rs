@@ -70,6 +70,93 @@ pub struct AcceleratorInfo {
     pub driver_version: Option<String>,
 }
 
+/// Broad category reported for a local hardware adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdapterKind {
+    /// Adapter whose Windows description explicitly identifies Ethernet.
+    Ethernet,
+    /// Adapter whose Windows description explicitly identifies Wi-Fi.
+    Wifi,
+    /// Physical network adapter whose wired or wireless type is unclear.
+    OtherNetwork,
+    /// Bluetooth radio, excluding paired or nearby peripherals.
+    Bluetooth,
+}
+
+impl AdapterKind {
+    /// Stable machine-readable category.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Ethernet => "ethernet",
+            Self::Wifi => "wifi",
+            Self::OtherNetwork => "otherNetwork",
+            Self::Bluetooth => "bluetooth",
+        }
+    }
+}
+
+/// Whether Windows completed a descriptive hardware inventory.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InventoryAvailability {
+    /// Windows could not enumerate this device class.
+    #[default]
+    Unavailable,
+    /// Enumeration completed and found no matching hardware.
+    NotDetected,
+    /// Enumeration completed and found one or more matching devices.
+    Available,
+    /// Some devices or descriptive properties could not be inspected.
+    Partial,
+}
+
+impl InventoryAvailability {
+    /// Stable machine-readable state.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unavailable => "unavailable",
+            Self::NotDetected => "notDetected",
+            Self::Available => "available",
+            Self::Partial => "partial",
+        }
+    }
+}
+
+/// Descriptive, non-unique properties of one locally present adapter.
+///
+/// The model intentionally has no connection state, address, device instance
+/// identifier, or peripheral details.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HardwareAdapter {
+    /// Hardware category, without connection or communication state.
+    pub kind: AdapterKind,
+    /// Windows-provided adapter or model name.
+    pub name: String,
+    /// Additional Windows device description when it differs from `name`.
+    pub description: Option<String>,
+    /// Manufacturer Windows reports for the device.
+    pub manufacturer: Option<String>,
+    /// General bus enumerator name, such as `PCI` or `USB`.
+    pub bus: Option<String>,
+}
+
+/// Adapters returned for one Windows device class.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AdapterInventory {
+    /// Descriptive records returned by Windows.
+    pub adapters: Vec<HardwareAdapter>,
+    /// Distinguishes an empty inventory from a failed or incomplete read.
+    pub availability: InventoryAvailability,
+}
+
+/// Local wired, wireless, and Bluetooth hardware inventories.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NetworkHardware {
+    /// Physical network-class adapters with a recognized physical bus.
+    pub network: AdapterInventory,
+    /// Bluetooth radios only; paired or nearby peripherals are excluded.
+    pub bluetooth: AdapterInventory,
+}
+
 /// One fan. `rpm` is `None` when the fan exists but did not report a speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fan {
@@ -91,6 +178,9 @@ pub struct SystemInfo {
     pub gpu_details: Vec<AcceleratorInfo>,
     /// Additional stable details for present compute accelerators.
     pub npu_details: Vec<AcceleratorInfo>,
+    /// Local descriptive details for present wired, wireless and Bluetooth
+    /// hardware. Connection state and identifying addresses are not collected.
+    pub network_hardware: NetworkHardware,
     /// Architecture this program was compiled for.
     pub build_arch: Arch,
     /// Architecture of the machine; differs from `build_arch` under emulation.
