@@ -393,3 +393,6 @@ verifying full commit hashes and release tags, and checking runtime compatibilit
 
 The Rust lint policy adapts `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` at the same commit to `Cargo.toml`, `.github/workflows/ci.yml` and this guide. It uses
 Cargo's existing lint configuration and separates formatting, lint and tests; no reference asset was copied.
+
+For refactoring reviews, `docs/guides/style-and-coding.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` informs `.github/agents/refactoring-evaluator.agent.md` and
+`.github/copilot-instructions.md`. The local adaptation emphasizes the project's privacy boundaries, measured performance and full-scope lint checks; no reference asset was copied.

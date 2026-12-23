@@ -3,6 +3,8 @@
 Always adhere to every applicable repository style and lint rule. Run the repository's formatting, lint, test and build checks before committing or opening a pull request, fix any failures, and do not
 bypass or suppress a rule without explicit approval.
 
+For requests to evaluate or refactor this codebase, use the `refactoring-evaluator` agent when it is available. An evaluation request alone does not authorize implementation of the proposed refactors.
+
 ## Engineering priorities
 
 Assess changes and refactoring opportunities against security, privacy, startup and runtime performance, memory footprint, and code organization, readability and testability. Preserve the privacy and
@@ -45,6 +47,8 @@ onboarding path where authorized; do not claim a command or result was tested wh
   human assessment of usefulness.
 - Keep Markdown prose and headings at or below 200 characters per line. Markdownlint exempts tables and fenced code blocks and tolerates lines containing links; wrap other long prose where readability
   permits.
+- For any Markdown change, follow every enabled rule in `.markdownlint-cli2.jsonc`, not just the line-length rule. Run `npx --yes markdownlint-cli2@0.24.2 --no-modules` over the configured
+  repository-wide globs, including `.github`, and fix findings without suppressing or weakening rules unless the owner explicitly approves an exception.
 
 ## Privacy is a hard requirement
 
@@ -136,6 +140,7 @@ claims in the UI and documentation and disclose GitHub's visibility of the publi
   ```
 
 - Formatting uses rustfmt; whitespace follows `.editorconfig` (no trailing spaces, including Markdown).
+- Run configured formatting and lint checks across their full repository scope, including unchanged files; report unavailable checks and pre-existing failures rather than silently narrowing the scope.
 
 ## Shared engineering reference
 
