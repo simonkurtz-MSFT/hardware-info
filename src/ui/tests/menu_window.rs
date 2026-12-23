@@ -363,6 +363,8 @@ fn newer_release_link_routes_keyboard_and_mouse_activation_to_the_owner() {
     );
     let keyboard = popup(&owner, entries.clone(), true);
     keyboard.send(WM_PAINT, 0);
+    send_key(keyboard.0, VK_HOME);
+    send_key(keyboard.0, VK_DOWN);
     send_key(keyboard.0, VK_RETURN);
     assert_eq!(
         owner.take_message(WM_COMMAND).unwrap().wParam,

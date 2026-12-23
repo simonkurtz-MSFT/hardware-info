@@ -11,7 +11,7 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 
 /// DLLs both executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
-/// `shell32.dll` is used by the privilege handoff, tray and fixed author link.
+/// `shell32.dll` is used by the privilege handoff, tray and explicit About links.
 /// `ole32.dll` is used only to initialize COM before the UAC shell call.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
@@ -531,8 +531,8 @@ fn process_token_and_impersonated_profile_apis_stay_confined() {
 }
 
 /// The Shell API surface is large (it can open documents and URLs), so only
-/// reviewed uses exist: elevation, the fixed author website, and the handful
-/// of names `tray.rs` needs to draw one notification-area icon.
+/// reviewed uses exist: elevation, explicitly activated About links, and the
+/// handful of names `tray.rs` needs to draw one notification-area icon.
 #[test]
 fn only_reviewed_shell_apis_are_used() {
     const ELEVATION_SHELL_NAMES: &[&str] = &[
@@ -604,14 +604,18 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
         .split_whitespace()
         .collect::<String>()
         .replace(",)", ")");
-    assert_eq!(compact.matches("ShellExecuteW(").count(), 3);
-    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 4);
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 4);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 5);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
     assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
     assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
     assert!(compact.contains("pubfnopen_source_code(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letdestination=wide(SOURCE_CODE_URL);"));
+    assert!(compact.contains("pubfnopen_privacy_policy(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("wide(PRIVACY_POLICY_URL)"));
+    assert!(compact.contains("directory.join(\"docs\").join(\"privacy.md\")"));
+    assert!(compact.contains("filter(|path|path.is_file())"));
     assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
         "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
@@ -625,16 +629,24 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
     assert!(menu.contains(
         "pub const SOURCE_CODE_URL: &str = \"https://github.com/simonkurtz-MSFT/hardware-info\";"
     ));
+    assert!(menu.contains("https://github.com/simonkurtz-MSFT/hardware-info/blob/v"));
+    assert!(menu.contains("\"/docs/privacy.md\""));
+    assert!(menu.contains("env!(\"CARGO_PKG_VERSION\")"));
     let mut files = Vec::new();
     rust_sources(&root.join("src"), &mut files);
     for file in files {
         let text = read(&file);
         let calls = text.matches("open_author_website(").count();
         let source_calls = text.matches("open_source_code(").count();
+        let privacy_calls = text.matches("open_privacy_policy(").count();
         let window = file == root.join("src").join("ui").join("window.rs");
         assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
         assert_eq!(
             source_calls,
+            usize::from(window || is_browser_handoff(&file))
+        );
+        assert_eq!(
+            privacy_calls,
             usize::from(window || is_browser_handoff(&file))
         );
         if window {
@@ -646,6 +658,10 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
             assert!(compact.contains(concat!(
                 "ifmessage==WM_COMMAND&&wparam==menu::ID_SOURCE_CODEasusize&&lparam==0{",
                 "ifletErr(code)=crate::github_links::open_source_code(hwnd)"
+            )));
+            assert!(compact.contains(concat!(
+                "ifmessage==WM_COMMAND&&wparam==menu::ID_PRIVACY_POLICYasusize&&lparam==0{",
+                "ifletErr(code)=crate::github_links::open_privacy_policy(hwnd)"
             )));
         }
     }

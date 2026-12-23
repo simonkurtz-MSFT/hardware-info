@@ -23,8 +23,14 @@ pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
 pub const ID_OPEN_RELEASE: u32 = 2002;
 pub const ID_SOURCE_CODE: u32 = 2003;
+pub const ID_PRIVACY_POLICY: u32 = 2004;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 pub const SOURCE_CODE_URL: &str = "https://github.com/simonkurtz-MSFT/hardware-info";
+pub const PRIVACY_POLICY_URL: &str = concat!(
+    "https://github.com/simonkurtz-MSFT/hardware-info/blob/v",
+    env!("CARGO_PKG_VERSION"),
+    "/docs/privacy.md"
+);
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
 pub const BAR_HEIGHT: i32 = 36;
@@ -148,8 +154,8 @@ impl Entry {
 }
 
 /// The About drop-down: what the program is, who wrote it and where its source
-/// is. Build facts come from the package manifest. The author's website and
-/// source repository are selectable fixed destinations.
+/// is. Build facts come from the package manifest. External links are fixed
+/// destinations, and the privacy policy prefers the packaged local document.
 pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
     let mut entries = vec![
         Entry::Title("Hardware Info"),
@@ -189,8 +195,12 @@ pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
         Entry::Separator,
         Entry::Heading("Privacy"),
         Entry::Text("Hardware readings stay on this computer."),
-        Entry::Text("Links open your browser when selected."),
+        Entry::Text("The policy opens only when selected."),
     ]);
+    entries.push(Entry::Command {
+        id: ID_PRIVACY_POLICY,
+        label: "Privacy policy",
+    });
     entries
 }
 
@@ -203,31 +213,52 @@ pub fn about_entries_with_status(
     if !release_check.is_enabled() {
         return entries;
     }
-    let status_text = match status {
-        crate::release_check::ReleaseStatus::NeverChecked => "Release status: not checked yet.",
-        crate::release_check::ReleaseStatus::Checking => "Release status: checking...",
-        crate::release_check::ReleaseStatus::UpToDate => "Release status: up to date.",
+    let status_entries = match status {
+        crate::release_check::ReleaseStatus::NeverChecked => vec![Entry::TextOwned(
+            "Release status: not checked yet.".to_string(),
+        )],
+        crate::release_check::ReleaseStatus::Checking => {
+            vec![Entry::TextOwned("Release status: checking...".to_string())]
+        }
+        crate::release_check::ReleaseStatus::UpToDate => {
+            vec![Entry::TextOwned("Release status: up to date.".to_string())]
+        }
         crate::release_check::ReleaseStatus::Failed(error) => {
-            entries.push(Entry::TextOwned(format!("Release status: {error}")));
-            entries.push(Entry::Text("GitHub request metadata may be visible."));
-            return entries;
+            vec![
+                Entry::TextOwned(format!("Release status: {error}")),
+                Entry::Text("GitHub request metadata may be visible."),
+            ]
         }
         crate::release_check::ReleaseStatus::Newer { tag, .. } => {
-            entries.insert(
-                2,
-                Entry::Link {
-                    id: ID_OPEN_RELEASE,
-                    label: format!("Version {tag} is available"),
-                },
-            );
-            return entries;
+            vec![Entry::Link {
+                id: ID_OPEN_RELEASE,
+                label: format!("Version {tag} is available"),
+            }]
         }
     };
-    entries.push(Entry::TextOwned(status_text.to_string()));
-    if let Some(checked) = last_checked {
-        entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
+    let mut status_entries = status_entries;
+    if !matches!(
+        status,
+        crate::release_check::ReleaseStatus::Failed(_)
+            | crate::release_check::ReleaseStatus::Newer { .. }
+    ) {
+        if let Some(checked) = last_checked {
+            status_entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
+        }
+        status_entries.push(Entry::Text("GitHub request metadata may be visible."));
     }
-    entries.push(Entry::Text("GitHub request metadata may be visible."));
+    let releases_end = entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::Heading("Releases")))
+        .and_then(|releases| {
+            entries
+                .iter()
+                .enumerate()
+                .skip(releases + 1)
+                .find_map(|(index, entry)| matches!(entry, Entry::Separator).then_some(index))
+        })
+        .unwrap_or(entries.len());
+    entries.splice(releases_end..releases_end, status_entries);
     entries
 }
 
