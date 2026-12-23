@@ -124,7 +124,7 @@ fn device_from_queries(
 fn collect_paths(
     mut paths: Vec<Vec<u16>>,
     enumeration_complete: bool,
-    mut read_device: impl FnMut(&[u16], String) -> Option<StorageDevice>,
+    read_device: &mut dyn FnMut(&[u16], String) -> Option<StorageDevice>,
 ) -> StorageSnapshot {
     const MAX_DEVICES: usize = 64;
 
@@ -303,10 +303,10 @@ mod platform {
     /// Enumerates current disk interfaces and makes only the fixed read-only queries.
     pub fn read() -> StorageSnapshot {
         let (paths, complete) = crate::fan::device_paths(&GUID_DEVINTERFACE_DISK);
-        collect_paths(paths, complete, read_device)
+        collect_paths(paths, complete, &mut read_device)
     }
 
-    fn read_device(path: &[u16], label: String) -> Option<StorageDevice> {
+    pub(super) fn read_device(path: &[u16], label: String) -> Option<StorageDevice> {
         read_device_with(path, label, crate::fan::open_read_only, query_device)
     }
 

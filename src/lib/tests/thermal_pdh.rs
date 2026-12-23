@@ -1,8 +1,40 @@
 use super::platform::{
-    HIGH_PRECISION_PATH, KELVIN_PATH, PDH_SUCCESS, collect_array, read_zones, select_counter,
+    HIGH_PRECISION_PATH, KELVIN_PATH, PDH_SUCCESS, ThermalZones, add_counter, collect_array,
+    read_zones, select_counter,
 };
 use std::mem::size_of;
 use windows_sys::Win32::System::Performance::{PDH_FMT_COUNTERVALUE_ITEM_W, PDH_MORE_DATA};
+
+// Negative tests
+#[test]
+fn setup_failure_stops_before_counter_registration() {
+    let error = ThermalZones::open_with(|| Err(5), |_, _| panic!("no query was opened"))
+        .err()
+        .unwrap();
+    assert_eq!(error, "PdhOpenQuery failed (0x00000005)");
+}
+
+#[test]
+fn failed_registration_reports_the_fallback_status() {
+    use std::cell::Cell;
+
+    let opened = Cell::new(std::ptr::null_mut());
+    let error = ThermalZones::open_with(
+        || {
+            let query = ThermalZones::open_query()?;
+            opened.set(query);
+            Ok(query)
+        },
+        |query, path| {
+            assert_eq!(query, opened.get());
+            assert!(add_counter(query, r"\Fixture Object Does Not Exist\Fixture Counter").is_err());
+            Err(if path == HIGH_PRECISION_PATH { 1 } else { 2 })
+        },
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error, "thermal zone counters unavailable (0x00000002)");
+}
 
 // Positive and negative: try the precision counter first and surface the
 // fallback's status if neither counter is available.
@@ -43,7 +75,7 @@ fn probes_then_provides_an_aligned_buffer() {
     let mut buffer = Vec::new();
     let mut calls = 0;
     let bytes = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
-    let count = collect_array(&mut buffer, |size, count, items| {
+    let count = collect_array(&mut buffer, &mut |size, count, items| {
         calls += 1;
         if calls == 1 {
             assert!(items.is_null());
@@ -61,7 +93,7 @@ fn probes_then_provides_an_aligned_buffer() {
     assert_eq!(calls, 2);
     assert_eq!(count, 1);
     assert_eq!(
-        collect_array(&mut buffer, |_, _, items| {
+        collect_array(&mut buffer, &mut |_, _, items| {
             assert!(items.is_null());
             PDH_SUCCESS
         }),
@@ -75,7 +107,7 @@ fn probes_then_provides_an_aligned_buffer() {
 fn rejects_failed_queries_and_counts_that_exceed_the_buffer() {
     let mut buffer = Vec::new();
     assert!(
-        collect_array(&mut buffer, |_, _, items| {
+        collect_array(&mut buffer, &mut |_, _, items| {
             assert!(items.is_null(), "undersized probe must not be retried");
             PDH_MORE_DATA
         })
@@ -83,7 +115,7 @@ fn rejects_failed_queries_and_counts_that_exceed_the_buffer() {
         .contains("too small")
     );
     assert!(
-        collect_array(&mut buffer, |_, _, _| 5)
+        collect_array(&mut buffer, &mut |_, _, _| 5)
             .unwrap_err()
             .contains("0x00000005")
     );
@@ -91,7 +123,7 @@ fn rejects_failed_queries_and_counts_that_exceed_the_buffer() {
         (5, "0x00000005"),
         (PDH_SUCCESS, "exceeds the reported buffer size"),
     ] {
-        let error = collect_array(&mut buffer, |size, count, items| {
+        let error = collect_array(&mut buffer, &mut |size, count, items| {
             if items.is_null() {
                 *size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
                 PDH_MORE_DATA
@@ -133,8 +165,8 @@ fn skips_unavailable_items_and_converts_both_valid_statuses() {
         read_zones(
             &mut Vec::new(),
             10.0,
-            || PDH_SUCCESS,
-            |size, count, out| {
+            &|| PDH_SUCCESS,
+            &mut |size, count, out| {
                 if out.is_null() {
                     *size = bytes;
                     return PDH_MORE_DATA;
@@ -161,24 +193,16 @@ fn distinguishes_failed_collection_from_no_items() {
     // SAFETY: neither fixture reports items to read.
     unsafe {
         assert_eq!(
-            read_zones(
-                &mut buffer,
-                1.0,
-                || 5,
-                |_, _, _| panic!("collection failed")
-            ),
+            read_zones(&mut buffer, 1.0, &|| 5, &mut |_, _, _| panic!(
+                "collection failed"
+            )),
             Err("PdhCollectQueryData failed (0x00000005)".into())
         );
         assert_eq!(
-            read_zones(
-                &mut buffer,
-                1.0,
-                || PDH_SUCCESS,
-                |_, _, out| {
-                    assert!(out.is_null());
-                    PDH_SUCCESS
-                }
-            ),
+            read_zones(&mut buffer, 1.0, &|| PDH_SUCCESS, &mut |_, _, out| {
+                assert!(out.is_null());
+                PDH_SUCCESS
+            }),
             Ok(Vec::new())
         );
     }

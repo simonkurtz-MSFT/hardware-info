@@ -165,3 +165,43 @@ fn acpi_query_reads_only_the_returned_fst_bytes() {
         None
     );
 }
+
+// Positive tests
+#[cfg(windows)]
+#[test]
+fn a_complete_device_inventory_preserves_each_path_in_order() {
+    use super::platform::collect_device_paths;
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_ITEMS;
+
+    let (paths, complete) = collect_device_paths(&mut |index| match index {
+        0 => Ok(Some(vec![65, 0])),
+        1 => Ok(Some(vec![66, 0])),
+        2 => Err(ERROR_NO_MORE_ITEMS),
+        _ => panic!("enumeration already completed"),
+    });
+    assert!(complete);
+    assert_eq!(paths, [vec![65, 0], vec![66, 0]]);
+}
+
+// Negative tests
+#[cfg(windows)]
+#[test]
+fn malformed_paths_and_enumeration_errors_cannot_produce_a_complete_list() {
+    use super::platform::collect_device_paths;
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_NO_MORE_ITEMS};
+
+    for (first, end) in [
+        (None, ERROR_NO_MORE_ITEMS),
+        (Some(vec![65, 0]), ERROR_ACCESS_DENIED),
+    ] {
+        let (paths, complete) = collect_device_paths(&mut |index| match index {
+            0 => Ok(first.clone()),
+            1 => Ok(Some(vec![66, 0])),
+            2 => Err(end),
+            _ => panic!("enumeration must stop on error"),
+        });
+        assert!(!complete);
+        assert_eq!(paths.len(), 1 + usize::from(first.is_some()));
+        assert_eq!(paths.last().map(Vec::as_slice), Some(&[66, 0][..]));
+    }
+}

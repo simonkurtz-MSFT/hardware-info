@@ -97,7 +97,9 @@ mod platform {
         SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
     };
-    use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, ERROR_NO_MORE_ITEMS, GENERIC_READ, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
@@ -232,8 +234,6 @@ mod platform {
     /// Returns present device paths and whether the list is complete. ACPI can
     /// use a partial list; the Surface reader requires a unique interface.
     pub(crate) fn device_paths(class: &GUID) -> (Vec<Vec<u16>>, bool) {
-        use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GetLastError};
-
         // SAFETY: the GUID outlives the call; null enumerator and parent window
         // select all devices.
         let set = unsafe {
@@ -248,9 +248,7 @@ mod platform {
             return (Vec::new(), false);
         }
 
-        let mut paths = Vec::new();
-        let mut complete = true;
-        for index in 0.. {
+        let result = collect_device_paths(&mut |index| {
             let mut data = SP_DEVICE_INTERFACE_DATA {
                 cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                 ..Default::default()
@@ -260,19 +258,31 @@ mod platform {
                 unsafe { SetupDiEnumDeviceInterfaces(set, null(), class, index, &mut data) };
             if found == 0 {
                 // SAFETY: read the enumeration error immediately on the same thread.
-                complete &= unsafe { GetLastError() } == ERROR_NO_MORE_ITEMS;
-                break;
+                return Err(unsafe { GetLastError() });
             }
-            if let Some(path) = interface_path(set, &data) {
-                paths.push(path);
-            } else {
-                complete = false;
-            }
-        }
+            Ok(interface_path(set, &data))
+        });
 
         // SAFETY: `set` is owned here and not used afterwards.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
-        (paths, complete)
+        result
+    }
+
+    type NextInterface<'a> = dyn FnMut(u32) -> Result<Option<Vec<u16>>, u32> + 'a;
+
+    // An interface without a usable path leaves the list incomplete but
+    // does not prevent later interfaces from being read.
+    pub(super) fn collect_device_paths(next: &mut NextInterface<'_>) -> (Vec<Vec<u16>>, bool) {
+        let mut paths = Vec::new();
+        let mut complete = true;
+        for index in 0..=u32::MAX {
+            match next(index) {
+                Ok(Some(path)) => paths.push(path),
+                Ok(None) => complete = false,
+                Err(error) => return (paths, complete && error == ERROR_NO_MORE_ITEMS),
+            }
+        }
+        (paths, false)
     }
 
     fn interface_path(set: isize, data: &SP_DEVICE_INTERFACE_DATA) -> Option<Vec<u16>> {

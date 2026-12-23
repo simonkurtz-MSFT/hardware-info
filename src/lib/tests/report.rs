@@ -543,6 +543,120 @@ fn accelerator_monitor_shows_only_firmware_named_zones_without_assigning_devices
 }
 
 #[test]
+fn accelerator_details_keep_unavailable_sensor_values_visible() {
+    let snapshot = Snapshot {
+        temperatures: vec![grouped("fixture", "GPUZ", None, Group::Gpu)],
+        ..Snapshot::default()
+    };
+    let sections = detail_sections(&info(), &snapshot);
+    let gpu = sections
+        .iter()
+        .find(|section| section.heading == GPU_HEADING)
+        .unwrap();
+    assert!(gpu.rows.iter().any(|row| {
+        row.label == "Firmware zone" && row.missing && row.value == "GPUZ: n/a (not per-device)"
+    }));
+}
+
+#[test]
+fn detailed_adapters_without_legacy_names_still_show_their_own_zones() {
+    let mut machine = info();
+    machine.gpus.clear();
+    machine.npus.clear();
+    machine.gpu_details.push(crate::model::AcceleratorInfo {
+        name: "Fixture GPU".into(),
+        description: Some("fixture gpu".into()),
+        ..Default::default()
+    });
+    machine.npu_details.push(crate::model::AcceleratorInfo {
+        name: "Fixture accelerator".into(),
+        ..Default::default()
+    });
+    let snapshot = Snapshot {
+        temperatures: vec![
+            grouped("gpu", "GPUZ", Some(42.0), Group::Gpu),
+            grouped("npu", "NPUZ", Some(38.0), Group::Npu),
+        ],
+        ..Snapshot::default()
+    };
+    let sections = detail_sections(&machine, &snapshot);
+    for (heading, label, name, zone) in [
+        (
+            GPU_HEADING,
+            "Adapter",
+            "Fixture GPU",
+            "GPUZ: 42.0 \u{b0}C (not per-device)",
+        ),
+        (
+            NPU_HEADING,
+            "Accelerator",
+            "Fixture accelerator",
+            "NPUZ: 38.0 \u{b0}C (not per-device)",
+        ),
+    ] {
+        let rows = &sections
+            .iter()
+            .find(|section| section.heading == heading)
+            .unwrap()
+            .rows;
+        assert_eq!(values(rows, label), [name]);
+        assert_eq!(values(rows, "Firmware zone"), [zone]);
+        assert!(!rows.iter().any(|row| row.value.starts_with("Description:")));
+    }
+}
+
+#[test]
+fn identical_empty_memory_slots_are_counted_without_inventing_capacity() {
+    let mut machine = info();
+    machine.hardware.memory = ["DIMM A1", "DIMM B1"]
+        .map(|slot| MemoryModule {
+            locator: Some(slot.into()),
+            ..Default::default()
+        })
+        .into();
+    let rows = memory_rows(&machine, &Snapshot::default());
+    assert_eq!(values(&rows, "Modules"), ["2 empty slots"]);
+    assert!(values(&rows, "Installed").is_empty());
+}
+
+// Negative tests
+#[test]
+fn battery_rows_do_not_invent_missing_charge_or_an_inapplicable_estimate() {
+    let battery = crate::model::Battery {
+        label: "Battery 1".into(),
+        charge_percent: None,
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: BatteryPowerState::Unknown,
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes: Some(5),
+    };
+    let snapshot = Snapshot {
+        batteries: vec![battery],
+        ..Snapshot::default()
+    };
+    let rows = battery_rows(&snapshot, &NumberFormat::invariant());
+    assert!(
+        rows.iter()
+            .any(|row| row.missing && row.value == "Charge unavailable")
+    );
+    assert!(rows.iter().any(|row| row.value == "unavailable"));
+    assert!(!rows.iter().any(|row| row.value.contains("5 min")));
+    assert_eq!(
+        estimate_time_text(
+            BatteryPowerState::Charging,
+            None,
+            &NumberFormat::invariant()
+        ),
+        "unavailable"
+    );
+}
+
+#[test]
 fn sizes_use_the_largest_exact_unit() {
     assert_eq!(format_size_mb(512), "512 MB");
     assert_eq!(format_size_mb(8192), "8 GB");

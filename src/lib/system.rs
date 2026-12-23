@@ -126,28 +126,36 @@ mod platform {
                 break;
             }
             index += 1;
-            let description = device_property(set, &data, SPDRP_DEVICEDESC);
-            let Some(name) =
-                device_property(set, &data, SPDRP_FRIENDLYNAME).or_else(|| description.clone())
-            else {
-                continue;
-            };
-            if crate::device::is_virtual_display(&name) {
-                continue;
+            if let Some(detail) = accelerator_from_properties(
+                &mut |property| device_property(set, &data, property),
+                &|| driver_details(set, &data),
+            ) {
+                details.push(detail);
             }
-            let manufacturer = device_property(set, &data, SPDRP_MFG);
-            let (driver_provider, driver_version) = driver_details(set, &data);
-            details.push(AcceleratorInfo {
-                name,
-                description,
-                manufacturer,
-                driver_provider,
-                driver_version,
-            });
         }
         // SAFETY: `set` came from SetupDiGetClassDevsW and is destroyed once.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
         details
+    }
+
+    pub(super) fn accelerator_from_properties(
+        property: &mut dyn FnMut(u32) -> Option<String>,
+        driver: &dyn Fn() -> (Option<String>, Option<String>),
+    ) -> Option<AcceleratorInfo> {
+        let description = property(SPDRP_DEVICEDESC);
+        let name = property(SPDRP_FRIENDLYNAME).or_else(|| description.clone())?;
+        if crate::device::is_virtual_display(&name) {
+            return None;
+        }
+        let manufacturer = property(SPDRP_MFG);
+        let (driver_provider, driver_version) = driver();
+        Some(AcceleratorInfo {
+            name,
+            description,
+            manufacturer,
+            driver_provider,
+            driver_version,
+        })
     }
 
     fn driver_details(set: isize, data: &SP_DEVINFO_DATA) -> (Option<String>, Option<String>) {

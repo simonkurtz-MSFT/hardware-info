@@ -34,7 +34,19 @@ fn rejects_invalid_grouping_and_separators() {
         (",", ".", "3;2;2;2;2;0"),
         (".", ".", "3;0"),
         (",", "", "3;0"),
+        (",", "1", "3;0"),
+        ("\n", ".", "3;0"),
+        (",", ".", "3;a"),
+        (",", ".", "3;00"),
     ] {
         assert!(NumberFormat::new(thousands, decimal, grouping).is_none());
     }
+}
+
+#[test]
+fn non_finite_values_are_not_modified_by_localization() {
+    let numbers = NumberFormat::new(".", ",", "3;0").unwrap();
+    assert_eq!(numbers.fixed(f64::NAN, 1), "NaN");
+    assert_eq!(numbers.fixed(f64::INFINITY, 1), "inf");
+    assert_eq!(numbers.fixed(f64::NEG_INFINITY, 1), "-inf");
 }

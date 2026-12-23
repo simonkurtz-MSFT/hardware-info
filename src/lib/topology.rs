@@ -196,28 +196,34 @@ mod platform {
     /// Reads the core and cache layout, or an empty layout when Windows does
     /// not provide it.
     pub fn read() -> Topology {
+        read_with(&mut |buffer, length| {
+            let pointer = buffer.map_or(null_mut(), |words| {
+                words
+                    .as_mut_ptr()
+                    .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>()
+            });
+            // SAFETY: the probe supplies a null pointer and zero length; the
+            // fill supplies an aligned buffer with at least `*length` bytes.
+            unsafe { GetLogicalProcessorInformationEx(RelationAll, pointer, length) }
+        })
+    }
+
+    type Query<'a> = dyn FnMut(Option<&mut [u64]>, &mut u32) -> i32 + 'a;
+
+    pub(super) fn read_with(query: &mut Query<'_>) -> Topology {
         let mut length: u32 = 0;
-        // SAFETY: a null buffer with length 0 asks for the required size.
-        unsafe { GetLogicalProcessorInformationEx(RelationAll, null_mut(), &mut length) };
+        query(None, &mut length);
         if length == 0 {
             return Topology::default();
         }
         // u64 elements keep the buffer 8-byte aligned, as the records require.
-        let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
-        // SAFETY: the buffer holds at least `length` writable bytes.
-        let ok = unsafe {
-            GetLogicalProcessorInformationEx(
-                RelationAll,
-                buffer
-                    .as_mut_ptr()
-                    .cast::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(),
-                &mut length,
-            )
-        };
-        if ok == 0 {
+        let capacity = length;
+        let mut buffer = vec![0u64; (capacity as usize).div_ceil(8)];
+        if query(Some(&mut buffer), &mut length) == 0 || length > capacity {
             return Topology::default();
         }
-        // SAFETY: Windows initialised the first `length` bytes of the buffer.
+        // SAFETY: the initialized u64 buffer contains at least `length`
+        // bytes, and the byte view is valid until `buffer` is dropped.
         let bytes =
             unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<u8>(), length as usize) };
         parse(bytes)

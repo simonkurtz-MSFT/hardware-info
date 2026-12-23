@@ -224,7 +224,7 @@ recovery outcomes are tested with deterministic fakes in `src/ui/tests/handoff.r
 ### Rust coverage scope and rollout
 
 The eligible production universe is every `.rs` file recursively under `src/lib/`, `src/ui/` and `src/cli/`, except their `tests/` subdirectories. The reporter discovers that set from disk and
-requires a report entry for every file with executable code, including files with zero covered lines. The 40-file source universe currently includes 39 instrumented files; `src/lib/lib.rs` contains
+requires a report entry for every file with executable code, including files with zero covered lines. The 41-file source universe currently includes 40 instrumented files; `src/lib/lib.rs` contains
 only module declarations and a compile-time version constant, so LLVM has no executable records for it. The reporter marks that file as not instrumentable and fails if it later contains a function
 without a report entry. Rust unit-test modules under `src/*/tests/` and integration tests under `tests/` execute in the coverage run but are not part of production percentages. `build.rs` is excluded
 because it is build configuration, not shared-library, CLI or window production code. No generated or vendored Rust source is in the eligible set. Windows x64 coverage includes the platform-gated
@@ -255,6 +255,47 @@ The least-covered library files at baseline were `storage.rs` at 141/222 lines (
 (74.14%); Surface fan reached 106/165 lines (64.24%) and 19/28 branches (67.86%). With mocked
 hardware-facing boundaries, storage is 212/246 lines (86.18%) and 43/58 branches (74.14%);
 Surface fan is 144/193 lines (74.61%) and 20/28 branches (71.43%).
+
+For issue #105, an x64 coverage run on 2026-12-22 used the same pinned tools under x64 emulation
+on an ARM64 Windows machine:
+
+| Shared-library metric | Baseline | First pass | Final |
+| --- | ---: | ---: | ---: |
+| Lines | 2,258/2,431 (92.88%) | 2,284/2,440 (93.61%) | 2,383/2,462 (96.79%) |
+| Functions | 313/327 (95.72%) | 316/330 (95.76%) | 338/344 (98.26%) |
+| Branches | 419/498 (84.14%) | 427/498 (85.74%) | 457/500 (91.40%) |
+
+The denominators changed as code was separated from Windows calls for deterministic tests and
+topology gained a guard against oversized responses. LLVM counts generic instantiations, so the
+function totals are not a count of distinct source functions. No production source was excluded.
+
+The x64 MSVC environment was initialized with `vcvarsall.bat arm64_x64`. Because the Rust host was
+ARM64, the equivalent coverage invocation selected the x64 toolchain explicitly:
+
+```powershell
+cargo +nightly-2026-12-20-x86_64-pc-windows-msvc llvm-cov --locked --all-targets --branch --summary-only --json --output-path target\llvm-cov\rust-coverage.json
+```
+
+The resulting report was checked with the existing `productionSources`, `readCoverageReport`,
+`checkCoverage`, `parseTestCount` and `formatSummary` functions from `.github/scripts/rust-coverage.cjs`.
+The final run discovered 456 tests and included all 41 eligible production files. The regular
+`node .github/scripts/rust-coverage.cjs` command remains the documented entry point on an x64 host.
+Totals may vary with the host and available Windows services; they are informational, not a gate.
+
+The fixtures cover incomplete device inventories, stale battery tags, malformed SetupAPI and
+topology responses, PDH setup and polling failures, ACPI-to-Surface fallback, and unavailable
+report rows. Battery, disk, and Surface native query adapters also exercise failure on Windows'
+`NUL` device. Surface wait coverage uses a private unnamed event. These tests do not open
+physical sensors or disks. Coverage for `storage.rs` reached 235/246 lines, 29/30 functions and
+51/58 branches; `surface_fan.rs` reached 175/193 lines, 20/22 functions and 22/28 branches.
+
+The remaining gaps include hardware-dependent native enumeration and successful device I/O,
+Windows service failures that cannot reliably be induced, and architecture-specific code outside
+the x64 build. Surface cancellation decisions are covered by simulated pending operations, but
+the tests do not force an actual stuck driver or intentionally retain a native transfer. Some
+defensive branches, such as exhausting the entire battery enumeration index, cannot reasonably
+be reached. Use controlled integration environments for the native gaps rather than loosening
+safety or privacy checks.
 
 The first milestone is at least 90% for both lines and branches in the shared Rust library (`src/lib/`). CI prints library line, function and branch totals separately from the same validated report.
 These totals exclude the UI, CLI and test files. The library milestone is an aspirational goal, not a gate. Prefer synthetic firmware and device responses for library tests so coverage does not depend
