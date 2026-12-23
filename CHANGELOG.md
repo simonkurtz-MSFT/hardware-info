@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Separate dashboard worker polling and its mailbox from the native window host without changing sampling behavior.
 - Add a refactoring evaluation agent and require repository-wide Markdownlint checks for Markdown changes.
 
 ## [1.3.0-beta.2] - 2026-12-23

@@ -90,8 +90,8 @@ use crate::handoff::{
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED, WM_MENU_HOVER};
 use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
-use crate::process::ProcessMeter;
 use crate::release_check;
+use crate::sampling::{self, Sample, Shared};
 use crate::settings::{
     HandoffWindowAction, LabelAlignment, MinimizeTo, ReleaseCheckMode, RunAs, Settings,
     StartupAction, TransitionDecision, transition_decision,
@@ -141,8 +141,6 @@ const FOOTER_SIDE_PADDING: i32 = 12;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
-const STORAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
-
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
@@ -438,24 +436,6 @@ impl Drop for Resources {
             unsafe { DeleteObject(font) };
         }
     }
-}
-
-/// One sampling pass plus this program's own resource use, which only the
-/// window measures.
-struct Sample {
-    snapshot: Snapshot,
-    storage: StorageSnapshot,
-    dxcore: dxcore::Snapshot,
-    process: Option<ProcessUsage>,
-}
-
-/// State shared with the sampling thread.
-struct Shared {
-    latest: Mutex<Option<Sample>>,
-    stop: AtomicBool,
-    paused: AtomicBool,
-    /// Seconds between samples; the Settings menu changes it while running.
-    interval_secs: AtomicU32,
 }
 
 struct App {
@@ -1773,41 +1753,13 @@ fn sample_on_worker(
     hwnd: usize,
     shared: &Shared,
     logical_processors: u32,
-    mut sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
-    mut read_storage: impl FnMut() -> StorageSnapshot,
+    sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
+    read_storage: impl FnMut() -> StorageSnapshot,
 ) {
-    let mut meter = ProcessMeter::new(logical_processors);
-    let mut storage_snapshot = StorageSnapshot::default();
-    let mut next_storage_refresh = Instant::now();
-    while !shared.stop.load(Ordering::Relaxed) {
-        if shared.paused.load(Ordering::Relaxed) {
-            thread::park();
-            // Do not average CPU use over time spent paused.
-            meter.reset();
-            continue;
-        }
-        let (snapshot, dxcore) = sample();
-        // Native sensor calls cannot be canceled safely. If a pause began
-        // during one, skip the remaining reads and wait before polling again.
-        if shared.paused.load(Ordering::Relaxed) {
-            continue;
-        }
-        if Instant::now() >= next_storage_refresh {
-            storage_snapshot = read_storage();
-            next_storage_refresh = Instant::now() + STORAGE_REFRESH_INTERVAL;
-        }
-        let process = meter.read();
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Sample {
-            snapshot,
-            storage: storage_snapshot.clone(),
-            dxcore,
-            process,
-        });
+    sampling::run(shared, logical_processors, sample, read_storage, || {
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
-        let seconds = shared.interval_secs.load(Ordering::Relaxed);
-        thread::park_timeout(Duration::from_secs(u64::from(seconds)));
-    }
+    });
 }
 
 fn system_uses_dark_theme() -> bool {
