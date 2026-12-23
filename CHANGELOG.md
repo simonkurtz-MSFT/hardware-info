@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.
 
+### Fixed
+
+- Start the opted-in release check after startup completes a privilege handoff.
+
 ## [1.2.0-beta.1] - 2026-12-22
 
 ### Added
