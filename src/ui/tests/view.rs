@@ -182,6 +182,16 @@ fn dashboard_replaces_initial_battery_message_and_refreshes_readings() {
                 .any(|row| row.label == label && row.value == value && !row.missing)
         );
     }
+    let capacity_fields: Vec<_> = rows
+        .power
+        .iter()
+        .filter(|row| matches!(row.label, "Full charge" | "Design"))
+        .map(|row| (row.label, row.value.as_str()))
+        .collect();
+    assert_eq!(
+        capacity_fields,
+        [("Full charge", "40000 mWh"), ("Design", "50000 mWh")]
+    );
     assert!(
         rows.power
             .iter()
