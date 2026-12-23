@@ -43,6 +43,12 @@ by adapter name, manufacturer and bus type when Windows provides them. This is h
 using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
 names and addresses, and paired or nearby Bluetooth devices are not collected.
 
+The Optical Drives card and terminal report list present CD-ROM setup-class devices by Windows device name,
+manufacturer and bus type when those properties are available. CD, DVD or Blu-ray labels are inferred only
+from Windows-provided model or description text and are never guessed from disc contents or media. The list
+is reported even when no disc is inserted and does not open or read a disc. Disconnected or inaccessible
+devices may be omitted or reported with unavailable properties.
+
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode,
 minimize behavior and low/high tracking. **Settings > Track low/high readings** adds low and high
 temperature markers and numeric fan-speed ranges for valid readings observed while enabled. Low and

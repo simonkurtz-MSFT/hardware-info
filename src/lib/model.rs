@@ -157,6 +157,52 @@ pub struct NetworkHardware {
     pub bluetooth: AdapterInventory,
 }
 
+/// Media types suggested only by a Windows-reported optical-drive name or
+/// description. Unknown means the local description did not identify it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpticalDriveKind {
+    Unknown,
+    Cd,
+    Dvd,
+    BluRay,
+}
+
+impl OpticalDriveKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Unknown => "Optical drive",
+            Self::Cd => "CD drive",
+            Self::Dvd => "DVD drive",
+            Self::BluRay => "Blu-ray drive",
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Cd => "cd",
+            Self::Dvd => "dvd",
+            Self::BluRay => "bluRay",
+        }
+    }
+}
+
+/// A present optical drive with descriptive properties only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpticalDrive {
+    pub kind: OpticalDriveKind,
+    pub name: String,
+    pub description: Option<String>,
+    pub manufacturer: Option<String>,
+    pub bus: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpticalDriveInventory {
+    pub drives: Vec<OpticalDrive>,
+    pub availability: InventoryAvailability,
+}
+
 /// One fan. `rpm` is `None` when the fan exists but did not report a speed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fan {
@@ -181,6 +227,8 @@ pub struct SystemInfo {
     /// Local descriptive details for present wired, wireless and Bluetooth
     /// hardware. Connection state and identifying addresses are not collected.
     pub network_hardware: NetworkHardware,
+    /// Local descriptive inventory of present CD, DVD and Blu-ray hardware.
+    pub optical_drives: OpticalDriveInventory,
     /// Architecture this program was compiled for.
     pub build_arch: Arch,
     /// Architecture of the machine; differs from `build_arch` under emulation.

@@ -90,6 +90,18 @@ Local Windows x64 validation detected a battery and an available remaining-capac
 multiple-battery, denied-access and hot-swap behavior are covered by synthetic tests or remain hardware-dependent; native ARM64 hardware was not
 available for validation.
 
+## Optical drives
+
+**Source:** present devices in the Windows `CDROM` setup class, enumerated locally through `setupapi.dll`.
+The inventory requires no elevation and does not open a drive, insert or eject media, or read disc contents.
+Disconnected devices are not present and are omitted; enumeration or property failures remain unavailable
+or partial rather than being treated as proof that no optical drive exists.
+
+The window and terminal report each present drive separately with the Windows device name, optional
+description, manufacturer and bus type. `CD`, `DVD` or `Blu-ray` is an inferred local label used only when
+Windows-provided text identifies the type. Unknown types remain "Optical drive" instead of fabricating a
+capability. No disc is required for the drive to remain in the inventory.
+
 ## Storage temperatures and NVMe health
 
 The window enumerates present disk interfaces with SetupAPI and opens each path read-only on its background sampling thread. Paths are used only for

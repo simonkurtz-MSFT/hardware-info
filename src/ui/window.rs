@@ -2318,6 +2318,7 @@ fn section_copy_text(app: &App, section: SectionId) -> String {
             rows
         }
         SectionId::Storage => dashboard.storage.clone(),
+        SectionId::OpticalDrives => dashboard.optical_drives.clone(),
         SectionId::Processor => dashboard.cpu.clone(),
         SectionId::Graphics => dashboard.graphics.clone(),
         SectionId::NeuralProcessing => dashboard.neural.clone(),
@@ -5215,6 +5216,15 @@ fn draw_ordered_sections(board: &mut Dashboard<'_>, app: &App, rows: &DashboardR
                     ),
                 );
             }
+            Card::OpticalDrives => {
+                board.rows(
+                    card,
+                    &rows.optical_drives,
+                    Some(
+                        "Optical-drive inventory is read locally from Windows and does not inspect discs or read disc contents. Media type labels are inferred only from Windows-provided model or description text.",
+                    ),
+                );
+            }
             Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory => {
                 let (card_rows, note) = match card {
                     Card::Processor => (&rows.cpu, None),
@@ -5514,6 +5524,13 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         &rows.storage,
         Some(
             "Missing values mean unsupported or failed queries, not zero or a healthy drive. Endurance used is an estimate, not a universal health score, and can exceed 100%. Storage is refreshed every five minutes while the window is active; a query may wake an idle drive.",
+        ),
+    );
+    board.rows(
+        Card::OpticalDrives,
+        &rows.optical_drives,
+        Some(
+            "Optical-drive inventory is read locally from Windows and does not inspect discs or read disc contents. Media type labels are inferred only from Windows-provided model or description text.",
         ),
     );
 

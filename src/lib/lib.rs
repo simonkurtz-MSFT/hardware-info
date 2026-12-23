@@ -17,6 +17,8 @@ pub mod hardware;
 pub mod model;
 pub mod network;
 pub mod number_format;
+#[cfg(windows)]
+pub mod optical;
 pub mod report;
 pub mod smbios;
 pub mod system;

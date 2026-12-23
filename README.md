@@ -1,8 +1,8 @@
 # Hardware Info
 
 Hardware Info is a native Windows 11 application and terminal tool for viewing local CPU, GPU, NPU, memory,
-mainboard, battery, storage, display, network adapter, Bluetooth radio, temperature and fan information. The
-window presents network adapters and Bluetooth radios in dedicated cards, and includes external disks that
+mainboard, battery, storage, display, network adapter, Bluetooth radio, optical drive, temperature and fan information. The
+window presents network adapters, Bluetooth radios and optical drives in dedicated cards, and includes external disks that
 Windows exposes as disk interfaces. It supports x64 and ARM64 and requires no drivers or account.
 
 [![Hardware Info window showing system, CPU, GPU, NPU, fan and temperature information](assets/Hardware%20Info%201.1.0-beta.1.png)](assets/Hardware%20Info%201.1.0-beta.1.png)

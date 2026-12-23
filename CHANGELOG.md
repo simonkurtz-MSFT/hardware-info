@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Show Windows-reported storage model descriptions, connection types and conservative internal/external classifications, including attached external disks exposed as disk interfaces.
+- Add local optical-drive hardware inventory for present CD, DVD and Blu-ray devices.
 
 ### Changed
 

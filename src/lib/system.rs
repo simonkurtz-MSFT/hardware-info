@@ -77,6 +77,7 @@ mod platform {
             gpu_details,
             npu_details,
             network_hardware: crate::network::detect(),
+            optical_drives: crate::optical::detect(),
             gpus,
             npus,
             build_arch: Arch::current_build(),
