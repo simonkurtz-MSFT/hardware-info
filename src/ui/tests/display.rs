@@ -4,6 +4,8 @@ use hardware_info::number_format::NumberFormat;
 fn display(label: &str) -> Display {
     Display {
         label: label.into(),
+        manufacturer: Some("DEL".into()),
+        model: Some("Dell Monitor".into()),
         resolution: Some((1920, 1080)),
         refresh_rate: Some((60000, 1001)),
         orientation: Some(Orientation::Landscape),
@@ -21,6 +23,14 @@ fn inventory_formats_each_active_display_and_its_settings() {
     assert_eq!(rows[0].value, "2");
     assert!(rows.iter().any(|row| row.value == "Display 1"));
     assert!(rows.iter().any(|row| row.value == "Display 2"));
+    assert!(
+        rows.iter()
+            .any(|row| row.label == "Manufacturer" && row.value == "DEL")
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.label == "Model" && row.value == "Dell Monitor")
+    );
     assert!(rows.iter().any(|row| row.value == "1920 x 1080"));
     assert!(rows.iter().any(|row| row.value == "59.9 Hz"));
     assert!(rows.iter().any(|row| row.value == "Landscape"));
@@ -48,11 +58,19 @@ fn source_labels_discard_arbitrary_device_names() {
     assert_eq!(source_label(2, None), "Display 2");
 }
 
+#[test]
+fn edid_manufacturer_codes_decode_to_three_letter_names() {
+    assert_eq!(manufacturer(0x0443), Some("ABC".into()));
+    assert_eq!(manufacturer(0), None);
+}
+
 // Negative tests
 #[test]
 fn missing_fields_and_empty_inventory_are_not_guessed() {
     let inventory = Inventory::available(vec![Display {
         label: "Display 1".into(),
+        manufacturer: None,
+        model: None,
         resolution: None,
         refresh_rate: Some((60, 0)),
         orientation: None,
@@ -60,7 +78,14 @@ fn missing_fields_and_empty_inventory_are_not_guessed() {
     }]);
     let rows = inventory.rows(&NumberFormat::invariant());
 
-    for label in ["Resolution", "Refresh rate", "Orientation", "Connection"] {
+    for label in [
+        "Manufacturer",
+        "Model",
+        "Resolution",
+        "Refresh rate",
+        "Orientation",
+        "Connection",
+    ] {
         assert!(
             rows.iter()
                 .any(|row| { row.label == label && row.value == "unavailable" && row.missing })

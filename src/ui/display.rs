@@ -8,6 +8,8 @@ use hardware_info::report::Row;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Display {
     pub label: String,
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
     pub resolution: Option<(u32, u32)>,
     pub refresh_rate: Option<(u32, u32)>,
     pub orientation: Option<Orientation>,
@@ -76,6 +78,14 @@ impl Inventory {
 
         for display in &self.displays {
             rows.push(Row::found("", &display.label));
+            rows.push(match display.manufacturer.as_deref() {
+                Some(manufacturer) => Row::found("Manufacturer", manufacturer),
+                None => Row::missing("Manufacturer", "unavailable"),
+            });
+            rows.push(match display.model.as_deref() {
+                Some(model) => Row::found("Model", model),
+                None => Row::missing("Model", "unavailable"),
+            });
             match display.resolution {
                 Some((width, height)) if width > 0 && height > 0 => rows.push(Row::found(
                     "Resolution",
@@ -130,6 +140,24 @@ pub fn source_label(ordinal: usize, source_name: Option<&[u16]>) -> String {
         Some(suffix) => format!("Display {ordinal} (DISPLAY{suffix})"),
         None => format!("Display {ordinal}"),
     }
+}
+
+/// Decodes the three-letter PNP manufacturer code stored in an EDID header.
+/// Zero is an absent/unrecognized code, not a manufacturer guess.
+pub fn manufacturer(edid_manufacture_id: u16) -> Option<String> {
+    if edid_manufacture_id == 0 {
+        return None;
+    }
+    let chars = [
+        (((edid_manufacture_id >> 10) & 0x1f) as u8).wrapping_add(b'@'),
+        (((edid_manufacture_id >> 5) & 0x1f) as u8).wrapping_add(b'@'),
+        ((edid_manufacture_id & 0x1f) as u8).wrapping_add(b'@'),
+    ];
+    chars
+        .iter()
+        .all(|&byte| byte.is_ascii_uppercase())
+        .then(|| String::from_utf8(chars.to_vec()).ok())
+        .flatten()
 }
 
 /// Converts the Windows display-configuration rotation value to a user-facing
