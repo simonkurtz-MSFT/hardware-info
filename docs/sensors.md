@@ -71,6 +71,7 @@ Each port with a valid current battery tag is listed separately. A port is not a
 removal or replacement is retried on the next sample. Denied, incomplete or stale results are shown as unavailable, not as proof that no battery
 exists. Device paths and tags are transient; battery serial numbers and unique IDs are never queried or retained.
 
+The system power source is read separately through `GetSystemPowerStatus`. This reports whether Windows is on AC or battery power, but not watts.
 Absolute capacity is reported in mWh; reported mW rates are converted to W for display. The app does not claim mAh or mA, instantaneous current,
 charger wattage or whole-computer power draw. With `BATTERY_CAPACITY_RELATIVE`, physical units and rates are unavailable, although comparable relative
 values can still support a charge percentage or capacity-retention estimate. Retention compares full-charge capacity with design capacity; it is not

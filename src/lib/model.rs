@@ -180,6 +180,8 @@ pub struct Snapshot {
     pub batteries: Vec<Battery>,
     /// Whether battery enumeration was complete, empty, or unavailable.
     pub battery_availability: BatteryAvailability,
+    /// System-wide power source reported by Windows.
+    pub power_source: Option<PowerSource>,
     /// Charger wattage only when a supported source reports it.
     pub charger_watts: Option<u32>,
     /// Human-readable problems encountered while sampling. Never contains
@@ -214,6 +216,7 @@ impl Snapshot {
             || self.fan_note != other.fan_note
             || self.batteries != other.batteries
             || self.battery_availability != other.battery_availability
+            || self.power_source != other.power_source
             || self.charger_watts != other.charger_watts
             || self.warnings != other.warnings
     }
@@ -266,6 +269,29 @@ impl BatteryPowerState {
             Self::Charging => "Charging",
             Self::Charged => "Charged",
             Self::Discharging => "Discharging",
+        }
+    }
+}
+
+/// System-wide AC or battery power source reported by Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerSource {
+    Ac,
+    Battery,
+}
+
+impl PowerSource {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ac => "AC power",
+            Self::Battery => "Battery power",
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Ac => "ac",
+            Self::Battery => "battery",
         }
     }
 }

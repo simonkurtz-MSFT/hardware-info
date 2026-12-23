@@ -2,7 +2,8 @@ use super::*;
 use hardware_info::device::DeviceInfo;
 use hardware_info::hardware::{Board, Hardware, Processor};
 use hardware_info::model::{
-    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, Temperature,
+    Arch, Battery, BatteryAvailability, BatteryPowerState, Fan, Group, MemoryUse, PowerSource,
+    Temperature,
 };
 use hardware_info::smbios::MemoryModule;
 use hardware_info::topology::{CacheGroup, CacheKind, CoreGroup, Topology};
@@ -113,6 +114,23 @@ fn battery_inventory_state_is_visible_in_text_and_json() {
     assert!(
         render_json(&info(), &snapshot, "test").contains("\"batteryAvailability\":\"noBattery\"")
     );
+}
+
+#[test]
+fn system_power_source_is_visible_without_charger_wattage() {
+    let snapshot = Snapshot {
+        power_source: Some(PowerSource::Ac),
+        battery_availability: BatteryAvailability::NoBattery,
+        ..Snapshot::default()
+    };
+    let text = render_text(&info(), &snapshot, "test");
+    assert!(text.contains("Power source:"));
+    assert!(text.contains("AC power"));
+    assert!(text.contains("Wattage unavailable"));
+
+    let json = render_json(&info(), &snapshot, "test");
+    assert!(json.contains("\"powerSource\":\"ac\""));
+    assert!(json.contains("\"chargerWatts\":null"));
 }
 
 #[test]
