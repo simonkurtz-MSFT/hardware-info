@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Separate numbered GPU and NPU inventories and their properties, and distinguish independent DXCore
+  adapter groups from SetupAPI devices and unattributed firmware readings.
+- Number and visually separate network adapters, Bluetooth radios, optical drives, memory modules,
+  batteries and storage devices so each device's properties remain distinguishable.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

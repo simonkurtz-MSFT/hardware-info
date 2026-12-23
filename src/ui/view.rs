@@ -32,10 +32,29 @@ pub(crate) fn visible_rows<'a>(
         .map(|(_, row)| row)
 }
 
-/// Extra space in 96-DPI pixels before subsequent display headings. `index`
-/// counts visible rows: the inventory count and first heading have no gap.
+/// Identifies device headings without treating missing inventory rows as devices.
+pub(crate) fn device_heading(card: Card, row: &Row) -> bool {
+    if row.missing {
+        return false;
+    }
+    match card {
+        Card::Displays
+        | Card::Network
+        | Card::Bluetooth
+        | Card::OpticalDrives
+        | Card::Memory
+        | Card::Graphics
+        | Card::NeuralProcessing => row.label.is_empty(),
+        Card::Power => row.label == "Battery",
+        Card::Storage => row.label == "Drive",
+        _ => false,
+    }
+}
+
+/// Extra space in 96-DPI pixels before subsequent device headings.
 pub(crate) fn row_top_gap(card: Card, index: usize, row: &Row) -> i32 {
-    if card == Card::Displays && index > 1 && row.label.is_empty() && !row.missing {
+    let first_heading = if card == Card::Displays { 1 } else { 0 };
+    if index > first_heading && device_heading(card, row) {
         12
     } else {
         0
@@ -207,6 +226,11 @@ impl DashboardRows {
         self.memory = memory_rows(info, snapshot, &self.numbers);
         self.graphics = gpu_rows(info);
         if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
+            self.graphics.push(Row::found("", "Unattributed readings"));
+            self.graphics.push(Row::found(
+                "Attribution",
+                "Firmware zones are not per-device",
+            ));
             self.graphics
                 .extend(accelerator_monitor_rows(snapshot, Group::Gpu, |value| {
                     format_temperature(value, unit, &self.numbers)
@@ -222,6 +246,11 @@ impl DashboardRows {
         );
         self.neural = npu_rows(info);
         if !info.npus.is_empty() || !info.npu_details.is_empty() {
+            self.neural.push(Row::found("", "Unattributed readings"));
+            self.neural.push(Row::found(
+                "Attribution",
+                "Firmware zones are not per-device",
+            ));
             self.neural
                 .extend(accelerator_monitor_rows(snapshot, Group::Npu, |value| {
                     format_temperature(value, unit, &self.numbers)
