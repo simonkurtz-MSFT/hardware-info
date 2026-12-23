@@ -36,7 +36,8 @@ The DXCore adapter index is not matched to a SetupAPI device name. The terminal 
 
 The Network and Bluetooth cards and terminal report list present Ethernet, Wi-Fi and Bluetooth radio hardware
 by adapter name, manufacturer and bus type when Windows provides them. This is hardware inventory only;
-connection status, network names and addresses, and paired or nearby Bluetooth devices are not collected.
+using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
+names and addresses, and paired or nearby Bluetooth devices are not collected.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. **Settings > Label alignment** chooses left-aligned or right-aligned labels for

@@ -166,6 +166,8 @@ through `setupapi.dll`. Network devices are included only when Windows reports a
 software and virtual adapters are omitted. Ethernet and Wi-Fi labels are used only when the device description
 explicitly identifies the type. Other physical network adapters remain visible as an unclassified network
 adapter rather than being guessed.
+The inventory includes each eligible device that Windows currently reports as present, regardless of which
+adapter is carrying traffic; using dock Ethernet does not hide an idle Wi-Fi adapter.
 
 The Bluetooth list includes devices whose driver service identifies a Bluetooth radio (`BTHUSB` or `BTHMINI`).
 Other Bluetooth-class devices, including paired peripherals, are not listed. For each included device, the app

@@ -152,13 +152,13 @@ fn system_rows_say_so_when_a_component_is_absent() {
 
 // Positive tests
 #[test]
-fn adapter_rows_show_network_and_bluetooth_details_in_separate_groups() {
+fn network_rows_keep_wifi_visible_when_ethernet_is_present() {
     let mut machine = info();
     machine.network_hardware.network = crate::model::AdapterInventory {
         adapters: vec![
             crate::model::HardwareAdapter {
                 kind: crate::model::AdapterKind::Ethernet,
-                name: "Fixture Ethernet".into(),
+                name: "Dock Ethernet".into(),
                 description: None,
                 manufacturer: Some("Ethernet maker".into()),
                 bus: Some("PCI".into()),
@@ -172,7 +172,7 @@ fn adapter_rows_show_network_and_bluetooth_details_in_separate_groups() {
             },
             crate::model::HardwareAdapter {
                 kind: crate::model::AdapterKind::Wifi,
-                name: "Fixture Wi-Fi".into(),
+                name: "Idle Wi-Fi".into(),
                 description: None,
                 manufacturer: Some("Wireless maker".into()),
                 bus: Some("PCI".into()),
@@ -194,8 +194,8 @@ fn adapter_rows_show_network_and_bluetooth_details_in_separate_groups() {
     let network = super::network_rows(&machine);
     let bluetooth = super::bluetooth_rows(&machine);
     let system = system_rows(&machine);
-    assert_eq!(values(&network, "Ethernet"), ["Fixture Ethernet"]);
-    assert_eq!(values(&network, "Wi-Fi"), ["Fixture Wi-Fi"]);
+    assert_eq!(values(&network, "Ethernet"), ["Dock Ethernet"]);
+    assert_eq!(values(&network, "Wi-Fi"), ["Idle Wi-Fi"]);
     assert_eq!(values(&bluetooth, "Bluetooth"), ["Fixture Bluetooth radio"]);
     assert_eq!(
         values(&network, "Manufacturer"),
