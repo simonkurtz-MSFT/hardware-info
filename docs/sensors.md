@@ -93,8 +93,13 @@ available for validation.
 ## Storage temperatures and NVMe health
 
 The window enumerates present disk interfaces with SetupAPI and opens each path read-only on its background sampling thread. Paths are used only for
-local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. Capacity comes from
-`IOCTL_DISK_GET_LENGTH_INFO`. The reader does not request device descriptors, model strings or persistent identifiers.
+local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. The model comes from Windows' descriptive
+device property and may be generic or unavailable. Capacity comes from `IOCTL_DISK_GET_LENGTH_INFO`.
+
+Connection type comes from the fixed header of a read-only `StorageDeviceProperty` query. The reader requests only the 36-byte descriptor header to
+read Windows' bus type; it does not parse trailing strings or persistent identifiers. USB and IEEE 1394 are classified as external, while ATAPI, ATA,
+SATA and NVMe are classified as internal. Other or unsupported bus types are shown as unknown rather than guessed. This describes the connection
+Windows reports and may not identify an enclosure's underlying drive technology.
 
 Windows storage property queries request `StorageDeviceTemperatureProperty` for drive sensors and `StorageAdapterTemperatureProperty` for controller
 sensors. Values are in Celsius and follow the selected temperature unit in the window. Multiple temperature sensors are supported; the first plausible

@@ -84,7 +84,7 @@ pub fn parse_fst(buf: &[u8]) -> Option<FanStatus> {
 #[cfg(windows)]
 pub use platform::AcpiFans;
 #[cfg(windows)]
-pub(crate) use platform::{device_paths, open_read_only};
+pub(crate) use platform::{device_paths, device_paths_with, open_read_only};
 
 #[cfg(windows)]
 #[allow(unsafe_code)]
@@ -94,7 +94,7 @@ mod platform {
 
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
         DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, SP_DEVICE_INTERFACE_DATA,
-        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
+        SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList,
         SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
     };
     use windows_sys::Win32::Foundation::{
@@ -234,6 +234,19 @@ mod platform {
     /// Returns present device paths and whether the list is complete. ACPI can
     /// use a partial list; the Surface reader requires a unique interface.
     pub(crate) fn device_paths(class: &GUID) -> (Vec<Vec<u16>>, bool) {
+        let (devices, complete) = device_paths_with(class, |_, _| ());
+        (
+            devices.into_iter().map(|(path, ())| path).collect(),
+            complete,
+        )
+    }
+
+    /// Returns present interface paths with caller-selected properties while
+    /// the device information set is still available.
+    pub(crate) fn device_paths_with<T>(
+        class: &GUID,
+        mut inspect: impl FnMut(isize, &SP_DEVINFO_DATA) -> T,
+    ) -> (Vec<(Vec<u16>, T)>, bool) {
         // SAFETY: the GUID outlives the call; null enumerator and parent window
         // select all devices.
         let set = unsafe {
@@ -248,7 +261,7 @@ mod platform {
             return (Vec::new(), false);
         }
 
-        let result = collect_device_paths(&mut |index| {
+        let result = collect_device_interfaces(&mut |index| {
             let mut data = SP_DEVICE_INTERFACE_DATA {
                 cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
                 ..Default::default()
@@ -260,7 +273,10 @@ mod platform {
                 // SAFETY: read the enumeration error immediately on the same thread.
                 return Err(unsafe { GetLastError() });
             }
-            Ok(interface_path(set, &data))
+            Ok(interface_path(set, &data).map(|(path, device)| {
+                let properties = inspect(set, &device);
+                (path, properties)
+            }))
         });
 
         // SAFETY: `set` is owned here and not used afterwards.
@@ -268,24 +284,28 @@ mod platform {
         result
     }
 
-    type NextInterface<'a> = dyn FnMut(u32) -> Result<Option<Vec<u16>>, u32> + 'a;
+    type NextInterfaceWithProperties<'a, T> =
+        dyn FnMut(u32) -> Result<Option<(Vec<u16>, T)>, u32> + 'a;
 
-    // An interface without a usable path leaves the list incomplete but
-    // does not prevent later interfaces from being read.
-    pub(super) fn collect_device_paths(next: &mut NextInterface<'_>) -> (Vec<Vec<u16>>, bool) {
-        let mut paths = Vec::new();
+    pub(super) fn collect_device_interfaces<T>(
+        next: &mut NextInterfaceWithProperties<'_, T>,
+    ) -> (Vec<(Vec<u16>, T)>, bool) {
+        let mut devices = Vec::new();
         let mut complete = true;
         for index in 0..=u32::MAX {
             match next(index) {
-                Ok(Some(path)) => paths.push(path),
+                Ok(Some(device)) => devices.push(device),
                 Ok(None) => complete = false,
-                Err(error) => return (paths, complete && error == ERROR_NO_MORE_ITEMS),
+                Err(error) => return (devices, complete && error == ERROR_NO_MORE_ITEMS),
             }
         }
-        (paths, false)
+        (devices, false)
     }
 
-    fn interface_path(set: isize, data: &SP_DEVICE_INTERFACE_DATA) -> Option<Vec<u16>> {
+    fn interface_path(
+        set: isize,
+        data: &SP_DEVICE_INTERFACE_DATA,
+    ) -> Option<(Vec<u16>, SP_DEVINFO_DATA)> {
         let mut required: u32 = 0;
         // SAFETY: a null buffer of size 0 only queries the required size.
         unsafe {
@@ -300,11 +320,15 @@ mod platform {
         let detail = buffer
             .as_mut_ptr()
             .cast::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+        // SAFETY: this plain output structure is zero-initialized before its
+        // required size is set and passed to SetupAPI.
+        let mut device: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
+        device.cbSize = size_of::<SP_DEVINFO_DATA>() as u32;
         // SAFETY: the buffer holds at least `required` bytes and is aligned.
         unsafe { (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 };
         // SAFETY: `detail` points to a buffer of `required` bytes.
         let ok = unsafe {
-            SetupDiGetDeviceInterfaceDetailW(set, data, detail, required, null_mut(), null_mut())
+            SetupDiGetDeviceInterfaceDetailW(set, data, detail, required, null_mut(), &mut device)
         };
         if ok == 0 {
             return None;
@@ -316,7 +340,7 @@ mod platform {
         let path_ptr = unsafe { std::ptr::addr_of!((*detail).DevicePath).cast::<u16>() };
         // SAFETY: as above; the string ends inside the allocation.
         let text = unsafe { crate::win::string_from_wide_ptr(path_ptr) };
-        Some(crate::win::wide(&text))
+        Some((crate::win::wide(&text), device))
     }
 }
 

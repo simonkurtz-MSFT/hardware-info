@@ -1,4 +1,4 @@
-//! Read-only storage temperatures and NVMe health readings for the window.
+//! Read-only storage details, temperatures and NVMe health readings for the window.
 //!
 //! The reader keeps only ordinal labels and supported measurements. Device
 //! paths are used for local access and discarded after each refresh.
@@ -23,6 +23,96 @@ pub enum StorageAvailability {
     Partial,
 }
 
+/// Storage connection reported by Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageBus {
+    Scsi,
+    Atapi,
+    Ata,
+    Ieee1394,
+    FibreChannel,
+    Usb,
+    Raid,
+    Iscsi,
+    Sas,
+    Sata,
+    Sd,
+    Mmc,
+    Virtual,
+    FileBackedVirtual,
+    Spaces,
+    Nvme,
+    Scm,
+    Ufs,
+}
+
+impl StorageBus {
+    fn from_raw(value: u32) -> Option<Self> {
+        Some(match value {
+            1 => Self::Scsi,
+            2 => Self::Atapi,
+            3 => Self::Ata,
+            4 => Self::Ieee1394,
+            6 => Self::FibreChannel,
+            7 => Self::Usb,
+            8 => Self::Raid,
+            9 => Self::Iscsi,
+            10 => Self::Sas,
+            11 => Self::Sata,
+            12 => Self::Sd,
+            13 => Self::Mmc,
+            14 => Self::Virtual,
+            15 => Self::FileBackedVirtual,
+            16 => Self::Spaces,
+            17 => Self::Nvme,
+            18 => Self::Scm,
+            19 => Self::Ufs,
+            _ => return None,
+        })
+    }
+
+    /// Friendly name for the Windows-reported transport.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Scsi => "SCSI",
+            Self::Atapi => "ATAPI",
+            Self::Ata => "ATA",
+            Self::Ieee1394 => "IEEE 1394",
+            Self::FibreChannel => "Fibre Channel",
+            Self::Usb => "USB",
+            Self::Raid => "RAID",
+            Self::Iscsi => "iSCSI",
+            Self::Sas => "SAS",
+            Self::Sata => "SATA",
+            Self::Sd => "SD",
+            Self::Mmc => "MMC",
+            Self::Virtual => "Virtual",
+            Self::FileBackedVirtual => "File-backed virtual",
+            Self::Spaces => "Storage Spaces",
+            Self::Nvme => "NVMe",
+            Self::Scm => "SCM",
+            Self::Ufs => "UFS",
+        }
+    }
+
+    fn location(self) -> StorageLocation {
+        match self {
+            Self::Usb | Self::Ieee1394 => StorageLocation::External,
+            Self::Atapi | Self::Ata | Self::Sata | Self::Nvme => StorageLocation::Internal,
+            _ => StorageLocation::Unknown,
+        }
+    }
+}
+
+/// Whether Windows' reported bus can distinguish an internal or external drive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StorageLocation {
+    Internal,
+    External,
+    #[default]
+    Unknown,
+}
+
 /// Measurements from one storage-device interface.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StorageSnapshot {
@@ -32,11 +122,17 @@ pub struct StorageSnapshot {
     pub availability: StorageAvailability,
 }
 
-/// Measurements associated with one ordinal disk label.
+/// Reported details and measurements associated with one ordinal disk label.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StorageDevice {
     /// A process-local label in enumeration order, never a hardware identifier.
     pub label: String,
+    /// Windows' descriptive device name, when available.
+    pub model: Option<String>,
+    /// Windows' reported storage transport, when available.
+    pub bus: Option<StorageBus>,
+    /// A conservative classification derived from the reported bus.
+    pub location: StorageLocation,
     /// Whether Windows opened the device read-only for this refresh.
     pub handle_opened: bool,
     /// Reported device capacity in bytes.
@@ -58,9 +154,10 @@ impl StorageDevice {
             || self.nvme_health.is_some()
     }
 
-    fn unavailable(label: String) -> Self {
+    fn unavailable(label: String, model: Option<String>) -> Self {
         Self {
             label,
+            model,
             ..Self::default()
         }
     }
@@ -88,17 +185,21 @@ pub struct NvmeHealth {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Query {
     Capacity,
+    Connection,
     DeviceTemperature,
     AdapterTemperature,
     NvmeHealth,
 }
 
-/// Builds one device record from only the four fixed, read-only query types.
+/// Builds one device record from only the fixed, read-only query types.
 fn device_from_queries(
     label: String,
     handle_opened: bool,
     query: &mut impl FnMut(Query) -> Result<Vec<u8>, u32>,
 ) -> StorageDevice {
+    let bus = query(Query::Connection)
+        .ok()
+        .and_then(|data| parse_storage_bus(&data));
     let capacity_bytes = query(Query::Capacity)
         .ok()
         .and_then(|data| data.get(..8)?.try_into().ok())
@@ -107,6 +208,9 @@ fn device_from_queries(
         .filter(|&value| value > 0);
     StorageDevice {
         label,
+        model: None,
+        bus,
+        location: bus.map(StorageBus::location).unwrap_or_default(),
         handle_opened,
         capacity_bytes,
         device_temperature_celsius: query(Query::DeviceTemperature)
@@ -122,15 +226,15 @@ fn device_from_queries(
 }
 
 fn collect_paths(
-    mut paths: Vec<Vec<u16>>,
+    mut interfaces: Vec<(Vec<u16>, Option<String>)>,
     enumeration_complete: bool,
     read_device: &mut dyn FnMut(&[u16], String) -> Option<StorageDevice>,
 ) -> StorageSnapshot {
     const MAX_DEVICES: usize = 64;
 
-    let mut complete = enumeration_complete && paths.len() <= MAX_DEVICES;
-    paths.truncate(MAX_DEVICES);
-    if paths.is_empty() {
+    let mut complete = enumeration_complete && interfaces.len() <= MAX_DEVICES;
+    interfaces.truncate(MAX_DEVICES);
+    if interfaces.is_empty() {
         return StorageSnapshot {
             devices: Vec::new(),
             availability: if complete {
@@ -141,14 +245,17 @@ fn collect_paths(
         };
     }
 
-    let mut devices = Vec::with_capacity(paths.len());
-    for (index, path) in paths.iter().enumerate() {
+    let mut devices = Vec::with_capacity(interfaces.len());
+    for (index, (path, model)) in interfaces.iter().enumerate() {
         let label = format!("Drive {}", index + 1);
         match read_device(path, label.clone()) {
-            Some(device) => devices.push(device),
+            Some(mut device) => {
+                device.model.clone_from(model);
+                devices.push(device);
+            }
             None => {
                 complete = false;
-                devices.push(StorageDevice::unavailable(label));
+                devices.push(StorageDevice::unavailable(label, model.clone()));
             }
         }
     }
@@ -160,6 +267,21 @@ fn collect_paths(
             StorageAvailability::Partial
         },
     }
+}
+
+fn parse_storage_bus(data: &[u8]) -> Option<StorageBus> {
+    const DESCRIPTOR_HEADER_SIZE: usize = 36;
+    const BUS_TYPE_OFFSET: usize = 28;
+
+    let version = usize::try_from(read_u32(data, 0)?).ok()?;
+    let size = usize::try_from(read_u32(data, 4)?).ok()?;
+    if version < DESCRIPTOR_HEADER_SIZE
+        || size < DESCRIPTOR_HEADER_SIZE
+        || data.len() < DESCRIPTOR_HEADER_SIZE
+    {
+        return None;
+    }
+    StorageBus::from_raw(read_u32(data, BUS_TYPE_OFFSET)?)
 }
 
 fn read_u16(data: &[u8], offset: usize) -> Option<u16> {
@@ -265,11 +387,16 @@ mod platform {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
 
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        SP_DEVINFO_DATA, SPDRP_DEVICEDESC, SetupDiGetDeviceRegistryPropertyW,
+    };
     use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::core::GUID;
 
     use super::{Query, StorageDevice, StorageSnapshot, collect_paths};
+    use crate::device::clean_text;
+    use crate::win::string_from_wide_buf;
 
     const GUID_DEVINTERFACE_DISK: GUID = GUID {
         data1: 0x53f5_6307,
@@ -279,6 +406,7 @@ mod platform {
     };
     const IOCTL_DISK_GET_LENGTH_INFO: u32 = 0x0007_405c;
     const IOCTL_STORAGE_QUERY_PROPERTY: u32 = 0x002d_1400;
+    const STORAGE_DEVICE_PROPERTY: u32 = 0;
     const STORAGE_ADAPTER_TEMPERATURE_PROPERTY: u32 = 51;
     const STORAGE_DEVICE_TEMPERATURE_PROPERTY: u32 = 52;
     const STORAGE_DEVICE_PROTOCOL_SPECIFIC_PROPERTY: u32 = 50;
@@ -288,6 +416,7 @@ mod platform {
     const PROTOCOL_SPECIFIC_SIZE: u32 = 40;
     const HEALTH_LOG_SIZE: u32 = 512;
     const PROPERTY_BUFFER_SIZE: usize = 4096;
+    const STORAGE_DESCRIPTOR_HEADER_SIZE: usize = 36;
     const ERROR_INVALID_DATA: u32 = 13;
     const ERROR_INVALID_PARAMETER: u32 = 87;
 
@@ -302,12 +431,33 @@ mod platform {
 
     /// Enumerates current disk interfaces and makes only the fixed read-only queries.
     pub fn read() -> StorageSnapshot {
-        let (paths, complete) = crate::fan::device_paths(&GUID_DEVINTERFACE_DISK);
-        collect_paths(paths, complete, &mut read_device)
+        let (interfaces, complete) =
+            crate::fan::device_paths_with(&GUID_DEVINTERFACE_DISK, &mut storage_model);
+        collect_paths(interfaces, complete, &mut read_device)
     }
 
     pub(super) fn read_device(path: &[u16], label: String) -> Option<StorageDevice> {
         read_device_with(path, label, crate::fan::open_read_only, query_device)
+    }
+
+    fn storage_model(set: isize, data: &SP_DEVINFO_DATA) -> Option<String> {
+        let mut buffer = [0u16; 256];
+        // SAFETY: the buffer is writable for the byte length passed, and the
+        // unused output parameters may be null.
+        let read = unsafe {
+            SetupDiGetDeviceRegistryPropertyW(
+                set,
+                data,
+                SPDRP_DEVICEDESC,
+                null_mut(),
+                buffer.as_mut_ptr().cast(),
+                std::mem::size_of_val(&buffer) as u32,
+                null_mut(),
+            )
+        };
+        (read != 0)
+            .then(|| string_from_wide_buf(&buffer))
+            .and_then(|value| clean_text(&value))
     }
 
     pub(super) fn read_device_with(
@@ -331,8 +481,9 @@ mod platform {
     fn query_input(kind: Query) -> Vec<u8> {
         match kind {
             Query::Capacity => Vec::new(),
-            Query::DeviceTemperature | Query::AdapterTemperature => {
+            Query::Connection | Query::DeviceTemperature | Query::AdapterTemperature => {
                 let property = match kind {
+                    Query::Connection => STORAGE_DEVICE_PROPERTY,
                     Query::DeviceTemperature => STORAGE_DEVICE_TEMPERATURE_PROPERTY,
                     Query::AdapterTemperature => STORAGE_ADAPTER_TEMPERATURE_PROPERTY,
                     _ => unreachable!(),
@@ -365,9 +516,10 @@ mod platform {
     fn query_code(kind: Query) -> u32 {
         match kind {
             Query::Capacity => IOCTL_DISK_GET_LENGTH_INFO,
-            Query::DeviceTemperature | Query::AdapterTemperature | Query::NvmeHealth => {
-                IOCTL_STORAGE_QUERY_PROPERTY
-            }
+            Query::Connection
+            | Query::DeviceTemperature
+            | Query::AdapterTemperature
+            | Query::NvmeHealth => IOCTL_STORAGE_QUERY_PROPERTY,
         }
     }
 
@@ -378,6 +530,7 @@ mod platform {
         let input = query_input(kind);
         let output_size = match kind {
             Query::Capacity => 8,
+            Query::Connection => STORAGE_DESCRIPTOR_HEADER_SIZE,
             Query::DeviceTemperature | Query::AdapterTemperature => PROPERTY_BUFFER_SIZE,
             Query::NvmeHealth => 8 + PROTOCOL_SPECIFIC_SIZE as usize + HEALTH_LOG_SIZE as usize,
         };

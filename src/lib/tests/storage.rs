@@ -45,10 +45,24 @@ fn nvme_response() -> Vec<u8> {
     data
 }
 
+fn storage_descriptor(bus: u32, total_size: u32) -> Vec<u8> {
+    let mut data = vec![0; 36];
+    write_u32(&mut data, 0, 36);
+    write_u32(&mut data, 4, total_size);
+    write_u32(&mut data, 28, bus);
+    data
+}
+
 // Positive tests
 #[test]
 fn storage_queries_use_the_fixed_read_only_request_shapes() {
     let queries = [
+        (
+            Query::Connection,
+            0x002d_1400,
+            vec![0, 0, 0, 0, 0, 0, 0, 0, 0],
+            36,
+        ),
         (Query::Capacity, 0x0007_405c, Vec::new(), 8),
         (
             Query::DeviceTemperature,
@@ -102,6 +116,34 @@ fn storage_queries_use_the_fixed_read_only_request_shapes() {
 
 // Positive tests
 #[test]
+fn storage_bus_types_report_supported_connections_and_conservative_locations() {
+    for (raw, expected_bus, expected_location) in [
+        (3, StorageBus::Ata, StorageLocation::Internal),
+        (7, StorageBus::Usb, StorageLocation::External),
+        (11, StorageBus::Sata, StorageLocation::Internal),
+        (17, StorageBus::Nvme, StorageLocation::Internal),
+        (4, StorageBus::Ieee1394, StorageLocation::External),
+        (9, StorageBus::Iscsi, StorageLocation::Unknown),
+    ] {
+        let bus = parse_storage_bus(&storage_descriptor(raw, 64)).unwrap();
+        assert_eq!(bus, expected_bus);
+        assert_eq!(bus.location(), expected_location);
+    }
+}
+
+// Negative tests
+#[test]
+fn malformed_or_unrecognized_storage_bus_descriptors_stay_unavailable() {
+    assert_eq!(parse_storage_bus(&[]), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(7, 35)), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(7, 36)[..28]), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(7, 36)[..32]), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(0, 36)), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(u32::MAX, 36)), None);
+}
+
+// Positive tests
+#[test]
 fn disk_open_and_queries_use_mocked_read_only_handles() {
     let path = [65, 0];
     let mut calls = Vec::new();
@@ -118,12 +160,14 @@ fn disk_open_and_queries_use_mocked_read_only_handles() {
         |handle, kind| {
             assert!(!handle.is_null());
             calls.push(match kind {
+                Query::Connection => "connection",
                 Query::Capacity => "capacity",
                 Query::DeviceTemperature => "device temperature",
                 Query::AdapterTemperature => "adapter temperature",
                 Query::NvmeHealth => "NVMe health",
             });
             match kind {
+                Query::Connection => Err(5),
                 Query::Capacity => Ok(8192i64.to_le_bytes().to_vec()),
                 Query::DeviceTemperature => Ok(temperature_response(&[45])),
                 Query::AdapterTemperature | Query::NvmeHealth => Err(5),
@@ -138,6 +182,7 @@ fn disk_open_and_queries_use_mocked_read_only_handles() {
     assert_eq!(
         calls,
         [
+            "connection",
             "capacity",
             "device temperature",
             "adapter temperature",
@@ -195,18 +240,21 @@ fn storage_readings_keep_valid_temperature_boundaries_and_all_query_results() {
         Some(-20)
     );
     let capacity = 1_000_000i64.to_le_bytes().to_vec();
+    let connection = storage_descriptor(7, 64);
     let device_temperature = temperature_response(&[42]);
     let adapter_temperature = temperature_response(&[55]);
     let nvme = nvme_response();
     let mut calls = Vec::new();
     let device = device_from_queries("Drive 1".into(), true, &mut |query| {
         calls.push(match query {
+            Query::Connection => "connection",
             Query::Capacity => "capacity",
             Query::DeviceTemperature => "device temperature",
             Query::AdapterTemperature => "adapter temperature",
             Query::NvmeHealth => "NVMe health",
         });
         match query {
+            Query::Connection => Ok(connection.clone()),
             Query::Capacity => Ok(capacity.clone()),
             Query::DeviceTemperature => Ok(device_temperature.clone()),
             Query::AdapterTemperature => Ok(adapter_temperature.clone()),
@@ -217,6 +265,7 @@ fn storage_readings_keep_valid_temperature_boundaries_and_all_query_results() {
     assert_eq!(
         calls,
         [
+            "connection",
             "capacity",
             "device temperature",
             "adapter temperature",
@@ -224,6 +273,8 @@ fn storage_readings_keep_valid_temperature_boundaries_and_all_query_results() {
         ]
     );
     assert_eq!(device.capacity_bytes, Some(1_000_000));
+    assert_eq!(device.bus, Some(StorageBus::Usb));
+    assert_eq!(device.location, StorageLocation::External);
     assert_eq!(device.device_temperature_celsius, Some(42));
     assert_eq!(device.controller_temperature_celsius, Some(55));
     assert_eq!(device.nvme_health, Some(parse_nvme_health(&nvme).unwrap()));
@@ -245,8 +296,11 @@ fn nvme_health_preserves_warning_flags_and_endurance_above_one_hundred() {
 
 #[test]
 fn storage_inventory_keeps_each_reading_with_its_ordinal_device() {
-    let paths = vec![vec![1, 0], vec![2, 0]];
-    let snapshot = collect_paths(paths, true, &mut |path, label| {
+    let interfaces = vec![
+        (vec![1, 0], Some("Portable USB drive".to_string())),
+        (vec![2, 0], Some("Disconnected USB drive".to_string())),
+    ];
+    let snapshot = collect_paths(interfaces, true, &mut |path, label| {
         (path[0] == 1).then(|| StorageDevice {
             label,
             handle_opened: true,
@@ -258,10 +312,59 @@ fn storage_inventory_keeps_each_reading_with_its_ordinal_device() {
 
     assert_eq!(snapshot.availability, StorageAvailability::Partial);
     assert_eq!(snapshot.devices[0].label, "Drive 1");
+    assert_eq!(
+        snapshot.devices[0].model.as_deref(),
+        Some("Portable USB drive")
+    );
     assert_eq!(snapshot.devices[0].device_temperature_celsius, Some(42));
     assert_eq!(snapshot.devices[1].label, "Drive 2");
+    assert_eq!(
+        snapshot.devices[1].model.as_deref(),
+        Some("Disconnected USB drive")
+    );
     assert!(!snapshot.devices[1].handle_opened);
     assert!(!snapshot.devices[1].has_readings());
+}
+
+// Positive tests
+#[test]
+fn storage_inventory_keeps_multiple_models_and_bus_classifications_separate() {
+    let interfaces = vec![
+        (vec![1, 0], Some("Internal NVMe drive".to_string())),
+        (vec![2, 0], Some("Portable USB drive".to_string())),
+    ];
+    let snapshot = collect_paths(interfaces, true, &mut |path, label| {
+        Some(StorageDevice {
+            label,
+            bus: Some(if path[0] == 1 {
+                StorageBus::Nvme
+            } else {
+                StorageBus::Usb
+            }),
+            location: if path[0] == 1 {
+                StorageLocation::Internal
+            } else {
+                StorageLocation::External
+            },
+            handle_opened: true,
+            capacity_bytes: Some(4096),
+            ..StorageDevice::default()
+        })
+    });
+
+    assert_eq!(snapshot.availability, StorageAvailability::Available);
+    assert_eq!(
+        snapshot.devices[0].model.as_deref(),
+        Some("Internal NVMe drive")
+    );
+    assert_eq!(snapshot.devices[0].bus, Some(StorageBus::Nvme));
+    assert_eq!(snapshot.devices[0].location, StorageLocation::Internal);
+    assert_eq!(
+        snapshot.devices[1].model.as_deref(),
+        Some("Portable USB drive")
+    );
+    assert_eq!(snapshot.devices[1].bus, Some(StorageBus::Usb));
+    assert_eq!(snapshot.devices[1].location, StorageLocation::External);
 }
 
 #[test]
@@ -278,14 +381,18 @@ fn storage_inventory_distinguishes_empty_from_unavailable() {
 
 #[test]
 fn complete_enumeration_reports_available_devices_in_order() {
-    let snapshot = collect_paths(vec![vec![1, 0], vec![2, 0]], true, &mut |path, label| {
-        Some(StorageDevice {
-            label,
-            handle_opened: true,
-            capacity_bytes: Some(u64::from(path[0]) * 4096),
-            ..StorageDevice::default()
-        })
-    });
+    let snapshot = collect_paths(
+        vec![(vec![1, 0], None), (vec![2, 0], None)],
+        true,
+        &mut |path, label| {
+            Some(StorageDevice {
+                label,
+                handle_opened: true,
+                capacity_bytes: Some(u64::from(path[0]) * 4096),
+                ..StorageDevice::default()
+            })
+        },
+    );
     assert_eq!(snapshot.availability, StorageAvailability::Available);
     assert_eq!(snapshot.devices[0].label, "Drive 1");
     assert_eq!(snapshot.devices[0].capacity_bytes, Some(4096));
@@ -295,7 +402,7 @@ fn complete_enumeration_reports_available_devices_in_order() {
 
 #[test]
 fn incomplete_enumeration_keeps_readable_devices_and_marks_the_snapshot_partial() {
-    let snapshot = collect_paths(vec![vec![1, 0]], false, &mut |_, label| {
+    let snapshot = collect_paths(vec![(vec![1, 0], None)], false, &mut |_, label| {
         Some(StorageDevice {
             label,
             handle_opened: true,
@@ -311,7 +418,7 @@ fn incomplete_enumeration_keeps_readable_devices_and_marks_the_snapshot_partial(
 
 #[test]
 fn storage_inventory_caps_device_work_and_marks_truncation_partial() {
-    let paths = vec![vec![0]; 65];
+    let paths = vec![(vec![0], None); 65];
     let snapshot = collect_paths(paths, true, &mut |_, label| {
         Some(StorageDevice {
             label,
@@ -426,6 +533,7 @@ fn invalid_capacity_queries_do_not_become_zero_readings_or_hide_other_results() 
     }
 
     let device = device_from_queries("Drive 1".into(), true, &mut |kind| match kind {
+        Query::Connection => Err(5),
         Query::Capacity => Err(5),
         Query::DeviceTemperature => Ok(temperature_response(&[i16::MIN, 44])),
         Query::AdapterTemperature | Query::NvmeHealth => Err(5),

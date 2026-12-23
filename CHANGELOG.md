@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Show Windows-reported storage model descriptions, connection types and conservative internal/external classifications, including attached external disks exposed as disk interfaces.
+
 ### Changed
 
 - Use scalable Windows Fluent copy and information icons for dashboard actions.
