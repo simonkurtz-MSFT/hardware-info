@@ -532,7 +532,7 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                 let visible_count = visible_rows(&rows, show_unavailable, None).count();
                 assert_eq!(
                     body.bottom - body.top,
-                    visible_count as i32 * s(26) + (count - 1).max(0) * s(8),
+                    visible_count as i32 * s(26) + (count - 1).max(0) * s(12),
                     "display count={count}, dpi={dpi}, show unavailable={show_unavailable}"
                 );
             }

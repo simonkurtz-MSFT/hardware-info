@@ -364,6 +364,7 @@ struct Resources {
     group: HFONT,
     body: HFONT,
     small: HFONT,
+    display_heading: HFONT,
     footer: HFONT,
     action_font: Option<HFONT>,
     background: HBRUSH,
@@ -385,6 +386,7 @@ impl Resources {
             group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
+            display_heading: font(dpi, 12, FW_SEMIBOLD),
             footer: font(dpi, 11, FW_NORMAL),
             action_font: gdi::action_font(dpi),
             background: brush(palette.background),
@@ -416,6 +418,7 @@ impl Drop for Resources {
             self.group,
             self.body,
             self.small,
+            self.display_heading,
             self.footer,
             self.background,
             self.card,
@@ -4775,7 +4778,12 @@ impl Dashboard<'_> {
             .clone()
             .enumerate()
             .map(|(index, row)| {
-                let wrapped = p.wrapped_height(font, &row.value, value_width);
+                let row_font = if card == Card::Displays && row.label.is_empty() && !row.missing {
+                    self.resources.display_heading
+                } else {
+                    font
+                };
+                let wrapped = p.wrapped_height(row_font, &row.value, value_width);
                 (
                     (wrapped + s(6)).max(s(26)),
                     s(row_top_gap(card, index, row)),
@@ -4803,6 +4811,16 @@ impl Dashboard<'_> {
                 ..label
             };
             top += height;
+            if card == Card::Displays && row.label.is_empty() && !row.missing {
+                p.text(
+                    self.resources.display_heading,
+                    self.palette.text,
+                    &row.value,
+                    &mut value,
+                    DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                continue;
+            }
             if card == Card::App && row.label == MEMORY_LABEL && !row.missing {
                 if self.label_alignment == LabelAlignment::Right {
                     p.text(

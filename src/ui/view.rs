@@ -35,7 +35,7 @@ pub(crate) fn visible_rows<'a>(
 /// counts visible rows: the inventory count and first heading have no gap.
 pub(crate) fn row_top_gap(card: Card, index: usize, row: &Row) -> i32 {
     if card == Card::Displays && index > 1 && row.label.is_empty() && !row.missing {
-        8
+        12
     } else {
         0
     }
