@@ -91,7 +91,8 @@ opens the Settings menu.
 
 **Settings > Release checks** offers Off, Release and Pre-release. Off is the default and disables
 startup and manual checks. Selecting Release or Pre-release enables checks for that channel on the
-next startup and makes the manual About check available. About stays open while checking. When a
+next startup and makes the manual About check available. The startup check begins when the window is
+shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
 About and in the footer. Select either link to open that release on GitHub; the browser makes its
 own request. Existing explicit opt-ins are carried forward as the corresponding channel.

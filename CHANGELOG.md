@@ -9,12 +9,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Add optional session-only tracking of temperature and fan-speed lows and highs, off by default.
-- Add separate Network and Bluetooth dashboard cards for local Ethernet, Wi-Fi and Bluetooth radio details, without collecting connection or peripheral data.
+
+## [1.2.0] - 2026-12-23
+
+### Added
+
+- Add local Ethernet, Wi-Fi and Bluetooth hardware inventory in separate dashboard cards, without collecting connection or peripheral data.
+- Add controls to copy visible dashboard values and independently collapse and restore dashboard sections.
+- Expand offline regression coverage for device enumeration, firmware decoding, unavailable readings, formatting and native query failures.
 
 ### Changed
 
+- Show the system-wide AC or battery power source; wattage remains unavailable.
+- Replace separate release-check toggles with one Off, Release or Pre-release selection, preserving prior explicit opt-ins.
 - Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.
 - Use the Bluetooth logo for its dashboard card and align card titles with the header controls.
+
+### Fixed
+
+- Keep the dashboard scrollbar between the full-width menu and footer, even when content fits.
+- Pause sensor polling and keep displayed readings fixed during interactive window resizing or moving.
+- Start the opted-in release check after startup completes a privilege handoff.
 
 ## [1.2.0-beta.1] - 2026-12-22
 
