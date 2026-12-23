@@ -717,7 +717,7 @@ fn hand_cursor_marks_section_controls_and_active_drags() {
 
 // Positive tests
 #[test]
-fn drag_grip_keeps_a_fixed_edge_offset_with_info_icon_to_its_left() {
+fn copy_button_sits_between_the_info_button_and_drag_handle() {
     let bounds = Area {
         left: 100,
         top: 200,
@@ -733,11 +733,13 @@ fn drag_grip_keeps_a_fixed_edge_offset_with_info_icon_to_its_left() {
 
     for dpi in [96, 144] {
         let handle = section_drag_handle(bounds, dpi);
-        let info = section_info_button(handle, header, dpi);
+        let copy = section_copy_button(handle, header, dpi);
+        let info = section_info_button(copy, header, dpi);
 
         assert_eq!(handle.right, bounds.right - scale(10, dpi));
-        assert!(info.right < handle.left);
-        assert_eq!(info.right, handle.left - scale(4, dpi));
+        assert_eq!(copy.right, handle.left - scale(4, dpi));
+        assert_eq!(copy.left, copy.right - scale(30, dpi));
+        assert_eq!(info.right, copy.left - scale(4, dpi));
     }
 }
 

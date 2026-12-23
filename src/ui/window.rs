@@ -4403,25 +4403,73 @@ fn section_drag_handle(bounds: Area, dpi: u32) -> Area {
     }
 }
 
-fn section_info_button(handle: Area, header: RECT, dpi: u32) -> Area {
+fn section_info_button(copy_button: Area, header: RECT, dpi: u32) -> Area {
     let s = |value| scale(value, dpi);
     Area {
-        left: handle.left - s(34),
+        left: copy_button.left - s(34),
         top: header.top,
-        right: handle.left - s(4),
+        right: copy_button.left - s(4),
         bottom: header.bottom,
     }
 }
 
 fn section_copy_button(handle: Area, header: RECT, dpi: u32) -> Area {
     let s = |value| scale(value, dpi);
-    let right = handle.left - s(40);
+    let right = handle.left - s(4);
     Area {
-        left: right - s(42),
+        left: right - s(30),
         top: header.top,
         right,
-        bottom: header.top + s(26),
+        bottom: header.bottom,
     }
+}
+
+fn copy_icon(painter: &Painter, button: Area, color: HBRUSH, dpi: u32) {
+    let s = |value| scale(value, dpi);
+    let left = button.left + (button.right - button.left - s(16)) / 2;
+    let top = button.top + (button.bottom - button.top - s(16)) / 2;
+    let thickness = s(2);
+    let outline = |left, top, right, bottom| {
+        painter.fill(
+            &RECT {
+                left,
+                top,
+                right,
+                bottom: top + thickness,
+            },
+            color,
+        );
+        painter.fill(
+            &RECT {
+                left,
+                top: bottom - thickness,
+                right,
+                bottom,
+            },
+            color,
+        );
+        painter.fill(
+            &RECT {
+                left,
+                top,
+                right: left + thickness,
+                bottom,
+            },
+            color,
+        );
+        painter.fill(
+            &RECT {
+                left: right - thickness,
+                top,
+                right,
+                bottom,
+            },
+            color,
+        );
+    };
+
+    outline(left + s(5), top, left + s(16), top + s(13));
+    outline(left, top + s(4), left + s(11), top + s(16));
 }
 
 impl Dashboard<'_> {
@@ -4458,13 +4506,14 @@ impl Dashboard<'_> {
             bottom: bounds.top + s(8) + header_height,
         };
         let copy_button = section_copy_button(handle, header, self.dpi);
+        let info_button = section_info_button(copy_button, header, self.dpi);
         let toggle = Area {
             left: bounds.left,
             top: header.top,
             right: if note.is_some() {
-                section_info_button(handle, header, self.dpi).left
+                info_button.left
             } else {
-                handle.left
+                copy_button.left
             },
             bottom: header.bottom,
         };
@@ -4512,7 +4561,11 @@ impl Dashboard<'_> {
             }
             let mut title = RECT {
                 left: header.left + s(48),
-                right: copy_button.left - s(4),
+                right: (if note.is_some() {
+                    info_button.left
+                } else {
+                    copy_button.left
+                }) - s(4),
                 ..header
             };
             p.text(
@@ -4531,32 +4584,28 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(copy_target) || self.hints.open == Some(copy_target) {
                 fill_rounded(p.dc, &rect(copy_button), r.track, s(8));
             }
-            p.text(
-                r.small,
-                colors.accent,
-                "Copy",
-                &mut rect(copy_button),
-                SINGLE_LINE | DT_CENTER,
-            );
+            copy_icon(p, copy_button, r.accent, self.dpi);
         }
         if let Some(text) = note {
-            let button = section_info_button(handle, header, self.dpi);
             let target = HintTarget::Information(card);
             self.hints.buttons.push(Hint {
                 target,
-                button,
+                button: info_button,
                 text,
             });
             if self.hints.focused == Some(target) || self.hints.open == Some(target) {
-                fill_rounded(p.dc, &rect(button), r.track, s(10));
+                fill_rounded(p.dc, &rect(info_button), r.track, s(10));
             }
-            if !r.icons.info(p.dc, button.left + s(3), button.top + s(3)) {
+            if !r
+                .icons
+                .info(p.dc, info_button.left + s(3), info_button.top + s(3))
+            {
                 // Keep the button visible even if Windows runs out of icon handles.
                 p.text(
                     r.group,
                     colors.accent,
                     "i",
-                    &mut rect(button),
+                    &mut rect(info_button),
                     SINGLE_LINE | DT_CENTER,
                 );
             }

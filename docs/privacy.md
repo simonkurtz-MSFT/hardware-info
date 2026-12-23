@@ -37,13 +37,13 @@ cookies or signed-in GitHub session.
 
 ## Local clipboard copy
 
-Each visible dashboard section has a Copy button. It writes that section's currently visible values as
-plain Unicode text to the Windows clipboard; collapsed sections copy only their heading. Values
-hidden by **Show unavailable values** are omitted, and explicitly shown unavailable placeholders are
-copied as displayed. The app does not read the clipboard, save the copied text, or send it anywhere.
-The text remains in the Windows clipboard until replaced or cleared. Pasting or otherwise sharing it
-is your choice; Windows clipboard history, synchronization, or other clipboard managers may apply
-their own configured behavior.
+Each visible dashboard section has a copy icon button immediately left of its drag handle. It writes
+that section's currently visible values as plain Unicode text to the Windows clipboard; collapsed
+sections copy only their heading. Values hidden by **Show unavailable values** are omitted, and
+explicitly shown unavailable placeholders are copied as displayed. The app does not read the
+clipboard, save the copied text, or send it anywhere. The text remains in the Windows clipboard until
+replaced or cleared. Pasting or otherwise sharing it is your choice; Windows clipboard history,
+synchronization, or other clipboard managers may apply their own configured behavior.
 
 ## Guarantees
 
