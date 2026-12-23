@@ -74,6 +74,93 @@ fn fixture_system() -> SystemInfo {
     }
 }
 
+// This opt-in benchmark uses only fixture data and the current process counters.
+#[cfg(windows)]
+#[test]
+#[ignore = "manual synthetic storage refresh measurement"]
+fn measure_synthetic_storage_refresh() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn measure(name: &str, iterations: u32, mut operation: impl FnMut()) {
+        for _ in 0..100 {
+            operation();
+        }
+        let (cpu_before, memory_before) =
+            crate::process::measurement_counters().expect("process counters unavailable");
+        let start = Instant::now();
+        for _ in 0..iterations {
+            operation();
+        }
+        let elapsed = start.elapsed();
+        let (cpu_after, memory_after) =
+            crate::process::measurement_counters().expect("process counters unavailable");
+        eprintln!(
+            "{name}: {iterations} iterations, wall {:.3} us/op, CPU {:.3} us/op, \
+             private working set before {} bytes, after {} bytes",
+            elapsed.as_secs_f64() * 1_000_000.0 / f64::from(iterations),
+            (cpu_after - cpu_before) as f64 / 10.0 / f64::from(iterations),
+            memory_before,
+            memory_after,
+        );
+    }
+
+    let info = fixture_system();
+    let live = Snapshot::default();
+    for count in [1, 4, 16] {
+        let storage = StorageSnapshot {
+            availability: StorageAvailability::Available,
+            devices: (0..count)
+                .map(|index| StorageDevice {
+                    label: format!("Drive {}", index + 1),
+                    model: Some("Synthetic NVMe drive".into()),
+                    bus: Some(StorageBus::Nvme),
+                    location: StorageLocation::Internal,
+                    handle_opened: true,
+                    capacity_bytes: Some(512 * 1024 * 1024 * 1024),
+                    device_temperature_celsius: Some(48),
+                    controller_temperature_celsius: Some(46),
+                    nvme_health: Some(NvmeHealth {
+                        critical_warning: 0,
+                        temperature_celsius: Some(46),
+                        available_spare_percent: Some(92),
+                        available_spare_threshold_percent: Some(10),
+                        percentage_used: 25,
+                        media_errors: Some(0),
+                        power_on_hours: Some(360),
+                    }),
+                })
+                .collect(),
+        };
+        let mut rows = fixture_rows(&info, &live, TemperatureUnit::Celsius);
+        measure(
+            &format!("{count} drives, snapshot clone"),
+            1_000_000,
+            || {
+                black_box(black_box(&storage).clone());
+            },
+        );
+        measure(&format!("{count} drives, storage rows"), 50_000, || {
+            rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+            black_box(&rows.storage);
+        });
+        measure(
+            &format!("{count} drives, live and storage rows"),
+            50_000,
+            || {
+                rows.update_live(&info, black_box(&live), TemperatureUnit::Celsius);
+                rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+                black_box(&rows.storage);
+            },
+        );
+        measure(&format!("{count} drives, initial rows"), 10_000, || {
+            let mut rows = fixture_rows(&info, &live, TemperatureUnit::Celsius);
+            rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+            black_box(rows);
+        });
+    }
+}
+
 // Positive tests
 #[test]
 fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {

@@ -348,6 +348,44 @@ For an optional local comparison of dashboard drawing with synthetic data, run `
 deliberately ignored timing test performs no sensor reads and measures layout and drawing calls on a memory DC, not complete window paints or startup. Compare repeated runs on the same machine; it is
 not a CI performance gate.
 
+### Synthetic storage refresh baseline
+
+Run the following on Windows in an initialized native MSVC environment. It uses synthetic storage
+data and queries only the test process's CPU time and private working set; it does not read sensors.
+
+```powershell
+cargo test --release --locked --bin hardware-info measure_synthetic_storage_refresh -- --ignored --nocapture --test-threads=1
+```
+
+The test warms each operation, then measures snapshot cloning, storage row formatting, live plus
+storage row formatting, and constructing initial dashboard rows followed by storage rows. It uses
+one, four and sixteen fully populated synthetic NVMe devices, a minimal synthetic system and an empty
+live snapshot. It reports elapsed time, process CPU time and private working set before and after each
+loop. It runs the operations sequentially in one process, not at the application's sampling cadence.
+
+On 2026-12-23, three release-profile runs on native Windows ARM64 with Rust 1.91.0 yielded these
+ranges, in microseconds per operation:
+
+| Synthetic drives | Clone wall / CPU          | Storage rows wall / CPU       | Live and storage rows wall / CPU | Initial rows wall / CPU       |
+| ---------------- | ------------------------- | ----------------------------- | -------------------------------- | ----------------------------- |
+| 1                | 0.076–0.085 / 0.047–0.078 | 1.878–2.354 / 1.562–2.188     | 2.400–2.632 / 1.562–2.500        | 3.203–4.233 / 1.562–3.125     |
+| 4                | 0.246–0.494 / 0.234–0.281 | 7.134–11.490 / 7.188–8.125    | 7.778–15.086 / 7.188–8.750       | 8.900–10.629 / 7.812–10.938   |
+| 16               | 0.971–1.305 / 0.828–1.047 | 31.325–42.722 / 25.938–34.375 | 30.079–51.409 / 27.188–41.875    | 30.203–44.374 / 28.125–40.625 |
+
+During the 50,000-iteration sixteen-drive storage-row loop, private working set increased by
+270,336–303,104 bytes between the before and after readings. This is neither allocation count nor
+allocated bytes: the allocator and operating system can retain or reclaim pages, and earlier phases
+affect later ones. CPU counters have coarse resolution, especially for short loops; scheduling,
+optimization, fixture size and machine load also affect the results. The initial-row loop is a
+construction proxy, not a measurement of process startup, Windows initialization, hardware reads
+or first paint. No physical hardware, idle CPU, actual application working set, peak memory or
+allocation counts were measured.
+
+This baseline does not justify added caching complexity on its own. No ownership or invalidation
+change was made, so cadence, pause handling, and invalidation on storage or unit changes are
+unchanged. Compare repeated measurements on the target machine before proposing an optimization;
+measure its startup and refresh behavior separately.
+
 ## Shared guidance reviewed
 
 The [best-practices collection](https://github.com/simonkurtz-MSFT/best-practices) was reviewed at full commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. Its
@@ -358,6 +396,11 @@ informs the automation test naming and discovery guidance.
 
 The collection's `docs/guides/style-and-coding.md` and `docs/guides/copilot-customization.md` at that same commit also inform the engineering priorities in `.github/copilot-instructions.md`. The local
 adaptation emphasizes privacy-safe measurement and the application's Windows and security boundaries; no reference text or assets were copied.
+
+For the storage refresh baseline, `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` at collection commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` inform `src/ui/tests/view.rs` and this guide. The local
+adaptation measures synthetic fixtures and current-process counters without copying reference assets.
 
 The collection's `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` also inform the handoff's pure diagnostics and boundary tests in `src/ui/handoff.rs`,
 `src/ui/tests/handoff.rs` and `src/ui/tests/settings_store.rs`. The tests use Rust's existing runner, deterministic platform fakes and an isolated registry key; live UAC and cross-integrity behavior
