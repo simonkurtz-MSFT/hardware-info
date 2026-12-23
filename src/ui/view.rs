@@ -7,7 +7,7 @@ use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::number_format::NumberFormat;
 use hardware_info::report::{
     PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, bluetooth_rows, cpu_rows,
-    gpu_rows, mainboard_rows, memory_rows, network_rows, npu_rows, system_rows,
+    gpu_rows, mainboard_rows, memory_rows, network_rows, npu_rows, optical_drive_rows, system_rows,
 };
 use hardware_info::storage::StorageSnapshot;
 
@@ -58,6 +58,7 @@ pub(crate) struct DashboardRows {
     pub(crate) power_visible: Vec<bool>,
     power_history: PowerHistory,
     pub(crate) storage: Vec<Row>,
+    pub(crate) optical_drives: Vec<Row>,
 }
 
 /// Visibility history contains only flags, never previous sensor values.
@@ -175,6 +176,7 @@ impl DashboardRows {
             power_visible: Vec::new(),
             power_history: PowerHistory::default(),
             storage,
+            optical_drives: optical_drive_rows(info),
         };
         rows.update_live(info, snapshot, unit);
         rows
@@ -479,6 +481,7 @@ impl Columns {
             | Card::Mainboard
             | Card::Power
             | Card::Storage
+            | Card::OpticalDrives
             | Card::Temperatures
             | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
@@ -531,6 +534,7 @@ pub enum SectionId {
     Fans,
     Temperatures,
     Storage,
+    OpticalDrives,
     Processor,
     Graphics,
     NeuralProcessing,
@@ -541,7 +545,7 @@ pub enum SectionId {
 }
 
 impl SectionId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::System,
         Self::Displays,
         Self::Mainboard,
@@ -549,6 +553,7 @@ impl SectionId {
         Self::Fans,
         Self::Temperatures,
         Self::Storage,
+        Self::OpticalDrives,
         Self::Processor,
         Self::Graphics,
         Self::NeuralProcessing,
@@ -569,6 +574,7 @@ impl SectionId {
             Self::Fans => Card::Fans,
             Self::Temperatures => Card::Temperatures,
             Self::Storage => Card::Storage,
+            Self::OpticalDrives => Card::OpticalDrives,
             Self::Processor => Card::Processor,
             Self::Graphics => Card::Graphics,
             Self::NeuralProcessing => Card::NeuralProcessing,
@@ -586,6 +592,7 @@ impl SectionId {
             Self::Fans => "fans",
             Self::Temperatures => "temperatures",
             Self::Storage => "storage",
+            Self::OpticalDrives => "optical-drives",
             Self::Processor => "processor",
             Self::Graphics => "graphics",
             Self::NeuralProcessing => "neural-processing",
@@ -610,7 +617,8 @@ impl SectionId {
             | Self::Power
             | Self::Fans
             | Self::Temperatures
-            | Self::Storage => LayoutColumn::Left,
+            | Self::Storage
+            | Self::OpticalDrives => LayoutColumn::Left,
             Self::Processor
             | Self::Graphics
             | Self::NeuralProcessing
@@ -652,6 +660,7 @@ impl Default for SectionLayout {
                 SectionId::Fans,
                 SectionId::Temperatures,
                 SectionId::Storage,
+                SectionId::OpticalDrives,
             ],
             right: vec![
                 SectionId::Processor,
@@ -986,6 +995,7 @@ pub enum Card {
     Displays,
     Power,
     Storage,
+    OpticalDrives,
     Temperatures,
     Fans,
     Processor,
@@ -1005,6 +1015,7 @@ impl Card {
             Self::Displays => SectionId::Displays,
             Self::Power => SectionId::Power,
             Self::Storage => SectionId::Storage,
+            Self::OpticalDrives => SectionId::OpticalDrives,
             Self::Temperatures => SectionId::Temperatures,
             Self::Fans => SectionId::Fans,
             Self::Processor => SectionId::Processor,
@@ -1024,6 +1035,7 @@ impl Card {
             Self::Displays => "Displays",
             Self::Power => "Power & Battery",
             Self::Storage => "Storage",
+            Self::OpticalDrives => "Optical Drives",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
             Self::Processor => hardware_info::report::CPU_HEADING,

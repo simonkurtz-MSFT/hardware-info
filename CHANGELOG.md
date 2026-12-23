@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Add local optical-drive hardware inventory for present CD, DVD and Blu-ray devices.
+
 ### Changed
 
 - Use scalable Windows Fluent copy and information icons for dashboard actions.
