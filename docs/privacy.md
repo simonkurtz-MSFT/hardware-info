@@ -12,9 +12,14 @@ device details or settings are passed to the browser.
 The browser makes its own request. The website can see the public IP address, request time and normal browser request metadata; the browser may also use its own cookies. The app cannot control the
 browser's subsequent behavior. This permission does not enable networking in the app, telemetry, release checks or any other URL. The CLI and shared library remain offline.
 
-The separate `ShellExecuteW` call in `src/ui/github_links.rs` uses only `open`, the fixed HTTPS destination and no arguments or working directory. Failure is shown in a dialog rather than silently
-ignored. The source guard permits this one file and pins its destination, arguments and command activation path. No crate, Windows feature or DLL allowlist changed; `shell32.dll` was already used by
-elevation and the tray. Deliberately activating the source-repository link opens the fixed `https://github.com/simonkurtz-MSFT/hardware-info` URL.
+About's Privacy section links to this policy. On deliberate activation, the separate `ShellExecuteW`
+call in `src/ui/github_links.rs` opens `docs/privacy.md` beside the running executable when that file
+exists. Otherwise it opens the fixed
+`https://github.com/simonkurtz-MSFT/hardware-info/blob/v<CARGO_PKG_VERSION>/docs/privacy.md` page
+for this build. The source-repository and author-website links also open only their fixed
+destinations. No arguments or working directory are supplied, and failures are shown in a dialog.
+The source guard pins the destinations, local path rule and explicit command activation. No crate,
+Windows feature or DLL allowlist changed; `shell32.dll` was already used by elevation and the tray.
 
 ## Approved release-check exception
 
@@ -52,8 +57,9 @@ The current build provides the following guarantees:
 - **The app does not transmit sensor data.** The opt-in release check sends only an anonymous fixed-host, fixed-path HTTPS request; it never sends readings, hardware details or the installed version.
   Telemetry, crash reporting, accounts and licensing remain disabled.
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
-  switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also explicitly hand the fixed author website to the default browser as described above. These are the only
-  program launches; no other document or URL may be opened.
+  switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also open
+  only the explicitly selected About destinations described above: the author website, source
+  repository, release page, or local/versioned privacy policy. No other document or URL may be opened.
 - **No app-owned sensor data at rest.** Readings, device details and history are never saved by the app; closing the window discards them. Optional low/high tracking is in-memory only and is cleared
   when disabled or when the window closes. Copy writes only the values you request to the Windows
   clipboard, where Windows or another clipboard manager may apply its configured history or synchronization behavior. The window saves only local preferences (see [What it writes](#what-it-writes)).
@@ -227,11 +233,13 @@ these preferences and reads and writes nothing.
 2. `Cargo.toml` enables a `windows-sys` feature for networking or cryptography.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading API. The handoff exceptions are confined to `src/ui/elevation.rs`: one `ShellExecuteExW` call with the `runas` verb,
    this program's own path and generated numeric settings arguments; and one `CreateProcessWithTokenW` call using the interactive shell token and this program's own path. Separate checks pin the child
-   image/token verification, query-only shell process access, bounded cleanup, and settings-store impersonation plus `RegOpenCurrentUser`. Another pinned `ShellExecuteW` call in
-   `src/ui/github_links.rs` may open only the fixed author website with `open`, no arguments and explicit command activation. The only other use of the Shell API allowed is the fixed list of names
+   image/token verification, query-only shell process access, bounded cleanup, and settings-store impersonation plus `RegOpenCurrentUser`. Pinned `ShellExecuteW` calls in
+   `src/ui/github_links.rs` may open only the fixed author website, source repository, validated release page, or local/versioned privacy policy with `open`, no arguments and explicit
+   command activation.
+   The only other use of the Shell API allowed is the fixed list of names
    `src/ui/tray.rs` imports (add, set the version of and delete one notification-area icon); a third test pins that list, the four `Shell_NotifyIconW` calls, the tooltip and the absence of balloon
    notifications, and a fourth confines `ChangeWindowMessageFilterEx` to one call for the taskbar-created message. Any other use of the Shell API, anywhere, fails.
-4. Either built executable imports any DLL outside a short allowlist of core Windows libraries (which includes `shell32.dll` for the elevation handoff, tray icon and explicit author-website handoff,
+4. Either built executable imports any DLL outside a short allowlist of core Windows libraries (which includes `shell32.dll` for the elevation handoff, tray icon and explicit About links,
    and `ole32.dll` for COM initialization before UAC). The owner-approved `dxcore.dll` import is used only by the window; `dxgi.dll` remains unused, and the CLI imports neither graphics DLL. Network
    libraries such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the source scan missed them.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or file-write API, or `settings_store.rs` changes its key, touches another registry hive or uses the file system.

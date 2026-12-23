@@ -104,8 +104,11 @@ startup and manual checks. Selecting Release or Pre-release enables checks for t
 next startup and makes the manual About check available. The startup check begins when the window is
 shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
-About and in the footer. Select either link to open that release on GitHub; the browser makes its
-own request. Existing explicit opt-ins are carried forward as the corresponding channel.
+About and in the footer. Release status and the GitHub request-metadata notice appear in About's
+Releases section. Select either version link to open that release on GitHub; the browser makes its
+own request. About's Privacy section links to the packaged `docs/privacy.md` beside the executable,
+or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
+opt-ins are carried forward as the corresponding channel.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.

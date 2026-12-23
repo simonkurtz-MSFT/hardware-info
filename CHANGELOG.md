@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Offer structured operating-system, architecture and hardware selections in the issue form.
+- Move release-check status into About's Releases section and link About's Privacy section to the
+  packaged privacy policy, with a version-specific GitHub fallback.
 - Use scalable Windows Fluent copy and information icons for dashboard actions.
 - Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
 
