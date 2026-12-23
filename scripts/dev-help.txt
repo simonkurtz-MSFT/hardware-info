@@ -3,7 +3,13 @@ Hardware Info Developer CLI (contributor tooling, not the sensor CLI)
 Usage: .\start.ps1 <command> [--target native|x64|arm64] [--offline] [-- <app arguments>]
        bash start.sh <command> [options]
 
-  help          Show this help without compiling, networking or modifying files
+Run either entrypoint without arguments in a terminal to open the menu.
+Press the displayed keys; [b] goes back, [h] shows help, and [q] quits.
+Without an interactive terminal, no arguments prints this help instead.
+
+  help          Show offline usage without compiling or modifying files
+  install-build-tools
+                Explicitly install native build prerequisites (WinGet, APT or DNF)
   setup         Prepare the pinned Rust toolchain, CLI and locked dependencies
   check         Inspect Rust, Cargo, components and the selected target
   restore       Fetch locked Cargo dependencies
@@ -19,11 +25,12 @@ Usage: .\start.ps1 <command> [--target native|x64|arm64] [--offline] [-- <app ar
   run           Launch the Windows GUI
   run-cli       Launch the Windows console tool
 
-Run setup once, then run on Windows or validate on either platform. Setup needs
-rustup, network access and a native linker; it does not install OS prerequisites.
+If needed, run install-build-tools before setup. It may request administrator
+approval. Setup needs rustup and a native linker; it does not install OS prerequisites.
+After setup, run the app on Windows or validate on either platform.
 It prepares only the native Rust target unless you request a Windows cross-target.
 Other commands use --locked and never install toolchains or update lockfiles.
-Cargo may fetch missing dependencies; --offline disables this for Cargo commands.
+Pass --offline to run supported Cargo commands using only locally cached packages.
 Only run and run-cli accept arguments after --. Cross-target tests and launches
 are rejected; Windows cross-builds need the matching MSVC tools and SDK.
 

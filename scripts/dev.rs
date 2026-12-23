@@ -280,9 +280,11 @@ fn execute<R: Runner>(
                     return Err(Failure::new(format!("Missing {component}; rerun setup.")));
                 }
             }
-            println!(
-                "Builds require a native linker; Windows additionally needs MSVC and the Windows SDK."
-            );
+            if windows {
+                println!(r"Need MSVC and the Windows SDK? Run .\start.ps1 install-build-tools.");
+            } else {
+                println!("Need a compiler and linker? Run bash start.sh install-build-tools.");
+            }
         }
         "restore" => {
             let mut args = words(&["fetch", "--locked"]);

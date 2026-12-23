@@ -2,6 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $dir = Join-Path ([IO.Path]::GetTempPath()) "hardware dev test $([guid]::NewGuid().ToString('N'))"
+$launcher = Join-Path $root 'start.ps1'
 $fixture = Join-Path $root 'target/developer-cli/dev-fixture.exe'
 $supervisorScript = Join-Path $root 'scripts/dev-process.ps1'
 $supervisor = $null
@@ -10,18 +11,65 @@ New-Item -ItemType Directory -Path $dir | Out-Null
 try {
     & rustup run 1.91.0 rustc --edition 2024 -D warnings (Join-Path $PSScriptRoot 'fixture.rs') -o $fixture
     if ($LASTEXITCODE -ne 0) { throw 'Fixture compilation failed.' }
-    Copy-Item -LiteralPath (Join-Path $root 'start.ps1') -Destination (Join-Path $dir 'start.ps1')
-    $inspection = & (Join-Path $dir 'start.ps1') check
+    Copy-Item -LiteralPath $launcher -Destination (Join-Path $dir 'start.ps1')
+    $fresh = Join-Path $dir 'start.ps1'
+    $scripts = New-Item -ItemType Directory -Path (Join-Path $dir 'scripts')
+    Copy-Item -LiteralPath (Join-Path $root 'scripts/install-build-tools.ps1'), (Join-Path $root 'scripts/build-tools.vsconfig') -Destination $scripts.FullName
+
+    # Positive and negative tests: only the fixture is eligible to act as an installer.
+    $savedPath = $env:PATH
+    $savedProgramFiles = ${env:ProgramFiles(x86)}
+    $savedConfig = $env:DEV_TEST_VSCONFIG
+    $savedReady = $env:DEV_TEST_VS_READY
+    try {
+        ${env:ProgramFiles(x86)} = Join-Path $dir 'Program Files (x86)'
+        $env:DEV_TEST_VSCONFIG = Join-Path $scripts.FullName 'build-tools.vsconfig'
+        $env:DEV_TEST_VS_READY = $null
+        $stub = Join-Path $dir 'winget.exe'
+        Copy-Item -LiteralPath $fixture -Destination $stub
+        $env:PATH = "$dir;$savedPath"
+        if ((Get-Command winget.exe -CommandType Application | Select-Object -First 1).Source -ne $stub) {
+            throw 'The package manager fixture must take precedence over the host tool.'
+        }
+        & $fresh install-build-tools --offline
+        if ($LASTEXITCODE -ne 2) { throw 'Invalid installer arguments must fail before invoking WinGet.' }
+        & $fresh install-build-tools
+        if ($LASTEXITCODE -ne 23) { throw 'WinGet must receive the exact build-tools recipe and its exit code must propagate.' }
+        $installer = New-Item -ItemType Directory -Path (Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer') -Force
+        Copy-Item -LiteralPath $fixture -Destination (Join-Path $installer.FullName 'vswhere.exe')
+        & $fresh install-build-tools
+        if ($LASTEXITCODE -ne 1) { throw 'An existing incomplete installation must be directed to Import configuration.' }
+        $env:DEV_TEST_VS_READY = '1'
+        $ready = & $fresh install-build-tools
+        if ($LASTEXITCODE -ne 0 -or ($ready -join "`n") -notmatch 'already installed') {
+            throw 'An existing complete installation must not run a package manager.'
+        }
+    } finally {
+        $env:PATH = $savedPath
+        ${env:ProgramFiles(x86)} = $savedProgramFiles
+        $env:DEV_TEST_VSCONFIG = $savedConfig
+        $env:DEV_TEST_VS_READY = $savedReady
+    }
+
+    $inspection = & $fresh check
     if ($LASTEXITCODE -ne 1 -or ($inspection -join "`n") -notmatch 'rustup:') {
         throw 'A fresh checkout must inspect PATH and explain setup.'
     }
     Push-Location $dir
     try {
-        $help = & (Join-Path $root 'start.ps1') help
+        $help = & $launcher help
         if ($LASTEXITCODE -ne 0 -or ($help -join "`n") -notmatch 'Developer CLI') {
             throw 'Help failed outside the checkout.'
         }
-        & (Join-Path $root 'start.ps1') invalid-command
+        $piped = & $launcher | ForEach-Object { $_ }
+        if ($LASTEXITCODE -ne 0 -or ($piped -join "`n") -cne ($help -join "`n")) {
+            throw 'The no-argument entrypoint must print help in a pipeline, not prompt.'
+        }
+        & $launcher > help.out
+        if ($LASTEXITCODE -ne 0 -or ((Get-Content -LiteralPath help.out) -join "`n") -cne ($help -join "`n")) {
+            throw 'The no-argument entrypoint must print help to a redirected file, not prompt.'
+        }
+        & $launcher invalid-command
         if ($LASTEXITCODE -ne 2) { throw 'Invalid commands must return exit code 2.' }
     } finally { Pop-Location }
     $payload = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress @{

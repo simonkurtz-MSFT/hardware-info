@@ -1,0 +1,19 @@
+page|key|target|label|platform
+home|l|local|Run locally|
+home|v|verify|Verify|
+home|s|toolchain|Setup|
+local|1|build|Build development targets|
+local|2|release|Build release targets|
+local|3|run|Launch the Hardware Info window|windows
+local|4|run-cli|Launch the Hardware Info console tool|windows
+verify|1|validate|Run full Rust validation|
+verify|2|test|Run tests|
+verify|3|lint|Run Clippy|
+verify|4|format-check|Check Rust formatting|
+verify|5|doc|Check Rust documentation|
+verify|6|format|Format Rust sources (rewrites files)|
+toolchain|1|setup|Set up Rust and restore dependencies|
+toolchain|2|check|Check local prerequisites|
+toolchain|3|restore|Restore locked packages|
+toolchain|4|packages|Check crates.io for newer packages|
+toolchain|5|install-build-tools|Install native build tools (system packages, may require admin)|

@@ -42,27 +42,37 @@ git clone https://github.com/simonkurtz-MSFT/hardware-info.git
 cd hardware-info
 ```
 
-**Windows:** Install [Rust with rustup](https://www.rust-lang.org/tools/install),
-PowerShell 7.3+, and the [MSVC build tools and Windows SDK](docs/development.md#development-prerequisites)
-for your architecture. Then prepare the checkout and open the dashboard:
+**Windows:** In PowerShell 7.3+, run this if you don't already have MSVC and the Windows SDK:
+
+```powershell
+.\start.ps1 install-build-tools
+```
+
+Then install [Rust with rustup](https://www.rust-lang.org/tools/install), reopen
+PowerShell, and prepare the checkout and open the dashboard:
 
 ```powershell
 .\start.ps1 setup
 .\start.ps1 run
 ```
 
-**Linux:** Install rustup, Bash, a native C linker, and `setsid` (util-linux).
-Then prepare the checkout and run the portable library checks. The Windows app
-does not run on Linux.
+**Linux:** Install rustup and Bash. On APT- or DNF-based systems, the first command
+below installs the native C toolchain and `setsid` (util-linux) if needed. Then
+prepare the checkout and run the portable library checks:
 
 ```bash
+bash start.sh install-build-tools
 bash start.sh setup
 bash start.sh validate
 ```
 
+For an existing Visual Studio installation or a different Linux package manager,
+see [Build tools](docs/developer-cli.md#build-tools). The Windows app does not run on Linux.
+
 `setup` prepares the pinned native Rust toolchain and fetches locked dependencies.
-No Node.js is needed for the Developer CLI or normal Rust work. Use
-`.\start.ps1 help` or `bash start.sh help` for more commands, including `validate` on Windows.
+No Node.js is needed for the Developer CLI or normal Rust work. Run `.\start.ps1`
+or `bash start.sh` without arguments in a terminal to open the interactive menu,
+or pass `help` for the full list of scriptable commands.
 
 ## Project documentation
 

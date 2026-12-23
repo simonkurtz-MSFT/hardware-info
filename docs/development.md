@@ -9,6 +9,9 @@ Use Windows 11 on x64 or ARM64 to build and run the app. Install [Rust with rust
 The Developer CLI uses PowerShell 7.3+ on Windows, or Bash and `setsid` (util-linux) with a native linker for Linux library work.
 Install Node.js/npm only for the separate automation and Markdown checks. CI uses Node.js 26.
 
+If the native toolchain is missing, use [`install-build-tools`](developer-cli.md#build-tools). This separate command can install Build Tools and the Windows SDK via WinGet, or native Linux packages
+via APT or DNF. It is not called by `setup` or `validate`.
+
 Install Visual Studio or [Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) with the C++ build tools and a Windows SDK. In Visual Studio
 Installer, choose **Modify** and select **Desktop development with C++** (or the C++ build tools workload for Build Tools). Under **Individual components**, select:
 

@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Add a contributor-only Developer CLI with PowerShell and Bash entrypoints, one-step native Rust setup and dependency restore, package checks, builds, lint and tests.
   Keep the tooling out of Windows distributables; Linux supports portable-library development only.
+- Open a grouped, keyboard-driven Developer CLI menu from either entrypoint when run without arguments in a terminal. Rust workflow commands remain noninteractive.
+- Add an explicit Developer CLI command to install MSVC and the Windows SDK or the native Linux build tools before Rust setup.
+- Simplify Dev CLI setup and restore prompts by removing redundant setup caveats.
 - Add an opt-in synthetic storage refresh measurement and document the baseline and its limitations.
 
 ### Changed
