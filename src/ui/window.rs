@@ -125,6 +125,7 @@ const COPY_FEEDBACK_DURATION_MS: u32 = 2500;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
 const WINDOW_TITLE: &str = "Hardware Info";
+const WINDOW_CAPTION_TITLE: &str = "  Hardware Info";
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
@@ -730,7 +731,7 @@ pub fn run() -> i32 {
         release_last_checked: None,
     });
     let class_name = wide(WINDOW_CLASS);
-    let title = wide(WINDOW_TITLE);
+    let title = wide(WINDOW_CAPTION_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
     if !register_dashboard(&class_name, instance) || !menu_window::register() {

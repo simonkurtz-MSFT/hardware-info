@@ -744,8 +744,11 @@ fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
     let text = read(&manifest_dir().join("src").join("ui").join("window.rs"));
     assert!(text.contains("const WINDOW_CLASS: &str = \"HardwareInfoWindow\";"));
     assert!(text.contains("const WINDOW_TITLE: &str = \"Hardware Info\";"));
+    assert!(text.contains("const WINDOW_CAPTION_TITLE: &str = \"  Hardware Info\";"));
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(compact.contains("letclass=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);"));
+    assert!(
+        compact.contains("letclass_name=wide(WINDOW_CLASS);lettitle=wide(WINDOW_CAPTION_TITLE);")
+    );
     assert!(
         compact
             .contains("hwnd=unsafe{FindWindowExW(null_mut(),hwnd,class.as_ptr(),title.as_ptr())}")

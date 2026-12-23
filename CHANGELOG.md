@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Add optional session-only tracking of temperature and fan-speed lows and highs, off by default.
 
+### Fixed
+
+- Add left margin between the Hardware Info window title and its icon.
+
 ## [1.2.0] - 2026-12-23
 
 ### Added
