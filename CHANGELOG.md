@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Use scalable Windows Fluent copy and information icons for dashboard actions.
+
+### Fixed
+
+- Restore privilege handoff and tray recovery when the window caption includes its title margin.
+- Use nonbreaking spaces for the title margin so the caption retains the gap beside the icon.
+
 ## [1.3.0-beta.1] - 2026-12-23
 
 ### Added
