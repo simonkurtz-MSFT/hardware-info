@@ -634,6 +634,33 @@ fn label_colons_are_used_only_for_labeled_rows() {
     assert!(!labeled_row(""));
 }
 
+// Positive tests
+#[test]
+fn section_clipboard_text_formats_only_rows_visible_in_the_dashboard() {
+    let rows = [
+        Row::found("Current clock", "2,400 MHz"),
+        Row::missing("Unavailable field", "n/a"),
+        Row::found("", "Second adapter"),
+    ];
+
+    assert_eq!(
+        section_clipboard_text("Processor", &rows, false, None),
+        "Processor\r\nCurrent clock: 2,400 MHz\r\nSecond adapter"
+    );
+    assert_eq!(
+        section_clipboard_text("Processor", &rows, false, Some(&[false, true, false])),
+        "Processor\r\nCurrent clock: 2,400 MHz\r\nUnavailable field: n/a\r\nSecond adapter"
+    );
+}
+
+// Negative tests
+#[test]
+fn section_clipboard_text_omits_unavailable_rows_when_the_dashboard_hides_them() {
+    let rows = [Row::missing("Fan", "n/a")];
+
+    assert_eq!(section_clipboard_text("Fans", &rows, false, None), "Fans");
+}
+
 fn hints() -> Hints {
     let button = Area {
         left: 20,
@@ -644,12 +671,12 @@ fn hints() -> Hints {
     Hints {
         buttons: vec![
             Hint {
-                card: Card::Fans,
+                target: HintTarget::Information(Card::Fans),
                 button,
                 text: "RPM",
             },
             Hint {
-                card: Card::App,
+                target: HintTarget::Information(Card::App),
                 button: Area {
                     top: 150,
                     bottom: 180,
@@ -666,7 +693,7 @@ fn hints() -> Hints {
 fn hover_opens_and_switches_notes_without_repainting_on_every_move() {
     let mut hints = hints();
     assert!(hints.hover(Some((20, 50))));
-    assert_eq!(hints.open, Some(Card::Fans));
+    assert_eq!(hints.open, Some(HintTarget::Information(Card::Fans)));
     hints.popup = Some(Area {
         left: 10,
         top: 80,
@@ -675,9 +702,9 @@ fn hover_opens_and_switches_notes_without_repainting_on_every_move() {
     });
     assert!(!hints.hover(Some((30, 79))));
     assert!(!hints.hover(Some((30, 80))));
-    assert_eq!(hints.open, Some(Card::Fans));
+    assert_eq!(hints.open, Some(HintTarget::Information(Card::Fans)));
     assert!(hints.hover(Some((30, 160))));
-    assert_eq!(hints.open, Some(Card::App));
+    assert_eq!(hints.open, Some(HintTarget::Information(Card::App)));
     assert!(hints.hover(Some((50, 160))));
     assert_eq!(hints.open, None);
     assert!(hints.hover(Some((30, 160))));
@@ -698,8 +725,32 @@ fn escape_stays_dismissed_until_reentry_and_pointer_exit_respects_keyboard_focus
     assert_eq!(hints.tab(false), Some(hints.buttons[0].button));
     hints.open = hints.focused;
     assert!(!hints.hover(None));
-    assert_eq!(hints.open, Some(Card::Fans));
-    assert_eq!(hints.focused, Some(Card::Fans));
+    assert_eq!(hints.open, Some(HintTarget::Information(Card::Fans)));
+    assert_eq!(hints.focused, Some(HintTarget::Information(Card::Fans)));
+}
+
+// Positive tests
+#[test]
+fn copy_button_has_a_keyboard_focus_target_and_hover_hint() {
+    let button = Area {
+        left: 80,
+        top: 50,
+        right: 122,
+        bottom: 76,
+    };
+    let mut hints = Hints {
+        buttons: vec![Hint {
+            target: HintTarget::Copy(SectionId::Processor),
+            button,
+            text: "Copy visible processor values.",
+        }],
+        ..Hints::default()
+    };
+
+    assert!(hints.hover(Some((90, 60))));
+    assert_eq!(hints.open, Some(HintTarget::Copy(SectionId::Processor)));
+    assert_eq!(hints.tab(false), Some(button));
+    assert_eq!(hints.focused, Some(HintTarget::Copy(SectionId::Processor)));
 }
 
 #[test]

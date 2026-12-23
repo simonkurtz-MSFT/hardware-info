@@ -109,6 +109,48 @@ fn windows_sys_features_exclude_network_apis() {
 }
 
 #[test]
+fn clipboard_writes_are_confined_to_the_window_and_never_read_clipboard_data() {
+    let manifest = read(&manifest_dir().join("Cargo.toml"));
+    assert!(manifest.contains("\"Win32_System_DataExchange\""));
+    assert!(manifest.contains("\"Win32_System_Memory\""));
+
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let window = manifest_dir().join("src").join("ui").join("window.rs");
+    let apis = [
+        "OpenClipboard(",
+        "EmptyClipboard(",
+        "SetClipboardData(",
+        "CloseClipboard(",
+        "GlobalAlloc(",
+        "GlobalLock(",
+        "GlobalUnlock(",
+        "GlobalFree(",
+    ];
+    for file in files {
+        let code = code_only(&read(&file));
+        for api in apis {
+            assert!(
+                !code.contains(api) || file == window,
+                "clipboard API `{api}` must remain confined to the window: {}",
+                file.display()
+            );
+        }
+        assert!(
+            !code.contains("GetClipboardData("),
+            "the app must not read clipboard contents: {}",
+            file.display()
+        );
+    }
+
+    let code = code_only(&read(&window));
+    for api in apis {
+        assert!(code.contains(api), "clipboard writer is missing `{api}`");
+    }
+    assert!(code.contains("CF_UNICODETEXT_FORMAT: u32 = 13"));
+}
+
+#[test]
 fn display_configuration_feature_and_apis_are_confined_to_the_window() {
     let manifest = read(&manifest_dir().join("Cargo.toml"));
     assert!(manifest.contains("\"Win32_Devices_Display\""));
