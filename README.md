@@ -47,6 +47,7 @@ The default launch asks for Administrator access and can continue as a standard 
 - [Sensors and limitations](docs/sensors.md) - supported readings and honest unavailable states.
 - [Privacy](docs/privacy.md) - local-only behavior and permitted release checks and browser links.
 - [Development layout and tests](docs/development.md) - architecture, test conventions and validation commands.
+- [Contributing](CONTRIBUTING.md) - discuss changes in an issue before submitting a pull request.
 - [Releases](docs/releases.md) - preparation, tagging and publication.
 - [Changelog](CHANGELOG.md) - notable behavior and policy changes.
 

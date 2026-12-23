@@ -1,13 +1,18 @@
-name: Issue
-description: Report a bug, suggest an improvement, or ask a question.
+name: Bug report or other issue
+description: Report a bug, ask a question, or raise another issue.
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Do not include serial numbers, device identifiers, computer or user names, credentials, or other sensitive information.
+        Review screenshots and diagnostic output before posting.
+
   - type: dropdown
     id: type
     attributes:
       label: Issue type
       options:
         - Bug report
-        - Feature request
         - Question
         - Other
     validations:
@@ -17,7 +22,7 @@ body:
     id: summary
     attributes:
       label: Summary
-      description: Describe the issue or request.
+      description: Describe the issue or question.
       placeholder: What would you like to report or ask?
     validations:
       required: true
@@ -42,10 +47,64 @@ body:
     validations:
       required: false
 
+  - type: dropdown
+    id: hardware_type
+    attributes:
+      label: Hardware type
+      description: For a hardware-related bug, select the most relevant category.
+      options:
+        - CPU
+        - GPU
+        - NPU
+        - Memory
+        - Mainboard
+        - Battery
+        - Storage
+        - Display
+        - Network adapter
+        - Bluetooth
+        - Optical drive
+        - Temperature or fan
+        - Other
+        - Unknown
+    validations:
+      required: false
+
+  - type: dropdown
+    id: operating_system
+    attributes:
+      label: Operating system
+      options:
+        - Windows 11
+        - Other
+        - Unknown
+    validations:
+      required: false
+
+  - type: dropdown
+    id: architecture
+    attributes:
+      label: Platform architecture
+      options:
+        - x64
+        - ARM64
+        - Other
+        - Unknown
+    validations:
+      required: false
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Hardware Info version
+      description: Include the version shown in About, if known.
+    validations:
+      required: false
+
   - type: textarea
     id: environment
     attributes:
-      label: Environment
-      description: Include relevant operating system, hardware, or version details.
+      label: Additional environment details
+      description: Include relevant, non-identifying details not covered above.
     validations:
       required: false

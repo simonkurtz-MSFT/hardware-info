@@ -8,11 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Add contribution guidance and a dedicated feature request form.
 - Show Windows-reported storage model descriptions, connection types and conservative internal/external classifications, including attached external disks exposed as disk interfaces.
 - Add local optical-drive hardware inventory for present CD, DVD and Blu-ray devices.
 
 ### Changed
 
+- Offer structured operating-system, architecture and hardware selections in the issue form.
 - Use scalable Windows Fluent copy and information icons for dashboard actions.
 - Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
 
