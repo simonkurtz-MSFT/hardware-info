@@ -6,25 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-23
+
 ### Added
 
+- Add optional session-only tracking of temperature and fan-speed lows and highs, off by default.
 - Add a contributor-only Developer CLI with PowerShell and Bash entrypoints, one-step native Rust setup and dependency restore, package checks, builds, lint and tests.
   Keep the tooling out of Windows distributables; Linux supports portable-library development only.
 - Open a grouped, keyboard-driven Developer CLI menu from either entrypoint when run without arguments in a terminal. Rust workflow commands remain noninteractive.
 - Add an explicit Developer CLI command to install MSVC and the Windows SDK or the native Linux build tools before Rust setup.
 - Simplify Dev CLI setup and restore prompts by removing redundant setup caveats.
 - Add an opt-in synthetic storage refresh measurement and document the baseline and its limitations.
+- Add contribution guidance and a dedicated feature request form.
+- Show Windows-reported storage model descriptions, connection types and conservative internal/external classifications, including attached external disks exposed as disk interfaces.
+- Add local optical-drive hardware inventory for present CD, DVD and Blu-ray devices.
+- Add local Ethernet, Wi-Fi and Bluetooth hardware inventory in separate dashboard cards, without collecting connection or peripheral data.
+- Add controls to copy visible dashboard values and independently collapse and restore dashboard sections.
+- Expand offline regression coverage for device enumeration, firmware decoding, unavailable readings, formatting and native query failures.
 
 ### Changed
 
+- Offer structured operating-system, architecture and hardware selections in the issue form.
+- Move release-check status into About's Releases section and link About's Privacy section to the
+  packaged privacy policy, with a version-specific GitHub fallback.
+- Use scalable Windows Fluent copy and information icons for dashboard actions.
+- Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
 - Bundle a plain-text privacy policy at the ZIP root instead of a documentation folder, and open it from About.
 - Simplify the privacy policy and show only its link in About.
 - Separate dashboard worker polling and its mailbox from the native window host without changing sampling behavior.
 - Add a refactoring evaluation agent and require repository-wide Markdownlint checks for Markdown changes.
 - Make battery report fields explicit while preserving CLI rows and session-only dashboard visibility.
+- Show the system-wide AC or battery power source; wattage remains unavailable.
+- Replace separate release-check toggles with one Off, Release or Pre-release selection, preserving prior explicit opt-ins.
+- Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.
 
 ### Fixed
 
+- Restore privilege handoff and tray recovery by using the same caption for creation and discovery.
+- Keep the dashboard scrollbar between the full-width menu and footer, even when content fits.
+- Pause sensor polling and keep displayed readings fixed during interactive window resizing or moving.
+- Start the opted-in release check after startup completes a privilege handoff.
 - Make the Windows Developer CLI launcher test return success after verifying expected failures and completing cleanup.
 - End dashboard state borrows before capture release, clipboard access, or tray-icon removal can re-enter window handling.
 - Restrict Windows network-inventory helpers to Windows and test builds, allowing portable-library lint to run on Linux.
