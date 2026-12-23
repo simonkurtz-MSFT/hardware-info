@@ -161,6 +161,29 @@ fn json_static(value: Option<&'static str>) -> String {
     value.map_or_else(|| "null".to_string(), json_string)
 }
 
+fn json_adapter_inventory(inventory: &hardware_info::model::AdapterInventory) -> String {
+    let adapters = inventory
+        .adapters
+        .iter()
+        .map(|adapter| {
+            format!(
+                "{{\"kind\":{},\"name\":{},\"description\":{},\"manufacturer\":{},\"bus\":{}}}",
+                json_string(adapter.kind.key()),
+                json_string(&adapter.name),
+                json_option(&adapter.description),
+                json_option(&adapter.manufacturer),
+                json_option(&adapter.bus),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{{\"availability\":{},\"adapters\":[{}]}}",
+        json_string(inventory.availability.key()),
+        adapters
+    )
+}
+
 /// The processor object: identification, speeds, layout and instruction sets.
 fn json_processor(info: &SystemInfo, snapshot: &Snapshot) -> String {
     let processor = &info.hardware.processor;
@@ -320,7 +343,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"powerSource\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"networkHardware\":{{\"network\":{},\"bluetooth\":{}}},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"powerSource\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -334,6 +357,8 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         json_list(&info.npus),
         json_accelerators(&info.gpu_details),
         json_accelerators(&info.npu_details),
+        json_adapter_inventory(&info.network_hardware.network),
+        json_adapter_inventory(&info.network_hardware.bluetooth),
         json_processor(info, snapshot),
         json_memory(info, snapshot),
         json_mainboard(info),

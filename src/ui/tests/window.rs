@@ -76,6 +76,7 @@ fn dashboard() -> App {
         npus: Vec::new(),
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
+        network_hardware: hardware_info::model::NetworkHardware::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Default::default(),

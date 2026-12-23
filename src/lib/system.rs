@@ -76,6 +76,7 @@ mod platform {
             logical_processors: logical_processors(),
             gpu_details,
             npu_details,
+            network_hardware: crate::network::detect(),
             gpus,
             npus,
             build_arch: Arch::current_build(),

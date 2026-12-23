@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Show local Ethernet, Wi-Fi and Bluetooth radio hardware details without collecting connection or peripheral data.
+
 ### Changed
 
 - Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.

@@ -33,6 +33,10 @@ everything fits, so cards do not shift sideways when new readings require scroll
 The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties are hidden unless unavailable values are enabled.
 The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
 
+The System card and terminal report list present Ethernet, Wi-Fi and Bluetooth radio hardware by adapter name,
+manufacturer and bus type when Windows provides them. This is hardware inventory only; connection status,
+network names and addresses, and paired or nearby Bluetooth devices are not collected.
+
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
 minimize behavior. **Settings > Label alignment** chooses left-aligned or right-aligned labels for
 label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and

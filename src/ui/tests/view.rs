@@ -25,6 +25,7 @@ fn fixture_system() -> SystemInfo {
         npus: Vec::new(),
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
+        network_hardware: hardware_info::model::NetworkHardware::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Default::default(),
@@ -51,6 +52,42 @@ fn dashboard_visibility_preserves_available_zeroes_and_restores_missing_rows() {
     assert!(reading_visible(true, false));
     assert!(reading_visible(false, true));
     assert!(!reading_visible(false, false));
+}
+
+#[test]
+fn dashboard_system_rows_show_adapter_hardware_without_connection_details() {
+    let mut info = fixture_system();
+    info.network_hardware.network = hardware_info::model::AdapterInventory {
+        adapters: vec![hardware_info::model::HardwareAdapter {
+            kind: hardware_info::model::AdapterKind::Wifi,
+            name: "Fixture Wi-Fi".into(),
+            description: None,
+            manufacturer: Some("Fixture maker".into()),
+            bus: Some("PCI".into()),
+        }],
+        availability: hardware_info::model::InventoryAvailability::Available,
+    };
+    let rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    assert!(
+        rows.system
+            .iter()
+            .any(|row| row.label == "Wi-Fi" && row.value == "Fixture Wi-Fi")
+    );
+    assert!(
+        rows.system
+            .iter()
+            .any(|row| row.label == "Manufacturer" && row.value == "Fixture maker")
+    );
+    assert!(
+        rows.system
+            .iter()
+            .any(|row| row.label == "Bus" && row.value == "PCI")
+    );
+    assert!(
+        rows.system
+            .iter()
+            .all(|row| !row.value.contains("connected"))
+    );
 }
 
 // Negative tests

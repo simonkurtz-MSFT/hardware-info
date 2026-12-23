@@ -2,7 +2,8 @@
 //! cannot disagree about what a snapshot means. Pure functions: no I/O.
 
 use crate::model::{
-    BatteryAvailability, BatteryPowerState, Group, MemoryUse, Snapshot, SystemInfo,
+    AdapterInventory, AdapterKind, BatteryAvailability, BatteryPowerState, Group,
+    InventoryAvailability, MemoryUse, Snapshot, SystemInfo,
 };
 use crate::number_format::NumberFormat;
 use crate::smbios::MemoryModule;
@@ -96,8 +97,71 @@ pub fn system_rows(info: &SystemInfo, numbers: &NumberFormat) -> Vec<Row> {
     ));
     rows.extend(component_rows("GPU", &info.gpus));
     rows.extend(component_rows("NPU", &info.npus));
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.network,
+        &[
+            AdapterKind::Ethernet,
+            AdapterKind::Wifi,
+            AdapterKind::OtherNetwork,
+        ],
+    );
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.bluetooth,
+        &[AdapterKind::Bluetooth],
+    );
     rows.push(Row::found("Architecture", architecture_text(info)));
     rows
+}
+
+fn append_adapter_rows(rows: &mut Vec<Row>, inventory: &AdapterInventory, kinds: &[AdapterKind]) {
+    for kind in kinds {
+        let label = match kind {
+            AdapterKind::Ethernet => "Ethernet",
+            AdapterKind::Wifi => "Wi-Fi",
+            AdapterKind::OtherNetwork => "Network adapter",
+            AdapterKind::Bluetooth => "Bluetooth",
+        };
+        let adapters: Vec<_> = inventory
+            .adapters
+            .iter()
+            .filter(|adapter| adapter.kind == *kind)
+            .collect();
+        if adapters.is_empty() {
+            let missing = match inventory.availability {
+                InventoryAvailability::Unavailable | InventoryAvailability::Partial => {
+                    "unavailable"
+                }
+                InventoryAvailability::NotDetected | InventoryAvailability::Available => {
+                    NOT_DETECTED
+                }
+            };
+            rows.push(Row::missing(label, missing));
+            continue;
+        }
+        for (index, adapter) in adapters.iter().enumerate() {
+            rows.push(Row::found(
+                if index == 0 { label } else { "" },
+                adapter.name.as_str(),
+            ));
+            if let Some(description) = adapter
+                .description
+                .as_deref()
+                .filter(|description| *description != adapter.name)
+            {
+                rows.push(Row::found("Description", description));
+            }
+            rows.push(match adapter.manufacturer.as_deref() {
+                Some(manufacturer) => Row::found("Manufacturer", manufacturer),
+                None => Row::missing("Manufacturer", "unavailable"),
+            });
+            rows.push(match adapter.bus.as_deref() {
+                Some(bus) => Row::found("Bus", bus),
+                None => Row::missing("Bus", "unavailable"),
+            });
+        }
+    }
 }
 
 /// A titled group of rows, such as the processor details.

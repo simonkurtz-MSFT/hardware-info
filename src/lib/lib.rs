@@ -15,6 +15,7 @@ pub mod device;
 pub mod fan;
 pub mod hardware;
 pub mod model;
+pub mod network;
 pub mod number_format;
 pub mod report;
 pub mod smbios;

@@ -111,8 +111,14 @@ program wants. The rules:
   soon as parsing ends. Nothing in it is written, printed or exported.
 - **No serial numbers, asset tags, unique IDs, MAC addresses, or computer, user or domain names.** The program does not ask for them from SMBIOS, the registry, WMI or the network stack. The registry
   values it reads are the ones named above and nothing else.
-- **No new code paths off the machine.** Nothing here adds a crate, an imported DLL, a process or a file. The new readers use `kernel32`, `advapi32` and `pdh`, which were already on the import
-  allowlist.
+- **Local adapter hardware only.** `src/lib/network.rs` uses SetupAPI to read present physical network-device
+  descriptions and Bluetooth radio descriptions. It reads only device description, friendly name, manufacturer,
+  bus enumerator and, to exclude Bluetooth peripherals, the Bluetooth driver service. These are not retained
+  beyond the in-memory report; the service is not displayed. No connection state, network name, address,
+  interface identifier, hardware identifier, history or nearby/paired peripheral data is requested. Network
+  stack APIs remain prohibited, and the window, CLI and shared library remain offline.
+- **No new code paths off the machine.** The adapter inventory adds no crate, imported DLL, process or file.
+  It reuses the already allowed SetupAPI import and does not enable networking APIs.
 - Storage refreshes reuse the existing `setupapi.dll` and `kernel32.dll` import allowlists and fixed read-only requests. They do not add a Windows feature, DLL, dependency or CLI collection path.
 
 The owner approved the `Win32_Globalization` feature and `GetLocaleInfoEx` for local number formatting. Only the three number-format fields above are read; no locale name or user identity is
@@ -228,8 +234,8 @@ these preferences and reads and writes nothing.
    and `ole32.dll` for COM initialization before UAC). The owner-approved `dxcore.dll` import is used only by the window; `dxgi.dll` remains unused, and the CLI imports neither graphics DLL. Network
    libraries such as `ws2_32.dll`, `winhttp.dll` or `wininet.dll` remain rejected even if the source scan missed them.
 5. Any source file other than `src/ui/settings_store.rs` uses a registry-write or file-write API, or `settings_store.rs` changes its key, touches another registry hive or uses the file system.
-6. Any source file names identifying data in code: serial numbers, asset tags, UUIDs, machine GUIDs, product IDs, computer or user names, MAC or physical addresses, or network adapter listings
-   (case-insensitive; comments may name them to explain what is excluded).
+6. Any source file reads identifying data or network addresses. Adapter enumeration is confined to
+   `src/lib/network.rs`; `tests/privacy.rs` pins its SetupAPI calls and the descriptive properties it requests.
 7. Any file other than `src/lib/smbios.rs` reads the firmware table.
 8. The SMBIOS parser reads any field other than a pinned list of offsets (the fields named in [Identifying data is never read](#identifying-data-is-never-read)). A new read, for example of the serial
    number, fails until the owner approves it.
@@ -247,7 +253,8 @@ clipboard and movable global-memory APIs. `tests/privacy.rs` pins those API call
 that the app does not read clipboard contents; this adds no crate, DLL, network request, persistence
 or CLI collection path.
 
-Adding an entry to any allowlist is a privacy decision that requires the owner's explicit approval, a note on this page and a changelog entry.
+Adding an entry to any API or data allowlist is a privacy decision that requires the owner's explicit approval,
+a note on this page and a changelog entry.
 
 ## Verify it yourself
 

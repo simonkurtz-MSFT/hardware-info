@@ -217,6 +217,10 @@ Positive and negative scenarios should use deterministic fixtures and isolate Wi
 OS/FFI failures, partial setup, cancellation and recovery where those paths exist. Tests should assert user- observable outcomes and that an unrelated successful operation remains usable. Do not read
 real hardware or make network requests in test code.
 
+Adapter inventory tests use deterministic device-property fixtures and pure classification and availability
+logic. They do not enumerate live devices or call network APIs; `tests/privacy.rs` pins the SetupAPI call and
+property boundary.
+
 Some suites intentionally have only one category: `tests/privacy.rs` is a negative-only policy guard; `src/ui/tests/icon.rs` and `glyph.rs` verify deterministic raster output with no invalid-input
 API; and `src/ui/tests/elevation.rs` covers safe native helper behavior while live UAC denial requires an elevated interactive desktop. The handoff coordinator's permission, OS-error, cancellation and
 recovery outcomes are tested with deterministic fakes in `src/ui/tests/handoff.rs`. These are documented limits, not reasons to add contrived tests.
