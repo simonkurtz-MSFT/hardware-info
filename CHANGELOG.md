@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Add a refactoring evaluation agent and require repository-wide Markdownlint checks for Markdown changes.
+- Make battery report fields explicit while preserving CLI rows and session-only dashboard visibility.
 
 ## [1.3.0-beta.2] - 2026-12-23
 

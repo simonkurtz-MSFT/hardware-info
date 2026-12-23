@@ -14,6 +14,45 @@ fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -
     DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
 }
 
+fn battery(label: &str, estimated_minutes: Option<u32>) -> Battery {
+    Battery {
+        label: label.into(),
+        charge_percent: None,
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: if estimated_minutes.is_some() {
+            BatteryPowerState::Charging
+        } else {
+            BatteryPowerState::Unknown
+        },
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes,
+    }
+}
+
+fn battery_field_visible(rows: &DashboardRows, battery_name: &str, label: &str) -> bool {
+    let start = rows
+        .power
+        .iter()
+        .position(|row| row.label == "Battery" && row.value == battery_name)
+        .unwrap();
+    let end = rows
+        .power
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, row)| row.label == "Battery")
+        .map_or(rows.power.len(), |(index, _)| index);
+    let index = (start + 1..end)
+        .find(|index| rows.power[*index].label == label)
+        .unwrap();
+    rows.power_visible[index]
+}
+
 fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
     super::format_temperature(celsius, unit, &NumberFormat::invariant())
 }
@@ -321,44 +360,54 @@ fn battery_rows_keep_previously_displayed_fields_when_readings_disappear_and_rec
 // Negative tests
 #[test]
 fn unavailable_placeholders_do_not_become_readings_or_survive_a_new_session() {
-    let rows = [
-        Row::found("Battery", "Battery 1"),
-        Row::missing("", "Charge unavailable"),
-    ];
-    let mut history = PowerHistory::default();
-    assert!(history.visibility(&rows, true)[1]);
-    assert!(!history.visibility(&rows, false)[1]);
+    let info = fixture_system();
+    let mut snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![battery("Battery 1", None)],
+        ..Snapshot::default()
+    };
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(true);
+    assert!(battery_field_visible(&rows, "Battery 1", "Time estimate"));
+    rows.update_power_visibility(false);
+    assert!(!battery_field_visible(&rows, "Battery 1", "Time estimate"));
 
-    history.visibility(
-        &[Row::found("Battery", "Battery 1"), Row::found("", "50%")],
-        false,
-    );
-    assert!(history.visibility(&rows, false)[1]);
-    assert!(!PowerHistory::default().visibility(&rows, false)[1]);
+    snapshot.batteries[0] = battery("Battery 1", Some(50));
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    snapshot.batteries[0] = battery("Battery 1", None);
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    assert!(battery_field_visible(&rows, "Battery 1", "Time estimate"));
+
+    let mut new_session = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    new_session.update_power_visibility(false);
+    assert!(!battery_field_visible(
+        &new_session,
+        "Battery 1",
+        "Time estimate"
+    ));
 }
 
 #[test]
 fn battery_visibility_is_per_slot_and_survives_temporarily_missing_other_slots() {
-    let mut history = PowerHistory::default();
-    let battery = |estimate: bool| {
-        let mut rows = vec![Row::found("Battery", "Battery")];
-        rows.extend((0..8).map(|_| Row::missing("", "unavailable")));
-        rows.push(if estimate {
-            Row::found("", "Estimated")
-        } else {
-            Row::missing("", "Time estimate unavailable")
-        });
-        rows
+    let info = fixture_system();
+    let mut snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![battery("Battery 1", None), battery("Battery 2", Some(50))],
+        ..Snapshot::default()
     };
-    let mut both = battery(false);
-    both.extend(battery(true));
-    history.visibility(&both, false);
-    history.visibility(&battery(false), false);
-    let mut both_missing = battery(false);
-    both_missing.extend(battery(false));
-    let visible = history.visibility(&both_missing, false);
-    assert!(!visible[9]);
-    assert!(visible[19]);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+
+    snapshot.batteries.truncate(1);
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    snapshot.batteries.push(battery("Battery 2", None));
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    assert!(!battery_field_visible(&rows, "Battery 1", "Time estimate"));
+    assert!(battery_field_visible(&rows, "Battery 2", "Time estimate"));
 }
 
 // Positive tests
