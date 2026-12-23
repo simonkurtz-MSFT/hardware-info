@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Add optional session-only tracking of temperature and fan-speed lows and highs, off by default.
 - Add separate Network and Bluetooth dashboard cards for local Ethernet, Wi-Fi and Bluetooth radio details, without collecting connection or peripheral data.
 
 ### Changed

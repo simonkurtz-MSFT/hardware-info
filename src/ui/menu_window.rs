@@ -621,6 +621,7 @@ unsafe extern "system" fn menu_proc(
         }
         Next::Choose { owner, id } => {
             if id != menu::ID_CHECK_RELEASE
+                && id != menu::ID_TRACK_EXTREMA
                 && menu::settings_for_command(crate::settings::Settings::default(), id).is_none()
             {
                 close(hwnd);

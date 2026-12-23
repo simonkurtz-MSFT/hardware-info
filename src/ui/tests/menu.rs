@@ -79,6 +79,11 @@ fn every_entry_id_maps_to_the_setting_it_shows() {
     let current = Settings::default();
     for entry in settings_entries(&current) {
         let Some(id) = entry.id() else { continue };
+        if id == ID_TRACK_EXTREMA {
+            assert!(settings_for_command(current, id).is_none());
+            assert_eq!(tracking_for_command(false, id), Some(true));
+            continue;
+        }
         let result = settings_for_command(current, id).expect("known id");
         if let Entry::Choice { .. } = entry {
             let applied = settings_entries(&result)
@@ -90,6 +95,32 @@ fn every_entry_id_maps_to_the_setting_it_shows() {
             );
         }
     }
+}
+
+#[test]
+fn low_high_tracking_is_off_by_default_and_toggles_independently() {
+    let entries = settings_entries_with_tracking(&Settings::default(), false);
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        Entry::Choice {
+            id: ID_TRACK_EXTREMA,
+            label: "Track low/high readings",
+            checked: false
+        }
+    )));
+    assert_eq!(tracking_for_command(false, ID_TRACK_EXTREMA), Some(true));
+    assert_eq!(tracking_for_command(true, ID_TRACK_EXTREMA), Some(false));
+    assert_eq!(tracking_for_command(false, ID_RESET), None);
+
+    let enabled = settings_entries_with_tracking(&Settings::default(), true);
+    assert!(enabled.iter().any(|entry| matches!(
+        entry,
+        Entry::Choice {
+            id: ID_TRACK_EXTREMA,
+            checked: true,
+            ..
+        }
+    )));
 }
 
 #[test]

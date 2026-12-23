@@ -17,6 +17,7 @@ const ID_MINIMIZE: u32 = 1500;
 const ID_RELEASE_CHECK: u32 = 1600;
 const ID_SHOW_UNAVAILABLE: u32 = 1700;
 const ID_LABEL_ALIGNMENT: u32 = 1800;
+pub const ID_TRACK_EXTREMA: u32 = 1810;
 pub const ID_RESET: u32 = 1900;
 pub const ID_AUTHOR_WEBSITE: u32 = 2000;
 pub const ID_CHECK_RELEASE: u32 = 2001;
@@ -76,9 +77,14 @@ impl BarMenu {
     }
 
     /// The drop-down's rows for `settings`.
+    #[cfg(test)]
     pub fn entries(self, settings: &Settings) -> Vec<Entry> {
+        self.entries_with_tracking(settings, false)
+    }
+
+    pub fn entries_with_tracking(self, settings: &Settings, tracking_enabled: bool) -> Vec<Entry> {
         match self {
-            Self::Settings => settings_entries(settings),
+            Self::Settings => settings_entries_with_tracking(settings, tracking_enabled),
             Self::About => about_entries(settings.release_check),
         }
     }
@@ -227,7 +233,12 @@ pub fn about_entries_with_status(
 
 /// The drop-down for `settings`: each group of choices under its heading, with
 /// the current choice checked, then "Reset to defaults".
+#[cfg(test)]
 pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
+    settings_entries_with_tracking(settings, false)
+}
+
+pub fn settings_entries_with_tracking(settings: &Settings, tracking_enabled: bool) -> Vec<Entry> {
     let mut entries = vec![Entry::Heading("Refresh interval")];
     entries.extend(
         RefreshInterval::ALL
@@ -281,6 +292,12 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: "Show unavailable values",
         checked: settings.show_unavailable,
     });
+    entries.push(Entry::Heading("Low/high tracking (this session)"));
+    entries.push(Entry::Choice {
+        id: ID_TRACK_EXTREMA,
+        label: "Track low/high readings",
+        checked: tracking_enabled,
+    });
     entries.push(Entry::Heading("Label alignment"));
     entries.extend(
         LabelAlignment::ALL
@@ -309,6 +326,10 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
         label: "Reset to defaults",
     });
     entries
+}
+
+pub fn tracking_for_command(enabled: bool, id: u32) -> Option<bool> {
+    (id == ID_TRACK_EXTREMA).then_some(!enabled)
 }
 
 /// The settings that result from choosing menu item `id`, or `None` for an ID

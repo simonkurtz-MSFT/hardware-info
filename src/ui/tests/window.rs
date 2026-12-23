@@ -103,6 +103,7 @@ fn dashboard() -> App {
         }),
         worker: None,
         settings: Settings::default(),
+        temperature_tracking: TemperatureTracking::default(),
         section_layout: SectionLayout::default(),
         save_section_layout,
         section_drag: None,
@@ -1070,6 +1071,65 @@ fn settings_command_refreshes_the_open_popup() {
         menu_window::test_entries(popup),
         menu::settings_entries(&Settings::default())
     );
+}
+
+#[test]
+fn tracking_command_updates_the_popup_and_reset_clears_session_history() {
+    let window = HiddenWindow::new(dashboard());
+    toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
+    window.send(WM_COMMAND, menu::ID_TRACK_EXTREMA as WPARAM, 0);
+
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.temperature_tracking.enabled());
+    assert_eq!(
+        menu_window::test_entries(app.menu_popup),
+        menu::settings_entries_with_tracking(&app.settings, true)
+    );
+    app.temperature_tracking
+        .observe(&reading_sample(4200).snapshot);
+    assert!(
+        app.temperature_tracking
+            .temperature_range("fixture", "Fixture zone")
+            .is_some()
+    );
+
+    app.handoff_pending = true;
+    window.send(WM_COMMAND, menu::ID_TRACK_EXTREMA as WPARAM, 0);
+    assert!(app.temperature_tracking.enabled());
+    app.handoff_pending = false;
+    app.elevated = Some(!cfg!(feature = "microsoft-store"));
+    apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
+    assert!(!app.temperature_tracking.enabled());
+    assert_eq!(
+        app.temperature_tracking
+            .temperature_range("fixture", "Fixture zone"),
+        None
+    );
+}
+
+#[test]
+fn fan_extrema_are_formatted_with_the_existing_rpm_units() {
+    let numbers = hardware_info::number_format::NumberFormat::invariant();
+    assert_eq!(
+        format_fan_range(
+            Extrema {
+                low: 800,
+                high: 2400
+            },
+            &numbers
+        ),
+        "Low: 800 RPM / High: 2400 RPM"
+    );
+}
+
+#[test]
+fn newly_enabled_tracking_redraws_when_a_sample_matches_the_current_snapshot() {
+    let mut app = dashboard();
+    let sample = reading_sample(4200);
+    app.accept_sample(sample, |_| false);
+    app.temperature_tracking.set_enabled(true);
+
+    assert!(app.accept_sample(reading_sample(4200), |_| false));
 }
 
 // Exercise delivery without starting a network request. A completed check

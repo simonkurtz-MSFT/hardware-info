@@ -97,6 +97,7 @@ use crate::settings::{
 };
 use crate::settings_store;
 use crate::status_bar::{FooterStatus, footer_status};
+use crate::temperature_tracking::{Extrema, TemperatureTracking, fan_occurrence};
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
@@ -435,6 +436,7 @@ struct App {
     shared: Arc<Shared>,
     worker: Option<Thread>,
     settings: Settings,
+    temperature_tracking: TemperatureTracking,
     section_layout: SectionLayout,
     save_section_layout: fn(usize, &SectionLayout) -> Result<(), u32>,
     section_drag: Option<SectionId>,
@@ -550,6 +552,7 @@ impl App {
             return false;
         }
         let was_pending = std::mem::replace(&mut self.sampling_pending, false);
+        let tracking_changed = self.temperature_tracking.observe(&sample.snapshot);
         let structural = sample.snapshot.differs_beyond_live(&self.snapshot)
             || sample.storage != self.storage
             || sample.process != self.process;
@@ -562,7 +565,7 @@ impl App {
         if live_changed || storage_changed {
             self.rows_dirty.set(true);
         }
-        was_pending || structural || (live_changed && live_visible(self))
+        was_pending || structural || tracking_changed || (live_changed && live_visible(self))
     }
 }
 
@@ -689,6 +692,7 @@ pub fn run() -> i32 {
         shared: Arc::clone(&shared),
         worker: None,
         settings,
+        temperature_tracking: TemperatureTracking::default(),
         section_layout,
         save_section_layout: settings_store::save_section_layout,
         section_drag: None,
@@ -1869,7 +1873,7 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
             app.settings.release_check,
         )
     } else {
-        menu.entries(&app.settings)
+        menu.entries_with_tracking(&app.settings, app.temperature_tracking.enabled())
     };
     let (colors, dpi) = (menu_colors(app.palette()), app.dpi);
     // SAFETY: `anchor` is a valid in/out POINT and `hwnd` is a live window.
@@ -1959,7 +1963,8 @@ fn refresh_settings_menu(hwnd: HWND) {
         y: scale(menu::BAR_HEIGHT, app.dpi),
     };
     let popup = app.menu_popup;
-    let entries = menu::settings_entries(&app.settings);
+    let entries =
+        menu::settings_entries_with_tracking(&app.settings, app.temperature_tracking.enabled());
     let colors = menu_colors(app.palette());
     // SAFETY: hwnd is live and anchor is a writable point.
     if unsafe { ClientToScreen(hwnd, &mut anchor) } == 0
@@ -2042,6 +2047,7 @@ fn apply_settings_with(
     if reset {
         cancel_reordering(app, true);
         app.section_layout = SectionLayout::default();
+        app.temperature_tracking.reset();
     }
     app.settings = new;
     if new.unit != old.unit {
@@ -3586,7 +3592,18 @@ unsafe extern "system" fn window_proc(
         }
         WM_COMMAND => {
             let id = (wparam & 0xFFFF) as u32;
-            if let Some(settings) = settings_for_command(app.settings, id) {
+            if let Some(enabled) =
+                menu::tracking_for_command(app.temperature_tracking.enabled(), id)
+            {
+                if !app.handoff_pending {
+                    app.temperature_tracking.set_enabled(enabled);
+                    if enabled && let Some(worker) = &app.worker {
+                        worker.unpark();
+                    }
+                    invalidate(hwnd);
+                    refresh_settings_menu(hwnd);
+                }
+            } else if let Some(settings) = settings_for_command(app.settings, id) {
                 apply_settings(hwnd, app, settings, id == ID_RESET);
                 refresh_settings_menu(hwnd);
             }
@@ -4845,16 +4862,17 @@ impl Dashboard<'_> {
 fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
     let dpi = board.dpi;
     let s = |value| scale(value, dpi);
-    let fans = app
+    let count = app
         .snapshot
         .fans
         .iter()
-        .filter(|fan| reading_visible(fan.rpm.is_some(), app.settings.show_unavailable));
-    let count = fans.clone().count();
+        .filter(|fan| reading_visible(fan.rpm.is_some(), app.settings.show_unavailable))
+        .count();
     if !reading_visible(count > 0, app.settings.show_unavailable) {
         return;
     }
-    let height = s(26);
+    let tracking = app.temperature_tracking.enabled();
+    let height = s(if tracking { 42 } else { 26 });
     let label_width = board.row_label_width();
     let mut row = board.start(
         Card::Fans,
@@ -4879,11 +4897,21 @@ fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
             SINGLE_LINE,
         );
     }
-    for fan in fans {
+    for (index, fan) in app.snapshot.fans.iter().enumerate() {
+        if !reading_visible(fan.rpm.is_some(), app.settings.show_unavailable) {
+            continue;
+        }
+        let range = tracking
+            .then(|| {
+                let occurrence = fan_occurrence(&app.snapshot.fans, index);
+                app.temperature_tracking.fan_range(&fan.label, occurrence)
+            })
+            .flatten();
         row.bottom = row.top + height;
         let (label_right, value_left) = row_column_edges(row.left, label_width, s);
         let mut label = RECT {
             right: label_right,
+            bottom: row.top + s(24),
             ..row
         };
         board.painter.text(
@@ -4895,6 +4923,7 @@ fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
         );
         let mut value = RECT {
             left: value_left,
+            bottom: row.top + s(24),
             ..row
         };
         board.painter.text(
@@ -4908,7 +4937,59 @@ fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
             &mut value,
             SINGLE_LINE,
         );
+        if tracking && let Some(range) = range {
+            let mut bounds = RECT {
+                left: value_left,
+                top: row.top + s(22),
+                ..row
+            };
+            board.painter.text(
+                board.resources.small,
+                board.palette.muted,
+                &format_fan_range(range, &rows.numbers),
+                &mut bounds,
+                SINGLE_LINE,
+            );
+        }
         row.top += height;
+    }
+}
+
+fn format_fan_range(
+    range: Extrema<u32>,
+    numbers: &hardware_info::number_format::NumberFormat,
+) -> String {
+    format!(
+        "Low: {} / High: {}",
+        format_rpm(Some(range.low), numbers),
+        format_rpm(Some(range.high), numbers)
+    )
+}
+
+fn draw_temperature_markers(
+    painter: &Painter,
+    resources: &Resources,
+    track: &RECT,
+    range: Extrema<f64>,
+    scale: impl Fn(i32) -> i32,
+) {
+    let marker_width = scale(2).max(1);
+    let marker_top = track.top - scale(3);
+    let marker_bottom = track.bottom + scale(3);
+    let marker = |value: f64| {
+        let position =
+            track.left + ((track.right - track.left) as f64 * bar_fraction(value)).round() as i32;
+        let left = (position - marker_width / 2).clamp(track.left, track.right - marker_width);
+        RECT {
+            left,
+            right: left + marker_width,
+            top: marker_top,
+            bottom: marker_bottom,
+        }
+    };
+    painter.fill(&marker(range.low), resources.accent);
+    if range.high != range.low {
+        painter.fill(&marker(range.high), resources.hot);
     }
 }
 
@@ -5014,6 +5095,13 @@ fn draw_temperatures(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows)
                     },
                     board.resources.heat_brush(heat(celsius)),
                 );
+            }
+            if app.temperature_tracking.enabled()
+                && let Some(range) = app
+                    .temperature_tracking
+                    .temperature_range(&temperature.id, &temperature.label)
+            {
+                draw_temperature_markers(board.painter, board.resources, &track, range, s);
             }
             let mut value = row;
             board.painter.text(
