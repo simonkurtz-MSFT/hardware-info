@@ -39,8 +39,12 @@ by adapter name, manufacturer and bus type when Windows provides them. This is h
 using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
 names and addresses, and paired or nearby Bluetooth devices are not collected.
 
-It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode and
-minimize behavior. **Settings > Label alignment** chooses left-aligned or right-aligned labels for
+It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode,
+minimize behavior and low/high tracking. **Settings > Track low/high readings** adds low and high
+temperature markers and numeric fan-speed ranges for valid readings observed while enabled. Low and
+high temperature markers use accent and hot colors, respectively. Tracking is off by default, held
+only in memory for the current process, and cleared when disabled or when the app closes; neither
+the preference nor readings are saved. **Settings > Label alignment** chooses left-aligned or right-aligned labels for
 label/value rows. Left alignment is the default; right alignment adds vertically aligned colons and
 keeps values in the same column. Sensor-bar layouts and unlabeled continuation rows are unchanged.
 

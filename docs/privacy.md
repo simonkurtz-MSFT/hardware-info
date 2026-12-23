@@ -54,7 +54,8 @@ The current build provides the following guarantees:
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
   switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also explicitly hand the fixed author website to the default browser as described above. These are the only
   program launches; no other document or URL may be opened.
-- **No app-owned sensor data at rest.** Readings, device details and history are never saved by the app; closing the window discards them. Copy writes only the values you request to the Windows
+- **No app-owned sensor data at rest.** Readings, device details and history are never saved by the app; closing the window discards them. Optional low/high tracking is in-memory only and is cleared
+  when disabled or when the window closes. Copy writes only the values you request to the Windows
   clipboard, where Windows or another clipboard manager may apply its configured history or synchronization behavior. The window saves only local preferences (see [What it writes](#what-it-writes)).
   No files are written.
 - **No identifying data.** The Processor, Memory and Mainboard details are descriptive only. The program never reads serial numbers, asset tags, unique IDs, MAC addresses or the computer or user name

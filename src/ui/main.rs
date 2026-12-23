@@ -15,6 +15,7 @@ mod menu;
 mod placement;
 mod settings;
 mod status_bar;
+mod temperature_tracking;
 mod usage;
 mod view;
 
