@@ -94,7 +94,7 @@ The current build provides the following guarantees:
 | Battery-class ports (`setupapi.dll`) and read-only battery-tag/status IOCTLs (`kernel32.dll`)                                                               | Power & Battery card: local charge, capacity and state; serial and unique IDs are not read  |
 | Disk interfaces and fixed read-only storage queries (`setupapi.dll`, `kernel32.dll`)                                                                        | Window-only storage inventory, capacity, temperatures and selected NVMe health              |
 | CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                            |
-| `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and `DisplayConfigGetDeviceInfo` (`user32.dll`)                                                         | Active display count, resolution, refresh rate, orientation, output technology, and descriptive manufacturer/model names |
+| `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and `DisplayConfigGetDeviceInfo` (`user32.dll`)                                                         | Active display settings and descriptive manufacturer/model names                            |
 
 The storage reader uses `GUID_DEVINTERFACE_DISK`, `IOCTL_DISK_GET_LENGTH_INFO` and fixed
 `IOCTL_STORAGE_QUERY_PROPERTY` requests only. It opens disks read-only, does not request unique device
