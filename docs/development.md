@@ -72,11 +72,10 @@ Windows and MSVC targets. No reference assets were copied.
 
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
 
-The caption uses nonbreaking spaces for its icon-to-title gap and the same exact title for creation,
-privilege-handoff discovery and tray recovery. The native handoff fixture creates a hidden window
-with that title and checks discovery without launching UAC or reading hardware. For a manual check,
-confirm the gap is visible and switch between Standard user and Administrator, accepting the UAC
-prompt; also confirm a tray-hidden window can be restored by starting the app again.
+Window creation, privilege-handoff discovery and tray recovery use the same exact title.
+The native handoff fixture creates a hidden window with that title and checks discovery without
+launching UAC or reading hardware. For a manual check, switch between Standard user and Administrator,
+accepting the UAC prompt; also confirm a tray-hidden window can be restored by starting the app again.
 
 Section copy and information actions use the installed Windows 11 Segoe Fluent Icons font
 (`Copy` U+E8C8 and `Info` U+E946), scaled for the current DPI and colored for the active theme.

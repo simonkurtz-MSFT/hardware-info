@@ -125,7 +125,7 @@ const COPY_FEEDBACK_TIMER_ID: usize = 2;
 const COPY_FEEDBACK_DURATION_MS: u32 = 2500;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
-// Nonbreaking spaces preserve the visible caption gap without changing window identity.
+// Keep this exact title consistent across window creation and discovery.
 const WINDOW_TITLE: &str = "\u{00a0}\u{00a0}Hardware Info";
 const WHEEL_DELTA: i32 = 120;
 

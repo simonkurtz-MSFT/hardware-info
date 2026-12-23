@@ -13,8 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Restore privilege handoff and tray recovery when the window caption includes its title margin.
-- Use nonbreaking spaces for the title margin so the caption retains the gap beside the icon.
+- Restore privilege handoff and tray recovery by using the same caption for creation and discovery.
 
 ## [1.3.0-beta.1] - 2026-12-23
 
