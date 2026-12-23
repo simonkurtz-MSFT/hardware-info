@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Bundle a plain-text privacy policy at the ZIP root instead of a documentation folder, and open it from About.
 - Simplify the privacy policy and show only its link in About.
+- Separate dashboard worker polling and its mailbox from the native window host without changing sampling behavior.
+- Add a refactoring evaluation agent and require repository-wide Markdownlint checks for Markdown changes.
+
+### Fixed
+
+- End dashboard state borrows before capture release, clipboard access, or tray-icon removal can re-enter window handling.
 
 ## [1.3.0-beta.2] - 2026-12-23
 
