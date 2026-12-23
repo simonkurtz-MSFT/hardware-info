@@ -1,7 +1,7 @@
 #requires -Version 7.3
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
-$dir = Join-Path ([IO.Path]::GetTempPath()) "hardware dev test $([guid]::NewGuid().ToString('N'))"
+$dir = Join-Path $root "target/developer-cli/hardware dev test $([guid]::NewGuid().ToString('N'))"
 $launcher = Join-Path $root 'start.ps1'
 $fixture = Join-Path $root 'target/developer-cli/dev-fixture.exe'
 $supervisorScript = Join-Path $root 'scripts/dev-process.ps1'
@@ -107,3 +107,5 @@ try {
     }
     Remove-Item -LiteralPath $dir -Recurse -Force
 }
+# The expected fixture failure leaves $LASTEXITCODE nonzero even when all assertions pass.
+exit 0

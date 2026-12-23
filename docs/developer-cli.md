@@ -145,6 +145,7 @@ The tests inject process fixtures and do not install tools, read hardware or acc
 the network. They cover command selection, target checks, safe argument forwarding,
 missing tools and failure propagation. Windows `tests/developer-cli/launch.ps1` and
 Linux `tests/developer-cli/launch.sh` exercise noninteractive help and launcher failures.
+The Windows test uses disposable fixtures under `target/developer-cli` and reports success only after all assertions and cleanup complete, even when a fixture deliberately returns a nonzero exit code.
 They simulate package managers so tests cannot install OS build tools. The Linux fixture
 also drives the menu through a pseudo-terminal. Both launch tests check owned-process
 cleanup with harmless synthetic children.

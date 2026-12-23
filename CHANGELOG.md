@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Make the Windows Developer CLI launcher test return success after verifying expected failures and completing cleanup.
 - End dashboard state borrows before capture release, clipboard access, or tray-icon removal can re-enter window handling.
 - Restrict Windows network-inventory helpers to Windows and test builds, allowing portable-library lint to run on Linux.
 
