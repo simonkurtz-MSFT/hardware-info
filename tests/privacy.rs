@@ -277,7 +277,7 @@ fn sources_contain_no_network_or_process_launching_code() {
             {
                 continue;
             }
-            if text.contains(token) {
+            if code_only(&text).contains(token) {
                 violations.push(format!("{} uses `{token}`", file.display()));
             }
         }
@@ -1027,12 +1027,179 @@ const IDENTITY_TOKENS: &[&str] = &[
     "getadapters",
 ];
 
-/// The code of `text` without `//` comments.
+/// The code of `text` without line or block comments.
+///
+/// Literal contents remain in the returned text because privacy guards also pin
+/// approved string and character values. `//` inside a literal is therefore not
+/// mistaken for a comment.
 fn code_only(text: &str) -> String {
-    text.lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    fn raw_string_end(text: &str, start: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut prefix = start;
+        if bytes[prefix] == b'b' || bytes[prefix] == b'c' {
+            prefix += 1;
+        }
+        if bytes.get(prefix) != Some(&b'r') {
+            return None;
+        }
+        prefix += 1;
+
+        let mut hashes = 0;
+        while bytes.get(prefix) == Some(&b'#') {
+            hashes += 1;
+            prefix += 1;
+        }
+        if bytes.get(prefix) != Some(&b'"') {
+            return None;
+        }
+        prefix += 1;
+
+        let mut cursor = prefix;
+        while cursor < bytes.len() {
+            if bytes[cursor] == b'"' {
+                let mut end = cursor + 1;
+                let mut matched = 0;
+                while matched < hashes && bytes.get(end) == Some(&b'#') {
+                    matched += 1;
+                    end += 1;
+                }
+                if matched == hashes {
+                    return Some(end);
+                }
+            }
+            cursor += 1;
+        }
+        None
+    }
+
+    fn char_literal_end(text: &str, start: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        if bytes.get(start) != Some(&b'\'') {
+            return None;
+        }
+
+        let mut cursor = start + 1;
+        if bytes.get(cursor) == Some(&b'\\') {
+            cursor += 1;
+            if cursor >= bytes.len() {
+                return None;
+            }
+            cursor += 1;
+        } else if cursor < bytes.len() {
+            let rest = &text[cursor..];
+            let ch = rest.chars().next()?;
+            cursor += ch.len_utf8();
+        }
+
+        if bytes.get(cursor) == Some(&b'\'') {
+            Some(cursor + 1)
+        } else {
+            None
+        }
+    }
+
+    let bytes = text.as_bytes();
+    let mut output = String::with_capacity(text.len());
+    let mut cursor = 0;
+
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'/') {
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                output.push(' ');
+                cursor += 1;
+            }
+            continue;
+        }
+
+        if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'*') {
+            let mut depth = 1;
+            cursor += 2;
+            while cursor < bytes.len() && depth != 0 {
+                if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'*') {
+                    depth += 1;
+                    output.push(' ');
+                    output.push(' ');
+                    cursor += 2;
+                } else if bytes[cursor] == b'*' && bytes.get(cursor + 1) == Some(&b'/') {
+                    depth -= 1;
+                    output.push(' ');
+                    output.push(' ');
+                    cursor += 2;
+                } else {
+                    if bytes[cursor] == b'\n' {
+                        output.push('\n');
+                    } else {
+                        output.push(' ');
+                    }
+                    cursor += 1;
+                }
+            }
+            continue;
+        }
+
+        if let Some(end) = raw_string_end(text, cursor) {
+            output.push_str(&text[cursor..end]);
+            cursor = end;
+            continue;
+        }
+
+        if bytes[cursor] == b'"' {
+            let start = cursor;
+            cursor += 1;
+            while cursor < bytes.len() {
+                if bytes[cursor] == b'\\' {
+                    cursor = (cursor + 2).min(bytes.len());
+                } else if bytes[cursor] == b'"' {
+                    cursor += 1;
+                    break;
+                } else {
+                    cursor += 1;
+                }
+            }
+            output.push_str(&text[start..cursor]);
+            continue;
+        }
+
+        if let Some(end) = char_literal_end(text, cursor) {
+            output.push_str(&text[cursor..end]);
+            cursor = end;
+            continue;
+        }
+
+        let ch = text[cursor..]
+            .chars()
+            .next()
+            .expect("cursor inside source text");
+        output.push(ch);
+        cursor += ch.len_utf8();
+    }
+
+    output
+}
+
+#[test]
+fn code_only_preserves_literals_and_removes_comment_syntax() {
+    let source = concat!(
+        "let url = \"https://example.invalid/\";\n",
+        "let escaped = \"a \\\"//\\\" quote\";\n",
+        "let slash = '/';\n",
+        "let raw = r#\"//not-a-comment/*\"#;\n",
+        "let byte_raw = br#\"TcpStream // bytes\"#;\n",
+        "// Command::new(\"comment-only\") UdpSocket\n",
+        "/* outer // CreateProcess /* inner */ */\n",
+        "let byte = b'x';\n",
+    );
+
+    let code = code_only(source);
+    assert!(code.contains("https://example.invalid"));
+    assert!(code.contains("a \\\"//\\\" quote"));
+    assert!(code.contains("let slash = '/'"));
+    assert!(code.contains("//not-a-comment/*"));
+    assert!(code.contains("TcpStream // bytes"));
+    assert!(code.contains("let byte = b'x'"));
+    assert!(!code.contains("Command::new"));
+    assert!(!code.contains("UdpSocket"));
+    assert!(!code.contains("CreateProcess"));
 }
 
 #[test]
