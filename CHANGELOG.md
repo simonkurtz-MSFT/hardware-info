@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- Add a labeled Copy button to each visible dashboard section; only its currently visible values are
+  copied to the local Windows clipboard.
 - Allow dashboard sections to collapse independently and restore their collapsed state from the user's saved layout.
 
 ### Changed

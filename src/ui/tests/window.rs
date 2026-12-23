@@ -131,6 +131,7 @@ fn dashboard() -> App {
         bar_hot: None,
         footer_hot: false,
         footer_link_focused: false,
+        copy_feedback: None,
         tray_icon: null_mut(),
         taskbar_created: 0,
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
@@ -155,6 +156,52 @@ fn reading_sample(cpu_mhz: u32) -> Sample {
         dxcore: dxcore::Snapshot::default(),
         process: None,
     }
+}
+
+// Positive tests
+#[test]
+fn section_copy_passes_the_visible_formatted_rows_to_the_clipboard_writer() {
+    let app = dashboard();
+    app.rows.borrow_mut().cpu = vec![
+        Row::found("Current clock", "2,400 MHz"),
+        Row::missing("Unavailable field", "n/a"),
+        Row::found("", "Second processor"),
+    ];
+    let copied = RefCell::new(None);
+
+    let result = copy_section_with(&app, SectionId::Processor, |text| {
+        *copied.borrow_mut() = Some(text.to_string());
+        Ok(())
+    });
+
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        copied.into_inner().as_deref(),
+        Some("Central Processing Unit (CPU)\r\nCurrent clock: 2,400 MHz\r\nSecond processor")
+    );
+}
+
+// Negative tests
+#[test]
+fn collapsed_section_copy_contains_only_its_heading() {
+    let mut app = dashboard();
+    app.rows.borrow_mut().cpu = vec![Row::found("Current clock", "2,400 MHz")];
+    app.section_layout.toggle_collapsed(SectionId::Processor);
+
+    assert_eq!(
+        section_copy_text(&app, SectionId::Processor),
+        "Central Processing Unit (CPU)"
+    );
+}
+
+#[test]
+fn section_copy_propagates_clipboard_writer_errors() {
+    let app = dashboard();
+
+    assert_eq!(
+        copy_section_with(&app, SectionId::Processor, |_| Err(5)),
+        Err(5)
+    );
 }
 
 // Positive tests
@@ -474,12 +521,11 @@ fn unavailable_cards_take_no_space_and_toggle_without_a_new_sample() {
     };
     let mut hints = Hints::default();
     let hidden_height = draw(dc.0, client, app, &mut hints);
-    assert!(
-        hints
-            .buttons
-            .iter()
-            .all(|hint| !matches!(hint.card, Card::Power | Card::Storage | Card::Fans))
-    );
+    assert!(hints.buttons.iter().all(|hint| !matches!(
+        hint.target,
+        HintTarget::Information(Card::Power | Card::Storage | Card::Fans)
+            | HintTarget::Copy(SectionId::Power | SectionId::Storage | SectionId::Fans)
+    )));
 
     let enabled = Settings {
         show_unavailable: true,
@@ -489,10 +535,15 @@ fn unavailable_cards_take_no_space_and_toggle_without_a_new_sample() {
     let shown_height = draw(dc.0, client, app, &mut hints);
     assert!(shown_height > hidden_height);
     for card in [Card::Power, Card::Storage, Card::Fans] {
-        assert!(hints.buttons.iter().any(|hint| hint.card == card));
+        assert!(
+            hints
+                .buttons
+                .iter()
+                .any(|hint| hint.target == HintTarget::Information(card))
+        );
     }
-    hints.open = Some(Card::Power);
-    hints.focused = Some(Card::Power);
+    hints.open = Some(HintTarget::Information(Card::Power));
+    hints.focused = Some(HintTarget::Information(Card::Power));
     apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()));
     assert_eq!(draw(dc.0, client, app, &mut hints), hidden_height);
     assert_eq!((hints.open, hints.focused, hints.popup), (None, None, None));
@@ -856,16 +907,21 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
             ..RECT::default()
         };
         let mut hints = Hints::default();
-        hints.open = Some(Card::Power);
+        hints.open = Some(HintTarget::Information(Card::Power));
         let height = draw(dc.0, client, &app, &mut hints);
         assert_eq!(height, measure_content(&app, width));
         let span = app.live_span.get();
         assert!(span.0 < span.1 && span.1 <= height);
-        assert!(hints.buttons.iter().any(|hint| hint.card == Card::App));
+        assert!(
+            hints
+                .buttons
+                .iter()
+                .any(|hint| hint.target == HintTarget::Information(Card::App))
+        );
         let power_hint = hints
             .buttons
             .iter()
-            .find(|hint| hint.card == Card::Power)
+            .find(|hint| hint.target == HintTarget::Information(Card::Power))
             .unwrap();
         assert!(power_hint.text.contains("Smart Charging"));
         assert!(
@@ -877,7 +933,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         let before = hints
             .buttons
             .iter()
-            .find(|hint| hint.card == Card::Fans)
+            .find(|hint| hint.target == HintTarget::Information(Card::Fans))
             .unwrap()
             .button;
         app.scroll = 120;
@@ -886,7 +942,7 @@ fn dashboard_keeps_content_height_and_live_range_when_scrolled() {
         let after = hints
             .buttons
             .iter()
-            .find(|hint| hint.card == Card::Fans)
+            .find(|hint| hint.target == HintTarget::Information(Card::Fans))
             .unwrap()
             .button;
         assert_eq!(before.top - after.top, app.scroll);
@@ -908,12 +964,17 @@ fn dashboard_dismisses_unavailable_hints_without_losing_content() {
     let mut hints = Hints::default();
     assert_eq!(draw(dc.0, client, &app, &mut hints), 0);
     app.rebuild_resources();
-    hints.focused = Some(Card::App);
-    hints.open = Some(Card::App);
+    hints.focused = Some(HintTarget::Information(Card::App));
+    hints.open = Some(HintTarget::Information(Card::App));
     let height = draw(dc.0, client, &app, &mut hints);
     assert!(height > client.bottom);
     assert_eq!((hints.open, hints.focused, hints.popup), (None, None, None));
-    assert!(hints.buttons.iter().all(|hint| hint.card != Card::App));
+    assert!(
+        hints
+            .buttons
+            .iter()
+            .all(|hint| hint.target != HintTarget::Information(Card::App))
+    );
 }
 
 // Positive and negative: monitor selection restores a synthetic placement
@@ -1308,7 +1369,7 @@ fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
 
     let app = app_from_window(window.0).unwrap();
     app.hints.buttons.push(Hint {
-        card: Card::Fans,
+        target: HintTarget::Information(Card::Fans),
         button: Area {
             left: 20,
             top: 100,
@@ -1320,19 +1381,19 @@ fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
     window.send(WM_KEYDOWN, VK_TAB.into(), 0);
     assert_eq!(
         app_from_window(window.0).unwrap().hints.focused,
-        Some(Card::Fans)
+        Some(HintTarget::Information(Card::Fans))
     );
     window.send(WM_KEYDOWN, VK_SPACE.into(), 0);
     assert_eq!(
         app_from_window(window.0).unwrap().hints.open,
-        Some(Card::Fans)
+        Some(HintTarget::Information(Card::Fans))
     );
     window.send(WM_KEYDOWN, VK_ESCAPE.into(), 0);
     assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
     window.send(WM_MOUSEMOVE, 0, 30 | (110 << 16));
     assert_eq!(
         app_from_window(window.0).unwrap().hints.open,
-        Some(Card::Fans)
+        Some(HintTarget::Information(Card::Fans))
     );
     window.send(WM_MOUSELEAVE, 0, 0);
     assert_eq!(app_from_window(window.0).unwrap().hints.open, None);
@@ -2529,8 +2590,8 @@ fn dashboard_dismisses_hints_and_ignores_stale_menu_notifications() {
     let window = HiddenWindow::new(dashboard());
     let focus = |popup| {
         let app = app_from_window(window.0).unwrap();
-        app.hints.focused = Some(Card::Fans);
-        app.hints.open = Some(Card::Fans);
+        app.hints.focused = Some(HintTarget::Information(Card::Fans));
+        app.hints.open = Some(HintTarget::Information(Card::Fans));
         app.hints.popup = popup;
     };
     focus(Some(Area {
@@ -2542,7 +2603,7 @@ fn dashboard_dismisses_hints_and_ignores_stale_menu_notifications() {
     window.send(WM_LBUTTONDOWN, 0, 30 | (110 << 16));
     assert_eq!(
         app_from_window(window.0).unwrap().hints.open,
-        Some(Card::Fans)
+        Some(HintTarget::Information(Card::Fans))
     );
     window.send(WM_LBUTTONDOWN, 0, 80 | (110 << 16));
     assert_eq!(app_from_window(window.0).unwrap().hints.focused, None);

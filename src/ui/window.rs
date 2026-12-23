@@ -21,8 +21,8 @@ use windows_sys::Win32::Devices::Display::{
     QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
 };
 use windows_sys::Win32::Foundation::{
-    COLORREF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, HINSTANCE, HWND, LPARAM, LRESULT,
-    POINT, RECT, WPARAM,
+    COLORREF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, GetLastError, GlobalFree, HINSTANCE,
+    HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -33,7 +33,11 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY,
     ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, TRANSPARENT,
 };
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::UI::Controls::{SetScrollInfo, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::{
@@ -96,10 +100,10 @@ use crate::status_bar::{FooterStatus, footer_status};
 use crate::tray::{self, TrayCommand, WM_TRAY};
 use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, process_rows};
 use crate::view::{
-    Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, Hints, KeyboardReorder, MARGIN,
-    ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin, format_temperature,
-    heat, hint_area, labeled_row, reading_visible, row_column_edges, row_top_gap, scroll_limit,
-    shared_label_width, visible_rows,
+    Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, HintTarget, Hints, KeyboardReorder,
+    MARGIN, ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin,
+    format_temperature, heat, hint_area, labeled_row, reading_visible, row_column_edges,
+    row_top_gap, scroll_limit, section_clipboard_text, shared_label_width, visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -112,8 +116,11 @@ const WM_SETTINGS_ERROR: u32 = WM_APP + 9;
 const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
 const WM_RELEASE_RESULT: u32 = WM_APP + 11;
 const WM_SECTION_LAYOUT_ERROR: u32 = WM_APP + 12;
+const WM_COPY_ERROR: u32 = WM_APP + 13;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
+const COPY_FEEDBACK_TIMER_ID: usize = 2;
+const COPY_FEEDBACK_DURATION_MS: u32 = 2500;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
 const WINDOW_TITLE: &str = "Hardware Info";
@@ -270,6 +277,15 @@ fn show_placement_error(hwnd: HWND, error: u32, reading: bool) {
     };
     let message = wide(&message);
     // SAFETY: both strings are NUL-terminated and live through the dialog.
+    unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+}
+
+fn show_clipboard_error(hwnd: HWND, error: u32) {
+    let title = wide("Hardware Info");
+    let message = wide(&format!(
+        "Could not copy this section to the clipboard (Windows error {error})."
+    ));
+    // SAFETY: hwnd is live and both strings remain valid for the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
@@ -457,6 +473,7 @@ struct App {
     bar_hot: Option<BarMenu>,
     footer_hot: bool,
     footer_link_focused: bool,
+    copy_feedback: Option<String>,
     /// Registered on first minimize to the tray and retained across restores.
     tray_icon: HICON,
     /// The message Explorer sends when its taskbar is created again.
@@ -701,6 +718,7 @@ pub fn run() -> i32 {
         bar_hot: None,
         footer_hot: false,
         footer_link_focused: false,
+        copy_feedback: None,
         tray_icon: null_mut(),
         taskbar_created: 0,
         release_status: Arc::new(Mutex::new(release_check::ReleaseStatus::NeverChecked)),
@@ -2123,6 +2141,211 @@ fn show_section_layout_error(hwnd: HWND, error: u32) {
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
 }
 
+fn clipboard_last_error() -> u32 {
+    // SAFETY: reads the calling thread's error code immediately after a failed Win32 call.
+    unsafe { GetLastError() }
+}
+
+fn write_clipboard_text(hwnd: HWND, text: &str) -> Result<(), u32> {
+    const CF_UNICODETEXT_FORMAT: u32 = 13;
+
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let Some(bytes) = wide.len().checked_mul(size_of::<u16>()) else {
+        return Err(ERROR_INVALID_DATA);
+    };
+    // SAFETY: allocates a movable global-memory block sized for the complete
+    // NUL-terminated UTF-16 payload required by CF_UNICODETEXT.
+    let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
+    if memory.is_null() {
+        return Err(clipboard_last_error());
+    }
+
+    // SAFETY: `memory` is a live movable block returned by GlobalAlloc.
+    let destination = unsafe { GlobalLock(memory) };
+    if destination.is_null() {
+        let error = clipboard_last_error();
+        // SAFETY: ownership has not been transferred to the clipboard.
+        unsafe {
+            let _ = GlobalFree(memory);
+        }
+        return Err(error);
+    }
+    // SAFETY: the locked block has at least `wide.len()` u16s and both ranges
+    // are valid and non-overlapping for the copy.
+    unsafe {
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), destination.cast::<u16>(), wide.len());
+        GlobalUnlock(memory);
+    }
+
+    // SAFETY: hwnd is the live owner window for this clipboard operation.
+    if unsafe { OpenClipboard(hwnd) } == 0 {
+        let error = clipboard_last_error();
+        // SAFETY: ownership has not been transferred to the clipboard.
+        unsafe {
+            let _ = GlobalFree(memory);
+        }
+        return Err(error);
+    }
+
+    // SAFETY: the clipboard is open and owned by this live window.
+    if unsafe { EmptyClipboard() } == 0 {
+        let error = clipboard_last_error();
+        // SAFETY: closes the clipboard opened above and frees untransferred memory.
+        unsafe {
+            CloseClipboard();
+            let _ = GlobalFree(memory);
+        }
+        return Err(error);
+    }
+    // SAFETY: the clipboard is open and `memory` contains movable,
+    // NUL-terminated UTF-16 text; success transfers ownership to Windows.
+    let data = unsafe { SetClipboardData(CF_UNICODETEXT_FORMAT, memory) };
+    if data.is_null() {
+        let error = clipboard_last_error();
+        // SAFETY: the clipboard is open and ownership was not transferred.
+        unsafe {
+            CloseClipboard();
+            let _ = GlobalFree(memory);
+        }
+        return Err(error);
+    }
+    // SAFETY: balances the successful OpenClipboard call.
+    if unsafe { CloseClipboard() } == 0 {
+        return Err(clipboard_last_error());
+    }
+    Ok(())
+}
+
+fn section_copy_text(app: &App, section: SectionId) -> String {
+    let dashboard = app.dashboard_rows();
+    let mut retained = None;
+    let mut rows = match section {
+        SectionId::System => dashboard.system.clone(),
+        SectionId::Displays => dashboard.displays.clone(),
+        SectionId::Mainboard => dashboard.mainboard.clone(),
+        SectionId::Power => {
+            retained = Some(dashboard.power_visible.clone());
+            dashboard.power.clone()
+        }
+        SectionId::Fans => app
+            .snapshot
+            .fans
+            .iter()
+            .filter(|fan| reading_visible(fan.rpm.is_some(), app.settings.show_unavailable))
+            .map(|fan| Row {
+                label: "",
+                value: format!("{}: {}", fan.label, format_rpm(fan.rpm, &dashboard.numbers)),
+                missing: fan.rpm.is_none(),
+            })
+            .collect(),
+        SectionId::Temperatures => {
+            let mut rows = Vec::new();
+            for group in visible_groups(&app.snapshot) {
+                let temperatures: Vec<_> = app
+                    .snapshot
+                    .in_group(group)
+                    .filter(|temperature| {
+                        reading_visible(
+                            temperature.celsius.is_some(),
+                            app.settings.show_unavailable,
+                        )
+                    })
+                    .collect();
+                if temperatures.is_empty() {
+                    continue;
+                }
+                rows.push(Row::found(group.name(), ""));
+                rows.extend(temperatures.into_iter().map(|temperature| Row {
+                    label: "",
+                    value: format!(
+                        "{}: {}",
+                        temperature.label,
+                        format_temperature(
+                            temperature.celsius,
+                            app.settings.unit,
+                            &dashboard.numbers,
+                        )
+                    ),
+                    missing: temperature.celsius.is_none(),
+                }));
+            }
+            if rows.is_empty() && app.settings.show_unavailable {
+                rows.push(Row::missing(
+                    "",
+                    if app.sampling_pending {
+                        "Collecting temperature readings..."
+                    } else {
+                        "No temperature sensors were found."
+                    },
+                ));
+            }
+            rows
+        }
+        SectionId::Storage => dashboard.storage.clone(),
+        SectionId::Processor => dashboard.cpu.clone(),
+        SectionId::Graphics => dashboard.graphics.clone(),
+        SectionId::NeuralProcessing => dashboard.neural.clone(),
+        SectionId::Memory => dashboard.memory.clone(),
+        SectionId::App => process_rows(app.process.as_ref(), app.elevated, &dashboard.numbers),
+    };
+    if section == SectionId::Fans && rows.is_empty() && app.settings.show_unavailable {
+        rows.push(Row::missing(
+            "",
+            if app.sampling_pending {
+                "Collecting fan readings..."
+            } else {
+                "Fan speed unavailable."
+            },
+        ));
+    }
+    if app.section_layout.is_collapsed(section) {
+        rows.clear();
+        retained = None;
+    }
+    section_clipboard_text(
+        section.label(),
+        &rows,
+        app.settings.show_unavailable,
+        retained.as_deref(),
+    )
+}
+
+fn copy_section_with(
+    app: &App,
+    section: SectionId,
+    write: impl FnOnce(&str) -> Result<(), u32>,
+) -> Result<(), u32> {
+    let text = section_copy_text(app, section);
+    write(&text)
+}
+
+fn copy_section_to_clipboard(hwnd: HWND, app: &mut App, section: SectionId) {
+    let result = copy_section_with(app, section, |text| write_clipboard_text(hwnd, text));
+    app.hints.dismiss();
+    app.footer_hot = false;
+    app.footer_link_focused = false;
+    app.copy_feedback = Some(match result {
+        Ok(()) => format!("Copied {} to clipboard", section.label()),
+        Err(error) => format!("Could not copy {} (Windows error {error})", section.label()),
+    });
+    // SAFETY: replaces this window's prior one-shot feedback timer.
+    unsafe { KillTimer(hwnd, COPY_FEEDBACK_TIMER_ID) };
+    // SAFETY: a short window timer clears only this local status message.
+    unsafe {
+        SetTimer(
+            hwnd,
+            COPY_FEEDBACK_TIMER_ID,
+            COPY_FEEDBACK_DURATION_MS,
+            None,
+        )
+    };
+    invalidate(hwnd);
+    if let Err(error) = result {
+        // SAFETY: defer the modal error dialog until the current App borrow ends.
+        unsafe { PostMessageW(hwnd, WM_COPY_ERROR, error as WPARAM, 0) };
+    }
+}
+
 fn reorder_status(app: &App) -> Option<String> {
     let reorder = app.keyboard_reorder.as_ref()?;
     let column = app
@@ -2189,6 +2412,11 @@ fn section_hand_cursor_at(app: &App, point: POINT) -> bool {
         || app.hints.sections.iter().any(|hit| {
             hit.handle.contains(point.x, point.y) || hit.toggle.contains(point.x, point.y)
         })
+        || app
+            .hints
+            .buttons
+            .iter()
+            .any(|hint| hint.button.contains(point.x, point.y))
 }
 
 type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
@@ -3071,6 +3299,11 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_COPY_ERROR {
+        show_clipboard_error(hwnd, wparam as u32);
+        return 0;
+    }
+
     if message == WM_SECTION_LAYOUT_ERROR {
         show_section_layout_error(hwnd, wparam as u32);
         return 0;
@@ -3120,6 +3353,16 @@ unsafe extern "system" fn window_proc(
             // SAFETY: an uncommitted hidden child must never remain behind if
             // its parent disappears before the bounded handoff ends.
             unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
+        }
+        return 0;
+    }
+
+    if message == WM_TIMER && wparam == COPY_FEEDBACK_TIMER_ID {
+        // SAFETY: stops this window's one-shot clipboard-feedback timer.
+        unsafe { KillTimer(hwnd, COPY_FEEDBACK_TIMER_ID) };
+        if let Some(app) = app_from_window(hwnd) {
+            app.copy_feedback = None;
+            invalidate(hwnd);
         }
         return 0;
     }
@@ -3401,6 +3644,14 @@ unsafe extern "system" fn window_proc(
             }
             if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
                 toggle_menu(hwnd, menu, false);
+            } else if let Some(HintTarget::Copy(section)) = app
+                .hints
+                .buttons
+                .iter()
+                .find(|hint| hint.button.contains(x, y))
+                .map(|hint| hint.target)
+            {
+                copy_section_to_clipboard(hwnd, app, section);
             } else if let Some(hit) = app
                 .hints
                 .sections
@@ -3685,12 +3936,19 @@ unsafe extern "system" fn window_proc(
                     unsafe { PostMessageW(hwnd, WM_COMMAND, menu::ID_OPEN_RELEASE as WPARAM, 0) };
                 }
                 VK_RETURN | VK_SPACE if app.hints.focused.is_some() => {
-                    app.hints.open = if app.hints.open.is_some() {
-                        None
-                    } else {
-                        app.hints.focused
-                    };
-                    app.hints.popup = None;
+                    match app.hints.focused.unwrap() {
+                        HintTarget::Copy(section) => {
+                            copy_section_to_clipboard(hwnd, app, section);
+                        }
+                        target @ HintTarget::Information(_) => {
+                            app.hints.open = if app.hints.open == Some(target) {
+                                None
+                            } else {
+                                Some(target)
+                            };
+                            app.hints.popup = None;
+                        }
+                    }
                     invalidate(hwnd);
                 }
                 VK_ESCAPE if app.footer_link_focused => {
@@ -3711,6 +3969,8 @@ unsafe extern "system" fn window_proc(
         }
         WM_DESTROY => {
             drop_tray_icon(hwnd, app);
+            // SAFETY: releases the window's optional copy-feedback timer.
+            unsafe { KillTimer(hwnd, COPY_FEEDBACK_TIMER_ID) };
             app.handoff_cancelled.store(true, Ordering::Relaxed);
             app.shared.stop.store(true, Ordering::Relaxed);
             if let Some(worker) = &app.worker {
@@ -3878,7 +4138,7 @@ fn footer_line_area(client: RECT, dpi: u32) -> Area {
 }
 
 fn newer_release_tag(app: &App) -> Option<String> {
-    if app.settings.release_check == ReleaseCheckMode::Off {
+    if app.settings.release_check == ReleaseCheckMode::Off || app.copy_feedback.is_some() {
         return None;
     }
     match &*app
@@ -3942,7 +4202,16 @@ fn draw_footer(dc: HDC, client: RECT, app: &App) {
     );
 
     let bounds = rect(footer_line_area(client, app.dpi));
-    if let Some(update) = &status.update {
+    if let Some(feedback) = &app.copy_feedback {
+        let mut bounds = bounds;
+        painter.text(
+            resources.footer,
+            palette.text,
+            feedback,
+            &mut bounds,
+            DT_SINGLELINE | DT_END_ELLIPSIS | DT_VCENTER,
+        );
+    } else if let Some(update) = &status.update {
         let prefix = format!("{} | ", status.version);
         let suffix = format!(" | {} | {}", status.privilege, status.usage);
         let mut left = bounds.left;
@@ -4017,7 +4286,7 @@ fn tab_focus(app: &mut App, backwards: bool) -> Option<Area> {
         app.hints
             .buttons
             .iter()
-            .position(|hint| hint.card == focused)
+            .position(|hint| hint.target == focused)
     });
     let reaches_footer = has_release_link
         && if app.hints.buttons.is_empty() {
@@ -4144,12 +4413,22 @@ fn section_info_button(handle: Area, header: RECT, dpi: u32) -> Area {
     }
 }
 
+fn section_copy_button(handle: Area, header: RECT, dpi: u32) -> Area {
+    let s = |value| scale(value, dpi);
+    let right = handle.left - s(40);
+    Area {
+        left: right - s(42),
+        top: header.top,
+        right,
+        bottom: header.top + s(26),
+    }
+}
+
 impl Dashboard<'_> {
     fn start(&mut self, card: Card, height: i32, note: Option<&'static str>) -> RECT {
         let s = |v| scale(v, self.dpi);
         let (p, r, colors) = (self.painter, self.resources, self.palette);
-        let title_width =
-            (self.columns.width - s(64) - if note.is_some() { s(32) } else { 0 }).max(1);
+        let title_width = (self.columns.width - s(188)).max(1);
         let header_height = p
             .wrapped_height(r.heading, card.title(), title_width)
             .max(s(30));
@@ -4178,6 +4457,7 @@ impl Dashboard<'_> {
             top: bounds.top + s(8),
             bottom: bounds.top + s(8) + header_height,
         };
+        let copy_button = section_copy_button(handle, header, self.dpi);
         let toggle = Area {
             left: bounds.left,
             top: header.top,
@@ -4232,7 +4512,7 @@ impl Dashboard<'_> {
             }
             let mut title = RECT {
                 left: header.left + s(48),
-                right: header.right - s(40) - if note.is_some() { s(32) } else { 0 },
+                right: copy_button.left - s(4),
                 ..header
             };
             p.text(
@@ -4242,11 +4522,32 @@ impl Dashboard<'_> {
                 &mut title,
                 DT_WORDBREAK,
             );
+            let copy_target = HintTarget::Copy(section);
+            self.hints.buttons.push(Hint {
+                target: copy_target,
+                button: copy_button,
+                text: "Copy the visible values in this section to the clipboard.",
+            });
+            if self.hints.focused == Some(copy_target) || self.hints.open == Some(copy_target) {
+                fill_rounded(p.dc, &rect(copy_button), r.track, s(8));
+            }
+            p.text(
+                r.small,
+                colors.accent,
+                "Copy",
+                &mut rect(copy_button),
+                SINGLE_LINE | DT_CENTER,
+            );
         }
         if let Some(text) = note {
             let button = section_info_button(handle, header, self.dpi);
-            self.hints.buttons.push(Hint { card, button, text });
-            if self.hints.focused == Some(card) || self.hints.open == Some(card) {
+            let target = HintTarget::Information(card);
+            self.hints.buttons.push(Hint {
+                target,
+                button,
+                text,
+            });
+            if self.hints.focused == Some(target) || self.hints.open == Some(target) {
                 fill_rounded(p.dc, &rect(button), r.track, s(10));
             }
             if !r.icons.info(p.dc, button.left + s(3), button.top + s(3)) {
@@ -4437,7 +4738,7 @@ impl Dashboard<'_> {
     fn popup(&mut self, client: RECT) {
         let s = |v| scale(v, self.dpi);
         let (p, r) = (self.painter, self.resources);
-        let Some(card) = self.hints.open.or(self.hints.focused) else {
+        let Some(target) = self.hints.open.or(self.hints.focused) else {
             return;
         };
         let bounds = Area {
@@ -4447,7 +4748,7 @@ impl Dashboard<'_> {
             bottom: client.bottom - s(4),
         };
         let Some(hint) = self.hints.buttons.iter().find(|h| {
-            h.card == card && h.button.bottom > bounds.top && h.button.top < client.bottom
+            h.target == target && h.button.bottom > bounds.top && h.button.top < client.bottom
         }) else {
             self.hints.dismiss();
             return;

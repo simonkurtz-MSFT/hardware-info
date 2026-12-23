@@ -1000,20 +1000,26 @@ impl Card {
 
 #[derive(Clone, Copy)]
 pub struct Hint {
-    pub card: Card,
+    pub target: HintTarget,
     pub button: Area,
     pub text: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HintTarget {
+    Information(Card),
+    Copy(SectionId),
 }
 
 #[derive(Default)]
 pub struct Hints {
     pub buttons: Vec<Hint>,
     pub sections: Vec<SectionHit>,
-    pub focused: Option<Card>,
-    pub open: Option<Card>,
+    pub focused: Option<HintTarget>,
+    pub open: Option<HintTarget>,
     pub popup: Option<Area>,
     // Keep the last hover after Escape so pointer jitter cannot reopen the note.
-    hovered: Option<Card>,
+    hovered: Option<HintTarget>,
 }
 
 impl Hints {
@@ -1034,7 +1040,7 @@ impl Hints {
             self.buttons
                 .iter()
                 .find(|h| h.button.contains(x, y))
-                .map(|h| h.card)
+                .map(|h| h.target)
         } else {
             None
         };
@@ -1056,7 +1062,7 @@ impl Hints {
             return None;
         }
         let current = self.focused.or(self.open);
-        let index = self.buttons.iter().position(|h| Some(h.card) == current);
+        let index = self.buttons.iter().position(|h| Some(h.target) == current);
         let next = match (index, backwards) {
             (Some(i), true) => (i + count - 1) % count,
             (Some(i), false) => (i + 1) % count,
@@ -1064,9 +1070,31 @@ impl Hints {
             (None, false) => 0,
         };
         self.dismiss();
-        self.focused = Some(self.buttons[next].card);
+        self.focused = Some(self.buttons[next].target);
         Some(self.buttons[next].button)
     }
+}
+
+pub(crate) fn section_clipboard_text(
+    title: &str,
+    rows: &[Row],
+    show_unavailable: bool,
+    retained: Option<&[bool]>,
+) -> String {
+    let mut text = title.to_string();
+    for row in visible_rows(rows, show_unavailable, retained) {
+        text.push_str("\r\n");
+        if row.value.is_empty() {
+            text.push_str(row.label);
+        } else if row.label.is_empty() {
+            text.push_str(&row.value);
+        } else {
+            text.push_str(row.label);
+            text.push_str(": ");
+            text.push_str(&row.value);
+        }
+    }
+    text
 }
 
 /// Prefer above the icon to keep the reading visible. Touch the button's
