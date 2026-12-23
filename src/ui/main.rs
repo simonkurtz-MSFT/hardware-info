@@ -119,6 +119,8 @@ mod process;
 #[cfg(windows)]
 mod release_check;
 #[cfg(windows)]
+mod sampling;
+#[cfg(windows)]
 mod settings_store;
 #[cfg(windows)]
 mod tray;
