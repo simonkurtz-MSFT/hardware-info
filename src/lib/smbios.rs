@@ -5,8 +5,8 @@
 //! The same table also carries identifying data for the machine and its parts.
 //! This module reads only the fields listed in [`parse`], each by its fixed
 //! offset. Every other field is skipped: it is never copied, shown, stored or
-//! put into any type here. The raw table lives in memory only while [`read`]
-//! parses it and is dropped before `read` returns.
+//! put into any type here. On Windows, the raw table lives in memory only while
+//! `read` parses it and is dropped before `read` returns.
 //!
 //! The parser is pure, so a unit test can prove that identifying strings in a
 //! table never reach its output.

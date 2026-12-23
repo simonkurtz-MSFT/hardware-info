@@ -1,0 +1,38 @@
+Hardware Info Developer CLI (contributor tooling, not the sensor CLI)
+
+Usage: .\start.ps1 <command> [--target native|x64|arm64] [--offline] [-- <app arguments>]
+       bash start.sh <command> [options]
+
+  help          Show this help without compiling, networking or modifying files
+  setup         Prepare the pinned Rust toolchain, CLI and locked dependencies
+  check         Inspect Rust, Cargo, components and the selected target
+  restore       Fetch locked Cargo dependencies
+  packages      Query crates.io for the latest locked registry dependencies
+  format-check  Check formatting without changing files
+  format        Format Rust source files
+  lint          Run Clippy with warnings denied
+  test          Run native tests (Linux: portable library)
+  build         Build development binaries (Linux: portable library)
+  release       Build release binaries (Linux: portable library), without packaging
+  doc           Check Rust documentation with warnings denied
+  validate      Run native Rust CI checks (including Windows Store feature checks)
+  run           Launch the Windows GUI
+  run-cli       Launch the Windows console tool
+
+Run setup once, then run on Windows or validate on either platform. Setup needs
+rustup, network access and a native linker; it does not install OS prerequisites.
+It prepares only the native Rust target unless you request a Windows cross-target.
+Other commands use --locked and never install toolchains or update lockfiles.
+Cargo may fetch missing dependencies; --offline disables this for Cargo commands.
+Only run and run-cli accept arguments after --. Cross-target tests and launches
+are rejected; Windows cross-builds need the matching MSVC tools and SDK.
+
+Examples:
+  .\start.ps1 setup
+  .\start.ps1 run
+  .\start.ps1 run-cli '--' --help
+  bash start.sh setup
+  bash start.sh validate --offline
+
+PowerShell requires the quoted '--' so it is passed to the script.
+See docs/developer-cli.md for prerequisites, CI-only checks and limitations.

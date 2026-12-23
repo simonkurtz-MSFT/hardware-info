@@ -27,6 +27,10 @@ jobs:
           node-version: '26'
       - run: npx --yes markdownlint-cli2@0.24.2 --no-modules
       - run: node --test tests/automation
+      - run: bash start.sh setup
+      - run: rustup run 1.91.0 rustc --edition 2024 --test -D warnings scripts/dev.rs -o target/developer-cli/dev-tests
+      - run: target/developer-cli/dev-tests
+      - run: bash tests/developer-cli/launch.sh
 
   windows-x64:
     name: Windows x64 (format, lint, test, coverage)
@@ -37,15 +41,11 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo clippy --locked --all-targets --features microsoft-store -- -D warnings
-      - name: Check Rust documentation
-        run: cargo doc --locked --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
-      - run: cargo test --locked
-      - run: cargo test --locked --features microsoft-store
+      - run: .\start.ps1 setup --target x64
+      - run: rustup run 1.91.0 rustc --edition 2024 --test -D warnings scripts/dev.rs -o target/developer-cli/dev-tests.exe
+      - run: .\target\developer-cli\dev-tests.exe
+      - run: .\tests\developer-cli\launch.ps1
+      - run: .\start.ps1 validate
 
   rust-coverage:
     name: Windows x64 coverage (informational)
@@ -107,4 +107,5 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      - run: cargo clippy --locked --all-targets --target aarch64-pc-windows-msvc -- -D warnings
+      - run: .\start.ps1 setup --target arm64
+      - run: .\start.ps1 lint --target arm64

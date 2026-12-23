@@ -2,8 +2,12 @@
 
 ## Development prerequisites
 
-Use Windows 11 on x64 or ARM64. Install [Rust with rustup](https://www.rust-lang.org/tools/install); `rust-toolchain.toml` selects the Rust version, components and Windows targets.
-Install Git and Node.js/npm for the repository's automation and documentation checks. CI uses Node.js 26.
+After installing the operating-system prerequisites, run `.\start.ps1 setup` on Windows or `bash start.sh setup` on Linux. That prepares the pinned native Rust toolchain and locked dependencies.
+See the [Developer CLI guide](developer-cli.md) for help, cross-target setup, package checks and network behavior. The setup scripts are contributor tooling, not part of the distributed app.
+
+Use Windows 11 on x64 or ARM64 to build and run the app. Install [Rust with rustup](https://www.rust-lang.org/tools/install); `rust-toolchain.toml` pins the Rust toolchain.
+The Developer CLI uses PowerShell 7.3+ on Windows, or Bash and `setsid` (util-linux) with a native linker for Linux library work.
+Install Node.js/npm only for the separate automation and Markdown checks. CI uses Node.js 26.
 
 Install Visual Studio or [Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) with the C++ build tools and a Windows SDK. In Visual Studio
 Installer, choose **Modify** and select **Desktop development with C++** (or the C++ build tools workload for Build Tools). Under **Individual components**, select:
@@ -65,6 +69,7 @@ Windows and MSVC targets. No reference assets were copied.
 | `src/ui/` | The Windows window application and its UI-only code. |
 | `src/cli/` | The terminal executable and its output rendering. |
 | `.github/scripts/` | Implementation scripts called by GitHub workflows, including the optional MSIX packager. |
+| `start.ps1`, `start.sh`, `scripts/` | Contributor CLI entrypoints, shared dispatch and owned-process supervision; never release payloads. |
 | `src/lib/tests/`, `src/ui/tests/`, `src/cli/tests/` | Unit-test modules attached to their corresponding Rust source modules. |
 | `tests/` | Rust integration-test entrypoints, including `cli.rs` and `privacy.rs`. |
 | `tests/automation/` | Node.js tests for repository automation, including `sync-main.test.cjs`. |
@@ -159,6 +164,11 @@ separate informational job collects coverage after those checks pass. Its Node.j
 hosted ARM64 Windows runner. Tests may compile
 test executables; GitHub builds distributable release executables only in the tag-triggered release packaging job. Markdown lint limits prose and headings to 200 characters per line; tables,
 fenced code blocks and lines containing links are exempt.
+
+CI invokes the shared Developer CLI for host validation and ARM64 cross-lint.
+`validate` includes both ordinary and Store Windows feature gates. Existing Node automation tests and Markdown lint remain separate, as do
+informational coverage and ARM64 cross-lint. Release metadata and archive inspection remain in the release packager.
+The low-level equivalents below remain useful when diagnosing a particular tool.
 
 ```powershell
 cargo fmt --all -- --check

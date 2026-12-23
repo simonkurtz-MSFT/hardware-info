@@ -6,9 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Add a contributor-only Developer CLI with PowerShell and Bash entrypoints, one-step native Rust setup and dependency restore, package checks, builds, lint and tests.
+  Keep the tooling out of Windows distributables; Linux supports portable-library development only.
+
 ### Changed
 
 - Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
+
+### Fixed
+
+- Restrict Windows network-inventory helpers to Windows and test builds, allowing portable-library lint to run on Linux.
 
 ## [1.3.0-beta.1] - 2026-12-23
 

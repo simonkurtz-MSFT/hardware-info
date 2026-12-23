@@ -1,9 +1,7 @@
 # Hardware Info
 
-Hardware Info is a native Windows 11 application and terminal tool for viewing local CPU, GPU, NPU, memory,
-mainboard, battery, storage, display, network adapter, Bluetooth radio, temperature and fan information. The
-window presents network adapters and Bluetooth radios in dedicated cards. It supports x64 and ARM64 and requires
-no drivers or account.
+Hardware Info is a native Windows 11 app and terminal tool for inspecting your computer's hardware.
+It supports x64 and ARM64 without an account or added drivers.
 
 [![Hardware Info window showing system, CPU, GPU, NPU, fan and temperature information](assets/Hardware%20Info%201.1.0-beta.1.png)](assets/Hardware%20Info%201.1.0-beta.1.png)
 
@@ -11,35 +9,54 @@ no drivers or account.
 
 ## Why use it
 
-**Hardware Info is privacy focused** The app reports local hardware details without any telemetry. Hardware readings stay on the computer. Release checks offer Off, Release and Pre-release; Off is
-the default and a channel must be explicitly selected. See [Privacy](docs/privacy.md) for all enforced boundaries.
+Check temperatures and fan speeds, identify components such as your CPU, GPU, storage,
+and network adapters, or inspect battery status. Use the dashboard for a live view
+or the terminal tool for a one-time report. Available readings depend on the hardware.
 
-**100% free and open-source software (FOSS)** Review its code, expand upon it, and compile it from scratch.
-
-**Performant and memory-safe** Rust powers this application. It uses minimal CPU and memory (~ 6 MB).
+Hardware readings stay on your computer. There is no telemetry, and release checks
+are off unless you opt in. The Rust source is available under the MIT license.
 
 ## Get started
 
-Download a matching Windows executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases). To build from source, install Rust with rustup and Visual Studio C++ Build Tools
-with the MSVC tools for your architecture and a Windows SDK; see [development prerequisites](docs/development.md#development-prerequisites).
+Download the Windows x64 or ARM64 ZIP from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases)
+and extract it. Open **Hardware Info.exe** to see the dashboard, or run
+**Hardware Info CLI.exe** in a terminal to print a report. The window asks for
+administrator access by default but can continue as a standard user.
 
-```powershell
+Release executables are not code-signed, so Windows may report an unknown publisher.
+If security software flags the download as malware or potentially unwanted software,
+do not bypass it. See the [user guide](docs/user-guide.md) for app and terminal usage.
+
+## Contribute
+
+Clone the repository and open the checkout:
+
+```shell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
 cd hardware-info
-cargo run --release --locked --bin hardware-info
 ```
 
-The window opens after the build completes.
+**Windows:** Install [Rust with rustup](https://www.rust-lang.org/tools/install),
+PowerShell 7.3+, and the [MSVC build tools and Windows SDK](docs/development.md#development-prerequisites)
+for your architecture. Then prepare the checkout and open the dashboard:
 
-The release executables are named `Hardware Info.exe` and `Hardware Info CLI.exe`. Windows may show the extension depending on Explorer settings; shortcuts can use either application name.
+```powershell
+.\start.ps1 setup
+.\start.ps1 run
+```
 
-The downloaded executables are not code-signed. Windows may warn that the publisher is unknown. A malware or potentially unwanted software detection is a different warning: do not bypass it;
-record the detection name and product and investigate it. Signing Windows releases requires a code-signing certificate. An application has been submitted to SignPath Foundation for code signing.
+**Linux:** Install rustup, Bash, a native C linker, and `setsid` (util-linux).
+Then prepare the checkout and run the portable library checks. The Windows app
+does not run on Linux.
 
-Requirements and source-build details are in [Development layout and tests](docs/development.md). For the window and terminal interfaces, including keyboard behavior and output examples, see the
-[User guide](docs/user-guide.md).
+```bash
+bash start.sh setup
+bash start.sh validate
+```
 
-The default launch asks for Administrator access and can continue as a standard user. Elevation is only a sensor-access and privilege handoff; declining UAC does not prevent the app from opening.
+`setup` prepares the pinned native Rust toolchain and fetches locked dependencies.
+No Node.js is needed for the Developer CLI or normal Rust work. Use
+`.\start.ps1 help` or `bash start.sh help` for more commands, including `validate` on Windows.
 
 ## Project documentation
 
@@ -47,6 +64,7 @@ The default launch asks for Administrator access and can continue as a standard 
 - [Sensors and limitations](docs/sensors.md) - supported readings and honest unavailable states.
 - [Privacy](docs/privacy.md) - local-only behavior and permitted release checks and browser links.
 - [Development layout and tests](docs/development.md) - architecture, test conventions and validation commands.
+- [Developer CLI](docs/developer-cli.md) - contributor setup, package checks and Windows/Linux validation workflows.
 - [Releases](docs/releases.md) - preparation, tagging and publication.
 - [Changelog](CHANGELOG.md) - notable behavior and policy changes.
 
