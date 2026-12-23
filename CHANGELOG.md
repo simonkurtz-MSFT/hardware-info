@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.
+- Use the Bluetooth logo for its dashboard card and align card titles with the header controls.
 
 ## [1.2.0-beta.1] - 2026-12-22
 

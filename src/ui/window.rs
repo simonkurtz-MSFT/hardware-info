@@ -4426,6 +4426,16 @@ fn section_copy_button(handle: Area, header: RECT, dpi: u32) -> Area {
     }
 }
 
+fn section_title_area(header: RECT, left: i32, right: i32, dpi: u32) -> RECT {
+    let offset = scale(3, dpi);
+    RECT {
+        left,
+        top: header.top + offset,
+        right,
+        bottom: header.bottom + offset,
+    }
+}
+
 fn copy_icon(painter: &Painter, button: Area, color: HBRUSH, dpi: u32) {
     let s = |value| scale(value, dpi);
     let left = button.left + (button.right - button.left - s(16)) / 2;
@@ -4561,15 +4571,12 @@ impl Dashboard<'_> {
                     );
                 }
             }
-            let mut title = RECT {
-                left: header.left + s(48),
-                right: (if note.is_some() {
-                    info_button.left
-                } else {
-                    copy_button.left
-                }) - s(4),
-                ..header
-            };
+            let title_right = (if note.is_some() {
+                info_button.left
+            } else {
+                copy_button.left
+            }) - s(4);
+            let mut title = section_title_area(header, header.left + s(48), title_right, self.dpi);
             p.text(
                 r.heading,
                 if selected { colors.accent } else { colors.text },

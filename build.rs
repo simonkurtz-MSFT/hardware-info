@@ -163,7 +163,6 @@ fn main() {
     for name in [
         "system",
         "network",
-        "bluetooth",
         "storage",
         "temperatures",
         "fans",

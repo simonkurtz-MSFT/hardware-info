@@ -5,8 +5,11 @@ use std::collections::BTreeSet;
 #[test]
 fn dashboard_art_keeps_color_and_smooth_transparent_edges_at_display_scales() {
     for size in [24, 30, 36, 48] {
-        for data in CARDS.map(|(_, data)| data).into_iter().chain([INFO]) {
-            let pixels = render(data, size);
+        for pixels in CARDS
+            .map(|(card, data)| render_card(card, data, size))
+            .into_iter()
+            .chain([render(INFO, size)])
+        {
             assert_eq!(pixels.len(), size * size);
             assert_eq!(pixels[0], 0);
             let colors: BTreeSet<_> = pixels.iter().filter(|&&pixel| pixel >> 24 == 255).collect();
@@ -36,11 +39,21 @@ fn network_and_bluetooth_cards_use_distinct_artwork() {
         CARDS
             .iter()
             .find(|(card, _)| *card == target)
+            .map(|(card, data)| render_card(*card, data, 48))
             .expect("card artwork")
-            .1
     };
 
     assert_ne!(artwork(Card::Network), artwork(Card::System));
     assert_ne!(artwork(Card::Bluetooth), artwork(Card::System));
     assert_ne!(artwork(Card::Network), artwork(Card::Bluetooth));
+}
+
+#[test]
+fn bluetooth_art_uses_the_standard_mark_on_a_rounded_blue_tile() {
+    let pixels = render_card(Card::Bluetooth, &[], 48);
+
+    assert_eq!(pixels.len(), 48 * 48);
+    assert_eq!(pixels[0], 0);
+    assert_eq!(pixels[24 * 48 + 24], 0xFFFF_FFFF);
+    assert_eq!(pixels[24 * 48 + 8], 0xFF0A_3D91);
 }
