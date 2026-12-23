@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Keep the scrollbar between the full-width menu and footer, reserving its gutter even when content fits.
 - Pause sensor polling and keep displayed readings fixed during interactive window resizing or moving.
   Resume afterward without extra polls from size messages or replaying missed refreshes.
 

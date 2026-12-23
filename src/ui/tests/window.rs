@@ -125,6 +125,7 @@ fn dashboard() -> App {
         content_height: 0,
         live_span: Cell::new((0, 0)),
         scrollbar: (0, 0, 0),
+        scrollbar_window: null_mut(),
         menu_popup: null_mut(),
         open_menu: None,
         bar_hot: None,
@@ -1221,6 +1222,60 @@ impl Drop for HiddenWindow {
 
 // Positive and negative: exercise native input and sampling messages without
 // the bootstrap, sampler, settings writes, foreground window, or tray icon.
+#[test]
+fn scrollbar_stays_between_full_width_bars_as_content_changes() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetScrollInfo;
+
+    let window = HiddenWindow::new(dashboard());
+    let client_before = window_client_rect(window.0);
+    let scrollbar = app_from_window(window.0).unwrap().scrollbar_window;
+    assert!(!scrollbar.is_null());
+    let dpi = app_from_window(window.0).unwrap().dpi;
+    let mut bounds = window_rect(scrollbar).unwrap();
+    let mut top_left = POINT {
+        x: bounds.left,
+        y: bounds.top,
+    };
+    let mut bottom_right = POINT {
+        x: bounds.right,
+        y: bounds.bottom,
+    };
+    // SAFETY: both points are writable and the parent window belongs to this fixture.
+    unsafe {
+        ScreenToClient(window.0, &mut top_left);
+        ScreenToClient(window.0, &mut bottom_right);
+    }
+    bounds = RECT {
+        left: top_left.x,
+        top: top_left.y,
+        right: bottom_right.x,
+        bottom: bottom_right.y,
+    };
+    assert_eq!(bounds.right, client_before.right);
+    assert_eq!(bounds.left, content_width(client_before.right, dpi));
+    assert_eq!(bounds.top, scale(menu::BAR_HEIGHT, dpi));
+    assert_eq!(bounds.bottom, footer_bounds(client_before, dpi).top);
+    assert_eq!(footer_bounds(client_before, dpi).right, client_before.right);
+
+    for (height, enabled) in [(0, false), (1300, true), (0, false)] {
+        let app = app_from_window(window.0).unwrap();
+        app.content_height = height;
+        clamp_scroll(window.0, app);
+        sync_scrollbar(window.0);
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: this fixture owns the control and `info` is writable.
+        assert_ne!(unsafe { GetScrollInfo(scrollbar, SB_CTL, &mut info) }, 0);
+        assert_eq!(info.nMax - info.nMin + 1 > info.nPage as i32, enabled);
+        let client = window_client_rect(window.0);
+        assert_eq!(client.right, client_before.right);
+        assert_eq!(content_width(client.right, dpi), bounds.left);
+    }
+}
+
 #[test]
 fn hidden_dashboard_scrolls_pauses_and_accepts_samples() {
     let app = dashboard();

@@ -47,6 +47,12 @@ The fixed footer adopts THEME-001, CODE-001 and QA-001 from
 uses the existing native light/dark palette and process meter, keeps release checks opt-in, and
 tests derived footer state with synthetic data; no reference code or assets were copied.
 
+For the content scrollbar, CODE-001 and QA-001 from the same reviewed guides map to
+`src/ui/window.rs` and `src/ui/tests/window.rs`. A native child control reserves its gutter
+independently of overflow; a hidden-window fixture checks its bounds and transitions without
+reading hardware. No reference code or assets were copied. On Windows, also resize the window
+and enable unavailable values to check the visible menu, footer and scrollbar as content changes.
+
 For the interactive move/resize polling pause, CODE-001 and QA-001 from the same reviewed guides
 map to `src/ui/window.rs` and `src/ui/tests/window.rs`. The adaptation retains the existing worker
 and snapshot cache, combines minimize and move/size pause reasons, and wakes the worker only on

@@ -26,6 +26,8 @@ minutes while the window is active; a query may wake an idle drive. See
 
 The window opens while its first sensor sample is collected in the background. With unavailable values enabled, Fans and Temperatures show a collecting message until the sample arrives.
 Otherwise those cards appear only when readings arrive. Additional readings can require scrolling after the initial window sizing.
+The scrollbar stays between the full-width menu bar and footer. Its gutter remains reserved when
+everything fits, so cards do not shift sideways when new readings require scrolling.
 
 The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties are hidden unless unavailable values are enabled.
 The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
