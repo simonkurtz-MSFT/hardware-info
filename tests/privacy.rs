@@ -181,14 +181,16 @@ fn display_configuration_feature_and_apis_are_confined_to_the_window() {
     let code = code_only(&read(&window));
     assert_eq!(code.matches("GetDisplayConfigBufferSizes(").count(), 1);
     assert_eq!(code.matches("QueryDisplayConfig(").count(), 1);
-    assert_eq!(code.matches("DisplayConfigGetDeviceInfo(").count(), 1);
+    assert_eq!(code.matches("DisplayConfigGetDeviceInfo(").count(), 2);
     assert!(!code.contains("DisplayConfigSetDeviceInfo("));
     assert!(!code.contains("SetDisplayConfig("));
     assert!(code.contains("DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME"));
-    assert!(!code.contains("DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME"));
-    assert!(!code.contains("DISPLAYCONFIG_TARGET_DEVICE_NAME"));
+    assert!(code.contains("DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME"));
+    assert!(code.contains("DISPLAYCONFIG_TARGET_DEVICE_NAME"));
     assert!(!code.contains("monitorDevicePath"));
-    assert!(!code.contains("monitorFriendlyDeviceName"));
+    assert!(code.contains("monitorFriendlyDeviceName"));
+    assert!(!code.contains("serialNumber"));
+    assert!(!code.contains("SerialNumber"));
 }
 
 #[test]

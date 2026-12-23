@@ -15,10 +15,11 @@ use std::thread::{self, Thread};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_sys::Win32::Devices::Display::{
-    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
-    QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+    DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+    DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, DISPLAYCONFIG_TARGET_DEVICE_NAME,
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QDC_ONLY_ACTIVE_PATHS,
+    QueryDisplayConfig,
 };
 use windows_sys::Win32::Foundation::{
     COLORREF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, GetLastError, GlobalFree, HINSTANCE,
@@ -230,8 +231,11 @@ fn display_from_path(
     });
 
     let label = display_source_label(path, index + 1);
+    let (manufacturer, model) = display_target_details(path);
     Display {
         label,
+        manufacturer,
+        model,
         resolution,
         refresh_rate: (path.targetInfo.refreshRate.Numerator > 0
             && path.targetInfo.refreshRate.Denominator > 0)
@@ -242,6 +246,29 @@ fn display_from_path(
         orientation: display::orientation(path.targetInfo.rotation),
         connection: display::connection(path.targetInfo.outputTechnology),
     }
+}
+
+fn display_target_details(path: &DISPLAYCONFIG_PATH_INFO) -> (Option<String>, Option<String>) {
+    let mut target = DISPLAYCONFIG_TARGET_DEVICE_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
+            size: size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32,
+            adapterId: path.targetInfo.adapterId,
+            id: path.targetInfo.id,
+        },
+        ..DISPLAYCONFIG_TARGET_DEVICE_NAME::default()
+    };
+    // SAFETY: the request header is initialized with the target adapter and
+    // target ID from this active path, and the full target-name packet is writable.
+    if unsafe { DisplayConfigGetDeviceInfo(&mut target.header) } != 0 {
+        return (None, None);
+    }
+    (
+        display::manufacturer(target.edidManufactureId),
+        hardware_info::device::clean_text(&hardware_info::win::string_from_wide_buf(
+            &target.monitorFriendlyDeviceName,
+        )),
+    )
 }
 
 fn display_source_label(path: &DISPLAYCONFIG_PATH_INFO, ordinal: usize) -> String {

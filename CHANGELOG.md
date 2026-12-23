@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
+
 ## [1.3.0-beta.1] - 2026-12-23
 
 ### Added

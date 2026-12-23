@@ -62,8 +62,8 @@ The current build provides the following guarantees:
   (see [Identifying data is never read](#identifying-data-is-never-read)).
 - **No added drivers or vendor libraries.** The app installs nothing. With administrator rights it can query the existing Microsoft Surface Serial Hub driver for fan readings. It cannot set fan speeds
   or thermal policy. See [Administrator elevation](#administrator-elevation).
-- **Display settings stay local and read-only.** The window queries active display paths and the Windows GDI source name only. It does not request monitor friendly names or device paths, read
-  identifying monitor data, change display settings, or save the results.
+- **Display settings stay local and read-only.** The window queries active display paths, the Windows GDI source name and descriptive target-name fields only. It does not read monitor serial numbers,
+  asset tags, monitor device paths or other identifying data, change display settings, or save the results.
 
 ## What it reads
 
@@ -94,7 +94,7 @@ The current build provides the following guarantees:
 | Battery-class ports (`setupapi.dll`) and read-only battery-tag/status IOCTLs (`kernel32.dll`)                                                               | Power & Battery card: local charge, capacity and state; serial and unique IDs are not read  |
 | Disk interfaces and fixed read-only storage queries (`setupapi.dll`, `kernel32.dll`)                                                                        | Window-only storage inventory, capacity, temperatures and selected NVMe health              |
 | CPU feature checks (`is_x86_feature_detected!` on x64, `is_aarch64_feature_detected!` on ARM64)                                                             | Processor card: instruction sets                                                            |
-| `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and `DisplayConfigGetDeviceInfo` (`user32.dll`)                                                         | Active display count, desktop resolution, refresh rate, orientation and output technology   |
+| `GetDisplayConfigBufferSizes`, `QueryDisplayConfig` and `DisplayConfigGetDeviceInfo` (`user32.dll`)                                                         | Active display count, resolution, refresh rate, orientation, output technology, and descriptive manufacturer/model names |
 
 The storage reader uses `GUID_DEVINTERFACE_DISK`, `IOCTL_DISK_GET_LENGTH_INFO` and fixed
 `IOCTL_STORAGE_QUERY_PROPERTY` requests only. It opens disks read-only, does not request unique device
@@ -126,9 +126,9 @@ The owner approved the `Win32_Globalization` feature and `GetLocaleInfoEx` for l
 requested. The window reads them under the interactive user's existing impersonation scope. `tests/privacy.rs` confines the call and its requested fields. This adds no crate, DLL, network access or
 persistence.
 
-The owner approved `Win32_Devices_Display` for the display card. The window uses only active-path source dimensions, refresh rate, rotation, output technology and the sanitized `DISPLAY<n>` GDI source
-name; it does not request target names or monitor device paths. The card refreshes after Windows sends `WM_DISPLAYCHANGE`. API errors are shown as unavailable with the Windows error code. This adds no
-crate, DLL, network access or persistence; `tests/privacy.rs` pins the feature and confines these APIs to the window.
+The owner approved `Win32_Devices_Display` for the display card. The window uses active-path source dimensions, refresh rate, rotation, output technology, the sanitized `DISPLAY<n>` GDI source name,
+the EDID manufacturer code and the monitor-friendly name. It does not request monitor serials, asset tags or monitor device paths. The card refreshes after Windows sends `WM_DISPLAYCHANGE`. API
+errors are shown as unavailable with the Windows error code. This adds no crate, DLL, network access or persistence; `tests/privacy.rs` pins the feature and confines these APIs to the window.
 
 ## Administrator elevation
 
