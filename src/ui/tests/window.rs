@@ -692,11 +692,40 @@ fn keyboard_reorder_cancel_restores_the_original_section_layout() {
             .move_before(SectionId::System, SectionId::Processor, false)
     );
 
-    cancel_reordering(&mut app, false);
+    assert!(!cancel_reordering(&mut app));
 
     assert_eq!(app.section_layout, original);
     assert!(app.keyboard_reorder.is_none());
     assert!(app.section_drag.is_none());
+}
+
+#[test]
+fn resetting_settings_returns_capture_release_after_clearing_drag_state() {
+    let window = HiddenWindow::new(dashboard());
+    {
+        let app = app_from_window(window.0).unwrap();
+        app.elevated = Some(!cfg!(feature = "microsoft-store"));
+        app.section_drag = Some(SectionId::Displays);
+        app.drop_target = Some(DropTarget {
+            section: SectionId::System,
+            after: false,
+        });
+    }
+
+    let release_capture = {
+        let app = app_from_window(window.0).unwrap();
+        apply_settings_with(window.0, app, Settings::default(), true, |_| Ok(()))
+    };
+
+    assert!(release_capture);
+    {
+        let app = app_from_window(window.0).unwrap();
+        assert!(app.section_drag.is_none());
+        assert!(app.drop_target.is_none());
+    }
+    release_capture_after_update(release_capture, || {
+        window.send(WM_CAPTURECHANGED, 0, 0);
+    });
 }
 
 // Negative tests
@@ -821,6 +850,65 @@ fn dragging_a_section_above_another_commits_the_new_order() {
     assert_eq!(app.section_layout.position(SectionId::Displays), Some(0));
 }
 
+// Capture release may dispatch another message and destroy the owner before it returns.
+#[test]
+fn drag_completion_allows_reentry_and_destruction_during_capture_release() {
+    let window = HiddenWindow::new(dashboard());
+    {
+        let app = app_from_window(window.0).unwrap();
+        app.section_drag = Some(SectionId::Displays);
+        app.drop_target = Some(DropTarget {
+            section: SectionId::System,
+            after: false,
+        });
+    }
+
+    finish_section_drag(window.0, || {
+        window.send(WM_CAPTURECHANGED, 0, 0);
+        {
+            let app = app_from_window(window.0).unwrap();
+            assert!(app.section_drag.is_none());
+            assert!(app.drop_target.is_none());
+            assert_eq!(app.section_layout.position(SectionId::Displays), Some(0));
+        }
+        // SAFETY: this fixture owns the live window on its creating thread.
+        assert_ne!(unsafe { DestroyWindow(window.0) }, 0);
+    });
+
+    assert!(!is_window(window.0));
+}
+
+#[test]
+fn drag_cancellation_clears_state_before_releasing_capture() {
+    let window = HiddenWindow::new(dashboard());
+    {
+        let app = app_from_window(window.0).unwrap();
+        app.section_drag = Some(SectionId::Displays);
+        app.drop_target = Some(DropTarget {
+            section: SectionId::System,
+            after: false,
+        });
+    }
+
+    let release_capture = {
+        let app = app_from_window(window.0).unwrap();
+        cancel_reordering(app)
+    };
+    assert!(release_capture);
+    release_capture_after_update(release_capture, || {
+        window.send(WM_CAPTURECHANGED, 0, 0);
+        {
+            let app = app_from_window(window.0).unwrap();
+            assert!(app.section_drag.is_none());
+            assert!(app.drop_target.is_none());
+        }
+        // SAFETY: this fixture owns the live window on its creating thread.
+        assert_ne!(unsafe { DestroyWindow(window.0) }, 0);
+    });
+
+    assert!(!is_window(window.0));
+}
+
 #[test]
 fn clicking_section_headers_toggles_their_states_independently() {
     let window = HiddenWindow::new(dashboard());
@@ -842,6 +930,24 @@ fn clicking_section_headers_toggles_their_states_independently() {
 }
 
 // Negative tests
+#[test]
+fn drag_completion_without_an_active_drag_does_not_release_capture() {
+    let window = HiddenWindow::new(dashboard());
+    finish_section_drag(window.0, || panic!("no drag owns capture"));
+    assert!(is_window(window.0));
+}
+
+#[test]
+fn clipboard_copy_tolerates_owner_destruction_during_write() {
+    let window = HiddenWindow::new(dashboard());
+    copy_section_to_clipboard_with(window.0, SectionId::System, |_| {
+        // SAFETY: this fixture owns the live window on its creating thread.
+        assert_ne!(unsafe { DestroyWindow(window.0) }, 0);
+        Ok(())
+    });
+    assert!(!is_window(window.0));
+}
+
 #[test]
 fn cancelled_drag_outside_sections_keeps_the_saved_order() {
     let window = HiddenWindow::new(dashboard());
@@ -1621,10 +1727,9 @@ fn tray_registration_reuses_one_icon_and_cleans_up_after_failure_or_mode_change(
         &|_, _| panic!("an existing icon must be reused"),
         &remove,
     ));
-    let app = app_from_window(hwnd).unwrap();
-    drop_tray_icon_with(hwnd, app, &remove);
-    drop_tray_icon_with(hwnd, app, &remove);
-    assert!(app.tray_icon.is_null());
+    drop_tray_icon_with(hwnd, &remove);
+    drop_tray_icon_with(hwnd, &remove);
+    assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
     assert_eq!((add_calls.get(), remove_calls.get()), (2, 1));
 
     assert!(!ensure_tray_icon_with(
@@ -1639,6 +1744,22 @@ fn tray_registration_reuses_one_icon_and_cleans_up_after_failure_or_mode_change(
     ));
     assert!(app_from_window(hwnd).unwrap().tray_icon.is_null());
     assert_eq!((add_calls.get(), remove_calls.get()), (3, 2));
+}
+
+#[test]
+fn tray_removal_can_reenter_after_clearing_the_app_icon() {
+    let window = HiddenWindow::new(dashboard());
+    let icon = app_icon(16);
+    assert!(!icon.is_null());
+    app_from_window(window.0).unwrap().tray_icon = icon;
+
+    drop_tray_icon_with(window.0, &|owner| {
+        assert!(app_from_window(owner).unwrap().tray_icon.is_null());
+        // SAFETY: this fixture owns the live window on its creating thread.
+        assert_ne!(unsafe { DestroyWindow(owner) }, 0);
+    });
+
+    assert!(!is_window(window.0));
 }
 
 #[test]
