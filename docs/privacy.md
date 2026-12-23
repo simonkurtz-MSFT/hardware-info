@@ -1,6 +1,7 @@
 # Privacy
 
-Hardware Info is designed so that nothing it reads can leave your computer. This page states the guarantees, how they are enforced, and how to check them yourself without trusting this document.
+Hardware Info does not transmit data it reads. The window can copy a section's visible values to the local Windows clipboard when you deliberately choose Copy. This page states the guarantees, how
+they are enforced, and how to check them yourself without trusting this document.
 
 ## Author website: approved browser handoff
 
@@ -34,17 +35,28 @@ saved; check results and logs remain in memory and disappear when the window clo
 Separately, you may choose to open the source repository or a release page in your default browser. Opening a link does not enable checks. The browser makes its own request and may use its normal
 cookies or signed-in GitHub session.
 
+## Local clipboard copy
+
+Each visible dashboard section has a copy icon button immediately left of its drag handle. It writes
+that section's currently visible values as plain Unicode text to the Windows clipboard; collapsed
+sections copy only their heading. Values hidden by **Show unavailable values** are omitted, and
+explicitly shown unavailable placeholders are copied as displayed. The app does not read the
+clipboard, save the copied text, or send it anywhere. The text remains in the Windows clipboard until
+replaced or cleared. Pasting or otherwise sharing it is your choice; Windows clipboard history,
+synchronization, or other clipboard managers may apply their own configured behavior.
+
 ## Guarantees
 
 The current build provides the following guarantees:
 
-- **No sensor data leaves the computer.** The opt-in release check sends only an anonymous fixed-host, fixed-path HTTPS request; it never sends readings, hardware details or the installed version.
+- **The app does not transmit sensor data.** The opt-in release check sends only an anonymous fixed-host, fixed-path HTTPS request; it never sends readings, hardware details or the installed version.
   Telemetry, crash reporting, accounts and licensing remain disabled.
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
   switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also explicitly hand the fixed author website to the default browser as described above. These are the only
   program launches; no other document or URL may be opened.
-- **No sensor data at rest.** Readings, device details and history are never written anywhere, and closing the window discards them. The window saves only local preferences (see
-  [What it writes](#what-it-writes)). No files are written.
+- **No app-owned sensor data at rest.** Readings, device details and history are never saved by the app; closing the window discards them. Copy writes only the values you request to the Windows
+  clipboard, where Windows or another clipboard manager may apply its configured history or synchronization behavior. The window saves only local preferences (see [What it writes](#what-it-writes)).
+  No files are written.
 - **No identifying data.** The Processor, Memory and Mainboard details are descriptive only. The program never reads serial numbers, asset tags, unique IDs, MAC addresses or the computer or user name
   (see [Identifying data is never read](#identifying-data-is-never-read)).
 - **No added drivers or vendor libraries.** The app installs nothing. With administrator rights it can query the existing Microsoft Surface Serial Hub driver for fan readings. It cannot set fan speeds
@@ -229,6 +241,11 @@ have not been separately mutation-tested. The identity-data guard (item 6) and t
 the parser; both failed as intended. The tray guards were exercised by importing a balloon-notification flag in `tray.rs`, importing a Shell name in `window.rs` and adding a second message-filter
 call; all three failed as intended. The author-website guard was exercised by adding an unapproved query to the fixed destination; it failed as intended, without launching a browser. The
 privilege-handoff source pins also assert the exact launch APIs, process/token checks, generated arguments, settings impersonation and profile-opening calls.
+
+The window's clipboard writer is confined to `src/ui/window.rs` and uses only the standard Windows
+clipboard and movable global-memory APIs. `tests/privacy.rs` pins those API call sites and verifies
+that the app does not read clipboard contents; this adds no crate, DLL, network request, persistence
+or CLI collection path.
 
 Adding an entry to any allowlist is a privacy decision that requires the owner's explicit approval, a note on this page and a changelog entry.
 

@@ -6,14 +6,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Document Windows development prerequisites and architecture-specific MSVC linker troubleshooting.
+
+## [1.2.0-beta.1] - 2026-12-22
+
 ### Added
 
+- Add a copy-icon button to each visible dashboard section; only its currently visible values are
+  copied to the local Windows clipboard.
 - Allow dashboard sections to collapse independently and restore their collapsed state from the user's saved layout.
 - Expand shared-library regression tests for device enumeration, firmware decoding, unavailable readings and formatting.
 - Cover native device-query failures, incomplete inventories, sampling fallback and malformed topology responses without accessing physical devices in the new fixtures.
 
 ### Changed
 
+- Show the system-wide AC or battery power source reported by `GetSystemPowerStatus`; wattage remains unavailable.
 - Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
 - Replace separate release-check and prerelease toggles with one persisted Off, Release or Pre-release selection, preserving prior explicit opt-ins.
 

@@ -12,7 +12,8 @@ Available zero readings remain visible; absence never means zero or proof that a
 The Displays card is read-only and updates when Windows reports a display configuration change. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or
 cannot perform the query, the card shows the Windows error code. A small vertical gap separates each display's details. Display details are local and are not saved.
 
-Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
+Power & Battery shows the Windows-reported AC or battery power source and each detected battery's available readings.
+Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
 Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
 Battery readings are labeled, including their charging state, battery rate and estimated time to full or remaining time.
@@ -61,6 +62,15 @@ section, Up/Down to reorder it, Left/Right to move it between columns, then Ente
 Escape cancels. The section layout is saved in the current user's settings. Reset to defaults restores
 settings, including left alignment, expanded sections and the original section layout, and clears saved
 window placement.
+
+Each section has a copy icon button immediately left of its drag handle. Tab or Shift+Tab reaches it,
+and Enter or Space copies the section's visible values as plain text; hovering or focusing the icon
+explains the action. Values hidden by **Show unavailable values** are omitted, and placeholders are
+copied only when shown. Collapsed sections copy only their heading. A successful copy is briefly
+confirmed in the footer; failures show a Windows error. The app writes to the local Windows clipboard
+only and does not read, save or transmit the copied text. Windows clipboard history or synchronization
+follows its own settings.
+
 Hover over Settings to open its menu without clicking. The menu remains open after a selection so you can change more than one option. A privilege change may restart the window.
 
 Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid
