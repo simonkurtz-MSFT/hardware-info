@@ -47,21 +47,22 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
-    DestroyIcon, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect, GetCursorPos,
-    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId,
-    HICON, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow, IsWindowVisible, IsZoomed, KillTimer,
-    LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG, MessageBoxW, PostMessageW, PostQuitMessage,
-    RegisterClassExW, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION,
-    SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
-    SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG,
-    SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
-    SWP_NOZORDER, SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE,
-    WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
+    DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, HICON, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow,
+    IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_CTL, SB_LINEDOWN,
+    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SBS_VERT,
+    SCROLLINFO, SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON,
+    SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
+    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
+    SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP,
+    WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
     WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
     WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_OVERLAPPEDWINDOW, WS_VSCROLL,
+    WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -447,6 +448,7 @@ struct App {
     live_span: Cell<(i32, i32)>,
     /// `(scroll limit, page height, position)` last given to the scroll bar.
     scrollbar: (i32, i32, i32),
+    scrollbar_window: HWND,
     /// The open drop-down, or null. Cleared when it reports closing.
     menu_popup: HWND,
     /// Which bar menu `menu_popup` belongs to.
@@ -693,6 +695,7 @@ pub fn run() -> i32 {
         content_height: 0,
         live_span: Cell::new((0, 0)),
         scrollbar: (0, 0, 0),
+        scrollbar_window: null_mut(),
         menu_popup: null_mut(),
         open_menu: None,
         bar_hot: None,
@@ -939,12 +942,12 @@ fn create_dashboard(class_name: &[u16], title: &[u16], instance: HINSTANCE, app:
     let mut state = Some(app);
     // SAFETY: callers supply terminated strings. The registered procedure
     // takes the App from the slot in WM_NCCREATE; the slot lives through the call.
-    unsafe {
+    let hwnd = unsafe {
         CreateWindowExW(
             0,
             class_name.as_ptr(),
             title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VSCROLL,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             START_WIDTH,
@@ -954,7 +957,39 @@ fn create_dashboard(class_name: &[u16], title: &[u16], instance: HINSTANCE, app:
             instance,
             (&raw mut state).cast(),
         )
+    };
+    if hwnd.is_null() {
+        return hwnd;
     }
+    let class = wide("SCROLLBAR");
+    // SAFETY: the class name is terminated, and the child belongs to this live
+    // window and is destroyed by Windows with its parent.
+    let scrollbar = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            null(),
+            WS_CHILD | WS_VISIBLE | SBS_VERT as u32,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            null_mut(),
+            instance,
+            null(),
+        )
+    };
+    if scrollbar.is_null() {
+        // SAFETY: the newly created parent belongs to this thread.
+        unsafe { DestroyWindow(hwnd) };
+        return null_mut();
+    }
+    if let Some(app) = app_from_window(hwnd) {
+        app.scrollbar_window = scrollbar;
+    }
+    sync_scrollbar(hwnd);
+    hwnd
 }
 
 fn place_dashboard(hwnd: HWND) {
@@ -990,7 +1025,8 @@ fn place_dashboard(hwnd: HWND) {
     if unsafe { GetClientRect(hwnd, &mut client) } != 0
         && let Some(app) = app_from_window(hwnd)
     {
-        app.content_height = measure_content(app, client.right - client.left);
+        app.content_height =
+            measure_content(app, content_width(client.right - client.left, app.dpi));
     }
 }
 
@@ -2716,17 +2752,8 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
         screen_width
     };
     let client_width = design_width.min((work_width - extra_width).max(1));
-    let mut content = measure_content(app, client_width);
-    let mut width = client_width + extra_width;
-    if content > max_client {
-        // SAFETY: plain query with no pointer arguments.
-        let bar = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) };
-        width = (width + bar).min(work_width);
-        let actual_width = width - extra_width - bar;
-        if actual_width < client_width {
-            content = measure_content(app, actual_width);
-        }
-    }
+    let content = measure_content(app, content_width(client_width, dpi));
+    let width = client_width + extra_width;
     let client_height =
         (content + scale(MARGIN, dpi) + scale(FOOTER_HEIGHT, dpi)).clamp(min_client, max_client);
     let height = client_height + extra_height;
@@ -2766,7 +2793,7 @@ fn initial_placement(app: &App) -> (i32, i32, i32, i32, i32) {
         return default;
     };
     let client_width = (bounds.width - extra_width).max(1);
-    let content = measure_content(app, client_width);
+    let content = measure_content(app, content_width(client_width, dpi));
     (bounds.x, bounds.y, bounds.width, bounds.height, content)
 }
 
@@ -2910,7 +2937,7 @@ fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
     app.scrollbar = state;
     Some(SCROLLINFO {
         cbSize: size_of::<SCROLLINFO>() as u32,
-        fMask: SIF_RANGE | SIF_PAGE | SIF_POS,
+        fMask: SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
         nMin: 0,
         nMax: limit + page - 1,
         nPage: page as u32,
@@ -2923,19 +2950,41 @@ fn pending_scrollbar(hwnd: HWND, app: &mut App) -> Option<SCROLLINFO> {
 /// the last thing a message handler does: it fetches the `App` itself because
 /// applying a change can re-enter the window procedure.
 fn sync_scrollbar(hwnd: HWND) {
-    let pending = app_from_window(hwnd).and_then(|app| pending_scrollbar(hwnd, app));
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    let scrollbar = app.scrollbar_window;
+    if scrollbar.is_null() {
+        return;
+    }
+    let client = window_client_rect(hwnd);
+    let dpi = app.dpi;
+    let pending = pending_scrollbar(hwnd, app);
+    let width = scrollbar_width(dpi).min((client.right - client.left).max(0));
+    let top = scale(menu::BAR_HEIGHT, dpi).min(client.bottom);
+    let bottom = (client.bottom - scale(FOOTER_HEIGHT, dpi)).max(top);
+    // SAFETY: the child is owned by this live parent; no App borrow is held
+    // across the synchronous window messages from repositioning it.
+    unsafe {
+        SetWindowPos(
+            scrollbar,
+            null_mut(),
+            client.right - width,
+            top,
+            width,
+            bottom - top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
     if let Some(info) = pending {
-        apply_scrollbar(hwnd, &info);
+        apply_scrollbar(scrollbar, &info);
     }
 }
 
-/// Shows, hides or moves the scroll bar. Windows hides it by itself when the
-/// page covers the whole range. A change in visibility resizes the client area
-/// and re-enters the window procedure, so never call this while holding a
-/// borrow of the `App`; use [`sync_scrollbar`].
+/// Updates the child control without holding an App borrow across Win32 calls.
 fn apply_scrollbar(hwnd: HWND, info: &SCROLLINFO) {
-    // SAFETY: `info` is a fully initialized SCROLLINFO for a live window.
-    unsafe { SetScrollInfo(hwnd, SB_VERT, info, 1) };
+    // SAFETY: `info` is a fully initialized SCROLLINFO for a live scroll bar.
+    unsafe { SetScrollInfo(hwnd, SB_CTL, info, 1) };
 }
 
 fn app_from_window<'a>(hwnd: HWND) -> Option<&'a mut App> {
@@ -3266,7 +3315,8 @@ unsafe extern "system" fn window_proc(
             };
             // SAFETY: `client` is a valid out-pointer for this live window.
             if unsafe { GetClientRect(hwnd, &mut client) } != 0 {
-                app.content_height = measure_content(app, client.right - client.left);
+                app.content_height =
+                    measure_content(app, content_width(client.right - client.left, app.dpi));
             }
             clamp_scroll(hwnd, app);
             invalidate(hwnd);
@@ -3679,6 +3729,15 @@ fn client_height(hwnd: HWND) -> i32 {
     rect.bottom - rect.top
 }
 
+fn scrollbar_width(dpi: u32) -> i32 {
+    // SAFETY: this system metric query takes no pointers.
+    unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi).max(0) }
+}
+
+fn content_width(width: i32, dpi: u32) -> i32 {
+    (width - scrollbar_width(dpi)).max(0)
+}
+
 fn window_client_rect(hwnd: HWND) -> RECT {
     let mut rect = RECT {
         left: 0,
@@ -3733,7 +3792,11 @@ fn paint(hwnd: HWND, app: &mut App) {
             let bitmap = CreateCompatibleBitmap(screen, width, height);
             let previous = SelectObject(memory, bitmap as HGDIOBJ);
 
+            if let Some(resources) = app.resources.as_ref() {
+                FillRect(memory, &client, resources.background);
+            }
             let mut content = client;
+            content.right = content.left + content_width(width, app.dpi);
             content.bottom = (content.bottom - scale(FOOTER_HEIGHT, app.dpi)).max(0);
             // SAFETY: the clip rectangle is within this paint's compatible
             // bitmap, which remains live until the DC is deleted below.
@@ -3755,6 +3818,13 @@ fn paint(hwnd: HWND, app: &mut App) {
             app.hints = hints;
             // SAFETY: null resets the clip region on this temporary memory DC.
             SelectClipRgn(memory, null_mut());
+            if let Some(resources) = app.resources.as_ref() {
+                let painter = Painter {
+                    dc: memory,
+                    visible_height: height,
+                };
+                draw_menu_bar(&painter, resources, app.palette(), app, client.right);
+            }
             draw_footer(memory, client, app);
             BitBlt(screen, 0, 0, width, height, memory, 0, 0, SRCCOPY);
             SelectObject(memory, previous);
