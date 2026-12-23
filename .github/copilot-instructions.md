@@ -155,6 +155,10 @@ claims in the UI and documentation and disclose GitHub's visibility of the publi
 This is a desktop application, not a browser-based project, so the local-development-server convention does not apply. Run the window with `cargo run --release --bin hardware-info` and the console
 tool with `cargo run --release --bin hardware-info-cli`.
 
+For Windows build prerequisites and MSVC troubleshooting, follow [development.md](../docs/development.md#development-prerequisites). Check the Rust host and target, installed
+architecture-specific MSVC components and initialized environment before diagnosing a missing linker. When shell invocations do not share environment state, initialize MSVC and run Cargo in
+the same process.
+
 ## Web discovery
 
 Not applicable: this project is not a web app and publishes no site, so it has no `sitemap.xml` or `llms.txt`.

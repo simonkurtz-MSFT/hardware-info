@@ -1,5 +1,62 @@
 # Development layout and tests
 
+## Development prerequisites
+
+Use Windows 11 on x64 or ARM64. Install [Rust with rustup](https://www.rust-lang.org/tools/install); `rust-toolchain.toml` selects the Rust version, components and Windows targets.
+Install Git and Node.js/npm for the repository's automation and documentation checks. CI uses Node.js 26.
+
+Install Visual Studio or [Build Tools for Visual Studio](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio) with the C++ build tools and a Windows SDK. In Visual Studio
+Installer, choose **Modify** and select **Desktop development with C++** (or the C++ build tools workload for Build Tools). Under **Individual components**, select:
+
+- The latest MSVC x64/x86 build tools for x64 builds.
+- The latest MSVC ARM64/ARM64EC build tools for ARM64 builds, including native ARM64 development and x64-to-ARM64 cross-builds. The x64/x86 component alone is not sufficient.
+- A Windows SDK with headers and libraries for the target architectures.
+
+Component names vary by Visual Studio version. See Microsoft's [Build Tools component list](https://learn.microsoft.com/en-us/visualstudio/install/workload-component-id-vs-build-tools) and
+[ARM64 toolchain guidance](https://learn.microsoft.com/en-us/visualstudio/install/visual-studio-on-arm-devices). Adding components changes the machine and may require administrator approval.
+For optional coverage tooling and MSIX prerequisites, see [Local and CI commands](#local-and-ci-commands).
+
+### Verify and troubleshoot MSVC
+
+In the repository, inspect `rustc -vV` for its host triple and run `rustup target list --installed`. Native ARM64 development needs an ARM64 Rust host toolchain as well as an ARM64 MSVC target;
+cross-compilation also needs a linker for the chosen target. The build script runs on the Rust host even when building another target. A successful cross-build is not a native runtime test.
+
+Rust may find MSVC automatically. If it reports `link.exe` missing, first check both the installed architecture-specific components and the command environment rather than assuming Visual Studio
+is absent. For an explicit setup, locate the installation from PowerShell:
+
+```powershell
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+& $vswhere -all -products '*' -property installationPath
+```
+
+If `vswhere.exe` or an installation is absent, install the prerequisites above. After adding missing components, start a new command prompt. In **Command Prompt**, substitute the installation path
+reported above and initialize the native toolchain, using `arm64` on ARM64 or `amd64` on x64:
+
+```cmd
+call "<Visual Studio installation path>\VC\Auxiliary\Build\vcvarsall.bat" arm64
+where link
+where cl
+rustc -vV
+cargo build --release --locked
+```
+
+Both `where` commands should resolve to MSVC tools for the selected target, and the build should succeed. On ARM64, the native tools normally reside under
+`VC\Tools\MSVC\<version>\bin\HostARM64\ARM64`; x64-targeting tools under `HostARM64\x64` do not supply the ARM64 linker. If a linker is still missing, verify the ARM64 component is installed,
+repair the C++ installation if necessary, and inspect the initialization output. Missing headers or libraries may instead indicate an incomplete Windows SDK or environment.
+
+`vcvarsall.bat` modifies only its current command process. For automation starting a fresh PowerShell process per command, invoke environment setup and Cargo in the **same** `cmd.exe` process;
+do not assume that a previous invocation changed later processes. Replace the path and architecture as above:
+
+```powershell
+& $env:ComSpec /d /c 'call "<Visual Studio installation path>\VC\Auxiliary\Build\vcvarsall.bat" arm64 && where link && cargo test --locked'
+if ($LASTEXITCODE -ne 0) { throw "MSVC setup or Cargo failed with exit code $LASTEXITCODE" }
+```
+
+Run the relevant checks below after setup. Native ARM64 tests require an ARM64 Windows machine; an x64 build running under emulation does not establish ARM64 behavior.
+
+This setup guidance adapts QA-001 in the private best-practices collection's `docs/guides/validation-and-releases.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to this project's
+Windows and MSVC targets. No reference assets were copied.
+
 ## Directory ownership
 
 | Path | Owns |

@@ -19,13 +19,16 @@ the default and a channel must be explicitly selected. See [Privacy](docs/privac
 
 ## Get started
 
-Download a matching Windows executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases), or build from source:
+Download a matching Windows executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases). To build from source, install Rust with rustup and Visual Studio C++ Build Tools
+with the MSVC tools for your architecture and a Windows SDK; see [development prerequisites](docs/development.md#development-prerequisites).
 
 ```powershell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
 cd hardware-info
 cargo run --release --locked --bin hardware-info
 ```
+
+The window opens after the build completes.
 
 The release executables are named `Hardware Info.exe` and `Hardware Info CLI.exe`. Windows may show the extension depending on Explorer settings; shortcuts can use either application name.
 
