@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- Show local Ethernet, Wi-Fi and Bluetooth radio hardware details without collecting connection or peripheral data.
+- Add separate Network and Bluetooth dashboard cards for local Ethernet, Wi-Fi and Bluetooth radio details, without collecting connection or peripheral data.
 
 ### Changed
 

@@ -97,20 +97,6 @@ pub fn system_rows(info: &SystemInfo, numbers: &NumberFormat) -> Vec<Row> {
     ));
     rows.extend(component_rows("GPU", &info.gpus));
     rows.extend(component_rows("NPU", &info.npus));
-    append_adapter_rows(
-        &mut rows,
-        &info.network_hardware.network,
-        &[
-            AdapterKind::Ethernet,
-            AdapterKind::Wifi,
-            AdapterKind::OtherNetwork,
-        ],
-    );
-    append_adapter_rows(
-        &mut rows,
-        &info.network_hardware.bluetooth,
-        &[AdapterKind::Bluetooth],
-    );
     rows.push(Row::found("Architecture", architecture_text(info)));
     rows
 }
@@ -164,6 +150,32 @@ fn append_adapter_rows(rows: &mut Vec<Row>, inventory: &AdapterInventory, kinds:
     }
 }
 
+/// Describes wired, wireless, and other physical network adapters.
+pub fn network_rows(info: &SystemInfo) -> Vec<Row> {
+    let mut rows = Vec::new();
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.network,
+        &[
+            AdapterKind::Ethernet,
+            AdapterKind::Wifi,
+            AdapterKind::OtherNetwork,
+        ],
+    );
+    rows
+}
+
+/// Describes Bluetooth radios without listing paired or nearby peripherals.
+pub fn bluetooth_rows(info: &SystemInfo) -> Vec<Row> {
+    let mut rows = Vec::new();
+    append_adapter_rows(
+        &mut rows,
+        &info.network_hardware.bluetooth,
+        &[AdapterKind::Bluetooth],
+    );
+    rows
+}
+
 /// A titled group of rows, such as the processor details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -178,9 +190,9 @@ pub const CPU_HEADING: &str = "Central Processing Unit (CPU)";
 pub const GPU_HEADING: &str = "Graphics Processing Unit (GPU)";
 pub const NPU_HEADING: &str = "Neural Processing Unit (NPU)";
 
-/// The processor, memory and mainboard sections, in display order. A section
-/// with nothing to say is left out, and so is any line whose value the
-/// machine did not report, rather than shown empty.
+/// Detailed report sections in display order, including adapter inventories.
+/// A section with nothing to say is left out, and so is any line whose value
+/// the machine did not report, rather than shown empty.
 pub fn detail_sections(
     info: &SystemInfo,
     snapshot: &Snapshot,
@@ -204,6 +216,8 @@ pub fn detail_sections(
         (NPU_HEADING, npu, true),
         ("Memory", memory_rows(info, snapshot, numbers), true),
         ("Mainboard and BIOS", mainboard_rows(info), false),
+        ("Network", network_rows(info), false),
+        ("Bluetooth", bluetooth_rows(info), false),
     ]
     .into_iter()
     .filter(|(heading, rows, _)| {

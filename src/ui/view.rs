@@ -6,8 +6,8 @@ use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::number_format::NumberFormat;
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, cpu_rows, gpu_rows,
-    mainboard_rows, memory_rows, npu_rows, system_rows,
+    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, bluetooth_rows, cpu_rows,
+    gpu_rows, mainboard_rows, memory_rows, network_rows, npu_rows, system_rows,
 };
 use hardware_info::storage::StorageSnapshot;
 
@@ -46,6 +46,8 @@ pub(crate) struct DashboardRows {
     pub(crate) numbers: NumberFormat,
     pub(crate) system: Vec<Row>,
     pub(crate) system_note: Option<&'static str>,
+    pub(crate) network: Vec<Row>,
+    pub(crate) bluetooth: Vec<Row>,
     pub(crate) displays: Vec<Row>,
     pub(crate) mainboard: Vec<Row>,
     pub(crate) cpu: Vec<Row>,
@@ -148,6 +150,8 @@ impl DashboardRows {
             numbers,
             system,
             system_note,
+            network: network_rows(info),
+            bluetooth: bluetooth_rows(info),
             displays: Vec::new(),
             mainboard: mainboard_rows(info),
             cpu: Vec::new(),
@@ -456,6 +460,8 @@ impl Columns {
     pub fn place(&mut self, card: Card, height: i32) -> Area {
         let right = match card {
             Card::System
+            | Card::Network
+            | Card::Bluetooth
             | Card::Displays
             | Card::Mainboard
             | Card::Power
@@ -516,11 +522,13 @@ pub enum SectionId {
     Graphics,
     NeuralProcessing,
     Memory,
+    Network,
+    Bluetooth,
     App,
 }
 
 impl SectionId {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 14] = [
         Self::System,
         Self::Displays,
         Self::Mainboard,
@@ -532,12 +540,16 @@ impl SectionId {
         Self::Graphics,
         Self::NeuralProcessing,
         Self::Memory,
+        Self::Network,
+        Self::Bluetooth,
         Self::App,
     ];
 
     pub fn card(self) -> Card {
         match self {
             Self::System => Card::System,
+            Self::Network => Card::Network,
+            Self::Bluetooth => Card::Bluetooth,
             Self::Displays => Card::Displays,
             Self::Mainboard => Card::Mainboard,
             Self::Power => Card::Power,
@@ -565,6 +577,8 @@ impl SectionId {
             Self::Graphics => "graphics",
             Self::NeuralProcessing => "neural-processing",
             Self::Memory => "memory",
+            Self::Network => "network",
+            Self::Bluetooth => "bluetooth",
             Self::App => "app",
         }
     }
@@ -584,9 +598,12 @@ impl SectionId {
             | Self::Fans
             | Self::Temperatures
             | Self::Storage => LayoutColumn::Left,
-            Self::Processor | Self::Graphics | Self::NeuralProcessing | Self::Memory => {
-                LayoutColumn::Right
-            }
+            Self::Processor
+            | Self::Graphics
+            | Self::NeuralProcessing
+            | Self::Memory
+            | Self::Network
+            | Self::Bluetooth => LayoutColumn::Right,
             Self::App => LayoutColumn::Balanced,
         }
     }
@@ -628,6 +645,8 @@ impl Default for SectionLayout {
                 SectionId::Graphics,
                 SectionId::NeuralProcessing,
                 SectionId::Memory,
+                SectionId::Network,
+                SectionId::Bluetooth,
             ],
             balanced: Some(SectionId::App),
             collapsed: Vec::new(),
@@ -949,6 +968,8 @@ pub struct KeyboardReorder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Card {
     System,
+    Network,
+    Bluetooth,
     Displays,
     Power,
     Storage,
@@ -966,6 +987,8 @@ impl Card {
     pub fn section(self) -> SectionId {
         match self {
             Self::System => SectionId::System,
+            Self::Network => SectionId::Network,
+            Self::Bluetooth => SectionId::Bluetooth,
             Self::Displays => SectionId::Displays,
             Self::Power => SectionId::Power,
             Self::Storage => SectionId::Storage,
@@ -983,6 +1006,8 @@ impl Card {
     pub fn title(self) -> &'static str {
         match self {
             Self::System => "System",
+            Self::Network => "Network",
+            Self::Bluetooth => "Bluetooth",
             Self::Displays => "Displays",
             Self::Power => "Power & Battery",
             Self::Storage => "Storage",

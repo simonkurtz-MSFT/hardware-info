@@ -7,8 +7,10 @@ macro_rules! art {
     };
 }
 
-pub const CARDS: [(Card, &[u8]); 12] = [
+pub const CARDS: [(Card, &[u8]); 14] = [
     (Card::System, art!("system")),
+    (Card::Network, art!("network")),
+    (Card::Bluetooth, art!("bluetooth")),
     (Card::Displays, art!("system")),
     (Card::Power, art!("system")),
     (Card::Storage, art!("storage")),

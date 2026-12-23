@@ -161,7 +161,7 @@ and `driverVersion`; missing optional values are `null`. Firmware zones remain i
 
 ### Wired, wireless and Bluetooth hardware
 
-The System card and terminal report inventory the present Windows `Net` setup class and Bluetooth setup class
+The Network and Bluetooth cards and terminal report inventory the present Windows `Net` setup class and Bluetooth setup class
 through `setupapi.dll`. Network devices are included only when Windows reports a physical bus enumerator;
 software and virtual adapters are omitted. Ethernet and Wi-Fi labels are used only when the device description
 explicitly identifies the type. Other physical network adapters remain visible as an unclassified network

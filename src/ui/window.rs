@@ -2221,6 +2221,8 @@ fn section_copy_text(app: &App, section: SectionId) -> String {
     let mut retained = None;
     let mut rows = match section {
         SectionId::System => dashboard.system.clone(),
+        SectionId::Network => dashboard.network.clone(),
+        SectionId::Bluetooth => dashboard.bluetooth.clone(),
         SectionId::Displays => dashboard.displays.clone(),
         SectionId::Mainboard => dashboard.mainboard.clone(),
         SectionId::Power => {
@@ -5032,6 +5034,12 @@ fn draw_ordered_sections(board: &mut Dashboard<'_>, app: &App, rows: &DashboardR
             Card::System => {
                 board.rows(card, &rows.system, rows.system_note);
             }
+            Card::Network => {
+                board.rows(card, &rows.network, None);
+            }
+            Card::Bluetooth => {
+                board.rows(card, &rows.bluetooth, None);
+            }
             Card::Displays => {
                 board.rows(card, &rows.displays, None);
             }
@@ -5379,6 +5387,8 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
             ),
         ),
         (Card::Memory, &rows.memory, None),
+        (Card::Network, &rows.network, None),
+        (Card::Bluetooth, &rows.bluetooth, None),
     ] {
         if let Some(body) = board.rows(card, rows, note) {
             live_span.0 = live_span.0.min(body.top + app.scroll);

@@ -29,3 +29,18 @@ fn storage_card_uses_dedicated_artwork() {
 
     assert_ne!(artwork(Card::Storage), artwork(Card::System));
 }
+
+#[test]
+fn network_and_bluetooth_cards_use_distinct_artwork() {
+    let artwork = |target| {
+        CARDS
+            .iter()
+            .find(|(card, _)| *card == target)
+            .expect("card artwork")
+            .1
+    };
+
+    assert_ne!(artwork(Card::Network), artwork(Card::System));
+    assert_ne!(artwork(Card::Bluetooth), artwork(Card::System));
+    assert_ne!(artwork(Card::Network), artwork(Card::Bluetooth));
+}

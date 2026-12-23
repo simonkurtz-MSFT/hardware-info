@@ -356,6 +356,8 @@ fn text_report_lists_the_detail_sections_after_the_fans() {
         "\nNeural Processing Unit (NPU)\n",
         "\nMemory\n",
         "\nMainboard and BIOS\n",
+        "\nNetwork\n",
+        "\nBluetooth\n",
     ]
     .iter()
     .map(|needle| {
