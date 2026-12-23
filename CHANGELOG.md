@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Add an opt-in synthetic storage refresh measurement and document the baseline and its limitations.
+
 ### Changed
 
 - Separate dashboard worker polling and its mailbox from the native window host without changing sampling behavior.
