@@ -57,6 +57,9 @@ Run the relevant checks below after setup. Native ARM64 tests require an ARM64 W
 This setup guidance adapts QA-001 in the private best-practices collection's `docs/guides/validation-and-releases.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to this project's
 Windows and MSVC targets. No reference assets were copied.
 
+The contribution guidance in `CONTRIBUTING.md` adapts the collection's `CONTRIBUTING.md` and `.github/instructions/documentation.instructions.md` at the same commit to this project's
+issue-first workflow and Windows validation. No reference assets were copied.
+
 ## Directory ownership
 
 | Path | Owns |

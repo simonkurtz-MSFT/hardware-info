@@ -234,7 +234,8 @@ these preferences and reads and writes nothing.
 3. Source code under `src/` uses a network, process-launching or dynamic-loading API. The handoff exceptions are confined to `src/ui/elevation.rs`: one `ShellExecuteExW` call with the `runas` verb,
    this program's own path and generated numeric settings arguments; and one `CreateProcessWithTokenW` call using the interactive shell token and this program's own path. Separate checks pin the child
    image/token verification, query-only shell process access, bounded cleanup, and settings-store impersonation plus `RegOpenCurrentUser`. Pinned `ShellExecuteW` calls in
-   `src/ui/github_links.rs` may open only the fixed author website, source repository, validated release page, or local/versioned privacy policy with `open`, no arguments and explicit command activation.
+   `src/ui/github_links.rs` may open only the fixed author website, source repository, validated release page, or local/versioned privacy policy with `open`, no arguments and explicit
+   command activation.
    The only other use of the Shell API allowed is the fixed list of names
    `src/ui/tray.rs` imports (add, set the version of and delete one notification-area icon); a third test pins that list, the four `Shell_NotifyIconW` calls, the tooltip and the absence of balloon
    notifications, and a fourth confines `ChangeWindowMessageFilterEx` to one call for the taskbar-created message. Any other use of the Shell API, anywhere, fails.

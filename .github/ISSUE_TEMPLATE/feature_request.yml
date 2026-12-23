@@ -1,0 +1,32 @@
+name: Feature request
+description: Suggest a new feature or improvement.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Do not include serial numbers, device identifiers, computer or user names, credentials, or other sensitive information.
+        Review screenshots and diagnostic output before posting.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: What problem are you trying to solve, and who would benefit?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the feature or improvement you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives and additional context
+      description: Describe any alternatives you considered or other useful context.
+    validations:
+      required: false
