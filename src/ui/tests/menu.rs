@@ -24,7 +24,9 @@ fn menus_keep_both_bar_items_reachable_near_the_bottom_or_on_a_short_screen() {
 }
 
 use super::*;
-use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
+use crate::settings::{
+    LabelAlignment, MinimizeTo, RefreshInterval, ReleaseCheckMode, RunAs, TemperatureUnit, Theme,
+};
 
 fn identity(value: i32) -> i32 {
     value
@@ -50,7 +52,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
     if !cfg!(feature = "microsoft-store") {
         defaults.push("Administrator");
     }
-    defaults.extend(["Taskbar", "Left aligned", "Off", "Stable releases only"]);
+    defaults.extend(["Taskbar", "Left aligned", "Off"]);
     assert_eq!(checked_labels(&Settings::default()), defaults);
     let changed = Settings {
         refresh: RefreshInterval::FiveSeconds,
@@ -58,8 +60,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
         theme: Theme::Dark,
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
-        check_for_updates: false,
-        include_prereleases: false,
+        release_check: ReleaseCheckMode::PreRelease,
         show_unavailable: false,
         label_alignment: LabelAlignment::Right,
     };
@@ -67,12 +68,7 @@ fn checks_exactly_the_current_choice_in_each_group() {
     if !cfg!(feature = "microsoft-store") {
         changed_labels.push("Standard user");
     }
-    changed_labels.extend([
-        "System tray",
-        "Right aligned",
-        "Off",
-        "Stable releases only",
-    ]);
+    changed_labels.extend(["System tray", "Right aligned", "Pre-release"]);
     assert_eq!(checked_labels(&changed), changed_labels);
 }
 
@@ -104,8 +100,7 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
         theme: Theme::Light,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::Taskbar,
-        check_for_updates: false,
-        include_prereleases: false,
+        release_check: ReleaseCheckMode::Off,
         show_unavailable: true,
         label_alignment: LabelAlignment::Right,
     };
@@ -125,6 +120,14 @@ fn commands_change_one_setting_and_reset_restores_the_defaults() {
     let tray = settings_for_command(current, ID_MINIMIZE + 1).unwrap();
     assert_eq!(tray.minimize_to, MinimizeTo::SystemTray);
     assert_eq!(tray.run_as, current.run_as);
+    for (offset, mode) in ReleaseCheckMode::ALL.into_iter().enumerate() {
+        assert_eq!(
+            settings_for_command(current, ID_RELEASE_CHECK + offset as u32)
+                .unwrap()
+                .release_check,
+            mode
+        );
+    }
     assert_eq!(
         settings_for_command(current, ID_RESET),
         Some(Settings::default())
@@ -381,7 +384,7 @@ fn texts(entries: &[Entry]) -> Vec<&'static str> {
 
 #[test]
 fn about_states_version_developer_repository_and_license_from_the_manifest() {
-    let entries = about_entries();
+    let entries = about_entries(ReleaseCheckMode::Release);
     let texts = texts(&entries);
     assert!(texts.contains(&"Hardware Info"));
     assert!(texts.contains(&format!("Version {}", hardware_info::VERSION).as_str()));
@@ -398,7 +401,7 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
 
 #[test]
 fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_activation() {
-    let entries = about_entries();
+    let entries = about_entries(ReleaseCheckMode::Release);
     let selectable: Vec<_> = entries
         .iter()
         .enumerate()
@@ -458,7 +461,7 @@ fn newer_release_is_a_selectable_link_directly_below_the_installed_version() {
         tag: "v2.0.0".to_string(),
         published_at: Some("2026-01-01".to_string()),
     };
-    let entries = about_entries_with_status(&status, Some("2026-01-02"));
+    let entries = about_entries_with_status(&status, Some("2026-01-02"), ReleaseCheckMode::Release);
     assert!(matches!(entries[1], Entry::Text(text) if text.starts_with("Version ")));
     assert_eq!(
         entries[2],
@@ -469,7 +472,10 @@ fn newer_release_is_a_selectable_link_directly_below_the_installed_version() {
     );
     assert_eq!(entries[2].id(), Some(ID_OPEN_RELEASE));
     assert_eq!(step(&entries, None, true), Some(2));
-    assert_eq!(entries.len(), about_entries().len() + 1);
+    assert_eq!(
+        entries.len(),
+        about_entries(ReleaseCheckMode::Release).len() + 1
+    );
 }
 
 // Negative tests
@@ -482,7 +488,7 @@ fn no_release_link_is_shown_without_a_newer_release() {
         ReleaseStatus::UpToDate,
         ReleaseStatus::Failed("Check failed".to_string()),
     ] {
-        let entries = about_entries_with_status(&status, None);
+        let entries = about_entries_with_status(&status, None, ReleaseCheckMode::Release);
         assert!(
             entries
                 .iter()
@@ -500,7 +506,27 @@ fn each_bar_menu_opens_its_own_rows_at_its_own_width() {
         BarMenu::Settings.entries(&settings),
         settings_entries(&settings)
     );
-    assert_eq!(BarMenu::About.entries(&settings), about_entries());
+    assert_eq!(
+        BarMenu::About.entries(&settings),
+        about_entries(settings.release_check)
+    );
     assert!(BarMenu::About.popup_width() > BarMenu::Settings.popup_width());
     assert_eq!(BarMenu::About.title(), "About");
+}
+
+// Negative tests
+#[test]
+fn release_checks_off_hides_the_manual_check_and_results() {
+    let status = crate::release_check::ReleaseStatus::Newer {
+        tag: "v2.0.0".to_string(),
+        published_at: None,
+    };
+    let entries = about_entries_with_status(&status, None, ReleaseCheckMode::Off);
+    assert!(entries.iter().all(|entry| {
+        entry.id() != Some(ID_CHECK_RELEASE) && entry.id() != Some(ID_OPEN_RELEASE)
+    }));
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        Entry::Text("Select Release or Pre-release in Settings to check.")
+    )));
 }

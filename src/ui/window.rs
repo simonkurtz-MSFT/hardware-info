@@ -87,8 +87,8 @@ use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
 use crate::process::ProcessMeter;
 use crate::release_check;
 use crate::settings::{
-    HandoffWindowAction, LabelAlignment, MinimizeTo, RunAs, Settings, StartupAction,
-    TransitionDecision, transition_decision,
+    HandoffWindowAction, LabelAlignment, MinimizeTo, ReleaseCheckMode, RunAs, Settings,
+    StartupAction, TransitionDecision, transition_decision,
 };
 use crate::settings_store;
 use crate::status_bar::{FooterStatus, footer_status};
@@ -821,7 +821,7 @@ fn checked_date() -> Option<String> {
 }
 
 fn start_release_check(hwnd: HWND, app: &mut App) {
-    if app.release_check_pending {
+    if app.release_check_pending || !app.settings.release_check.is_enabled() {
         return;
     }
     app.release_check_pending = true;
@@ -832,10 +832,10 @@ fn start_release_check(hwnd: HWND, app: &mut App) {
         .unwrap_or_else(PoisonError::into_inner) = release_check::ReleaseStatus::Checking;
     app.release_last_checked = checked_date();
     let status: Arc<Mutex<release_check::ReleaseStatus>> = Arc::clone(&app.release_status);
-    let include_prereleases = app.settings.include_prereleases;
+    let mode = app.settings.release_check;
     let owner = hwnd as usize;
     thread::spawn(move || {
-        let result = release_check::check(env!("CARGO_PKG_VERSION"), include_prereleases);
+        let result = release_check::check(env!("CARGO_PKG_VERSION"), mode);
         let result = match result {
             Ok(result) => result,
             Err(error) => release_check::ReleaseStatus::Failed(error),
@@ -865,7 +865,7 @@ fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Setti
             // SAFETY: `hwnd` is a live window owned by this thread.
             unsafe { ShowWindow(hwnd, SW_SHOW) };
             if let Some(app) = app_from_window(hwnd)
-                && app.settings.check_for_updates
+                && app.settings.release_check.is_enabled()
             {
                 start_release_check(hwnd, app);
             }
@@ -1809,7 +1809,11 @@ fn toggle_menu_with(hwnd: HWND, menu: BarMenu, from_keyboard: bool, open: OpenPo
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        menu::about_entries_with_status(&status, app.release_last_checked.as_deref())
+        menu::about_entries_with_status(
+            &status,
+            app.release_last_checked.as_deref(),
+            app.settings.release_check,
+        )
     } else {
         menu.entries(&app.settings)
     };
@@ -1860,7 +1864,11 @@ fn refresh_about_menu(hwnd: HWND) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
-    let entries = menu::about_entries_with_status(&status, app.release_last_checked.as_deref());
+    let entries = menu::about_entries_with_status(
+        &status,
+        app.release_last_checked.as_deref(),
+        app.settings.release_check,
+    );
     let mut anchor = POINT {
         x: menu::bar_item(BarMenu::About, |value| scale(value, app.dpi)).left,
         y: scale(menu::BAR_HEIGHT, app.dpi),
@@ -3790,6 +3798,9 @@ fn footer_line_area(client: RECT, dpi: u32) -> Area {
 }
 
 fn newer_release_tag(app: &App) -> Option<String> {
+    if app.settings.release_check == ReleaseCheckMode::Off {
+        return None;
+    }
     match &*app
         .release_status
         .lock()
