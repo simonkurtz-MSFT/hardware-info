@@ -427,7 +427,24 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
         "{texts:?}"
     );
     assert!(texts.contains(&"MIT License"));
-    assert!(texts.contains(&"Hardware readings stay on this computer."));
+}
+
+#[test]
+fn about_shows_only_the_privacy_policy_command() {
+    for mode in [ReleaseCheckMode::Off, ReleaseCheckMode::Release] {
+        let entries = about_entries(mode);
+        assert!(entries.ends_with(&[
+            Entry::Separator,
+            Entry::Command {
+                id: ID_PRIVACY_POLICY,
+                label: "Privacy Policy",
+            },
+        ]));
+        let labels = texts(&entries);
+        assert!(!labels.contains(&"Privacy"));
+        assert!(!labels.contains(&"Hardware readings stay on this computer."));
+        assert!(!labels.contains(&"The policy opens only when selected."));
+    }
 }
 
 #[test]
@@ -477,7 +494,7 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
         entry,
         Entry::Command {
             id: ID_PRIVACY_POLICY,
-            label: "Privacy policy",
+            label: "Privacy Policy",
         }
     )));
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));

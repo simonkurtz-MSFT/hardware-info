@@ -73,6 +73,10 @@ issue-first workflow and Windows validation. No reference assets were copied.
 | `tests/automation/` | Node.js tests for repository automation, including `sync-main.test.cjs`. |
 | `docs/` | Project documentation and contributor guidance. |
 
+Release packaging renders `docs/privacy.md` as root-level `privacy.txt` using `.github/scripts/privacy-text.cjs`;
+`tests/automation/privacy-text.test.cjs` covers the supported formatting and missing-input failures.
+The ZIP smoke check rejects a `docs` folder or unexpected root entries.
+
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
 
 Window creation, privilege-handoff discovery and tray recovery use the same exact title.

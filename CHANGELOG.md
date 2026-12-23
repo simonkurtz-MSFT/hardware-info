@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Bundle a plain-text privacy policy at the ZIP root instead of a documentation folder, and open it from About.
+- Simplify the privacy policy and show only its link in About.
+
 ## [1.3.0-beta.2] - 2026-12-23
 
 ### Added

@@ -616,7 +616,7 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
     assert!(compact.contains("letdestination=wide(SOURCE_CODE_URL);"));
     assert!(compact.contains("pubfnopen_privacy_policy(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("wide(PRIVACY_POLICY_URL)"));
-    assert!(compact.contains("directory.join(\"docs\").join(\"privacy.md\")"));
+    assert!(compact.contains("directory.join(\"privacy.txt\")"));
     assert!(compact.contains("filter(|path|path.is_file())"));
     assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
