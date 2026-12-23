@@ -17,12 +17,12 @@ use windows_sys::Win32::Security::{ImpersonateLoggedOnUser, RevertToSelf};
 use windows_sys::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows_sys::Win32::System::Registry::{
     HKEY, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
-    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW,
-    RegOpenCurrentUser, RegSetValueExW,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteValueW,
+    RegGetValueW, RegOpenCurrentUser, RegSetValueExW,
 };
 
 use crate::placement::{Bounds, SavedPlacement};
-use crate::settings::Settings;
+use crate::settings::{ReleaseCheckMode, Settings};
 use crate::view::SectionLayout;
 use hardware_info::win::wide;
 
@@ -37,8 +37,9 @@ const WINDOW_TOP_VALUE: &str = "WindowTop";
 const WINDOW_WIDTH_VALUE: &str = "WindowWidth";
 const WINDOW_HEIGHT_VALUE: &str = "WindowHeight";
 const WINDOW_DPI_VALUE: &str = "WindowDpi";
-const CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
-const INCLUDE_PRERELEASES_VALUE: &str = "IncludePrereleases";
+const RELEASE_CHECK_MODE_VALUE: &str = "ReleaseCheckMode";
+const LEGACY_CHECK_FOR_UPDATES_VALUE: &str = "CheckForUpdates";
+const LEGACY_INCLUDE_PRERELEASES_VALUE: &str = "IncludePrereleases";
 const SHOW_UNAVAILABLE_VALUE: &str = "ShowUnavailable";
 const SECTION_LAYOUT_VALUE: &str = "SectionLayout";
 const LABEL_ALIGNMENT_VALUE: &str = "LabelAlignment";
@@ -175,14 +176,23 @@ fn load_from(key: &str) -> Settings {
 }
 
 fn load_at(root: HKEY, key: &str) -> Settings {
+    // Keep an existing explicit opt-in, but invalid values in the new setting
+    // remain Off rather than falling back to the legacy values.
+    let release_check = match read_dword_result(root, key, RELEASE_CHECK_MODE_VALUE) {
+        Ok(Some(value)) => ReleaseCheckMode::from_stored(value).unwrap_or(ReleaseCheckMode::Off),
+        Ok(None) => ReleaseCheckMode::from_legacy(
+            read_dword(root, key, LEGACY_CHECK_FOR_UPDATES_VALUE),
+            read_dword(root, key, LEGACY_INCLUDE_PRERELEASES_VALUE),
+        ),
+        Err(_) => ReleaseCheckMode::Off,
+    };
     Settings::from_stored([
         read_dword(root, key, REFRESH_VALUE),
         read_dword(root, key, UNIT_VALUE),
         read_dword(root, key, THEME_VALUE),
         read_dword(root, key, RUN_AS_VALUE),
         read_dword(root, key, MINIMIZE_VALUE),
-        read_dword(root, key, CHECK_FOR_UPDATES_VALUE),
-        read_dword(root, key, INCLUDE_PRERELEASES_VALUE),
+        Some(release_check.stored()),
         read_dword(root, key, SHOW_UNAVAILABLE_VALUE),
         read_dword(root, key, LABEL_ALIGNMENT_VALUE),
     ])
@@ -232,6 +242,10 @@ fn load_section_layout_at(root: HKEY, key: &str) -> Result<SectionLayout, u32> {
 }
 
 fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
+    read_dword_result(root, key, name).ok().flatten()
+}
+
+fn read_dword_result(root: HKEY, key: &str, name: &str) -> Result<Option<u32>, u32> {
     let subkey = wide(key);
     let value = wide(name);
     let mut data: u32 = 0;
@@ -248,7 +262,11 @@ fn read_dword(root: HKEY, key: &str, name: &str) -> Option<u32> {
             &mut size,
         )
     };
-    (status == 0).then_some(data)
+    match status {
+        0 => Ok(Some(data)),
+        ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(None),
+        error => Err(error),
+    }
 }
 
 fn read_placement_dword(root: HKEY, key: &str, name: &str) -> Result<Option<u32>, u32> {
@@ -309,25 +327,38 @@ fn save_at(root: HKEY, key: &str, settings: &Settings) -> Result<(), u32> {
         theme,
         run_as,
         minimize_to,
-        check_for_updates,
-        include_prereleases,
+        release_check,
         show_unavailable,
         label_alignment,
     ] = settings.to_stored();
     let mut first_error = None;
+    let mut release_check_saved = false;
     for (name, value) in [
         (REFRESH_VALUE, refresh),
         (UNIT_VALUE, unit),
         (THEME_VALUE, theme),
         (RUN_AS_VALUE, run_as),
         (MINIMIZE_VALUE, minimize_to),
-        (CHECK_FOR_UPDATES_VALUE, check_for_updates),
-        (INCLUDE_PRERELEASES_VALUE, include_prereleases),
+        (RELEASE_CHECK_MODE_VALUE, release_check),
         (SHOW_UNAVAILABLE_VALUE, show_unavailable),
         (LABEL_ALIGNMENT_VALUE, label_alignment),
     ] {
-        if let Err(error) = set_dword(handle, name, value) {
-            first_error.get_or_insert(error);
+        match set_dword(handle, name, value) {
+            Ok(()) if name == RELEASE_CHECK_MODE_VALUE => release_check_saved = true,
+            Ok(()) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if release_check_saved {
+        for name in [
+            LEGACY_CHECK_FOR_UPDATES_VALUE,
+            LEGACY_INCLUDE_PRERELEASES_VALUE,
+        ] {
+            if let Err(error) = delete_value(handle, name) {
+                first_error.get_or_insert(error);
+            }
         }
     }
     // SAFETY: `handle` was opened above and is closed exactly once.
@@ -432,6 +463,17 @@ fn set_dword(handle: HKEY, name: &str, value: u32) -> Result<(), u32> {
         )
     };
     (status == 0).then_some(()).ok_or(status)
+}
+
+fn delete_value(handle: HKEY, name: &str) -> Result<(), u32> {
+    let name = wide(name);
+    // SAFETY: `handle` is open for writing and `name` is NUL-terminated.
+    let status = unsafe { RegDeleteValueW(handle, name.as_ptr()) };
+    if status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        (status == 0).then_some(()).ok_or(status)
+    }
 }
 
 #[cfg(test)]

@@ -15,6 +15,8 @@ use windows_sys::Win32::Networking::WinHttp::{
 
 use hardware_info::win::wide;
 
+use crate::settings::ReleaseCheckMode;
+
 const USER_AGENT: &str = "Hardware-Info-Release-Check";
 const MAX_RESPONSE: usize = 512 * 1024;
 
@@ -156,8 +158,11 @@ fn json_bool(body: &str, key: &str) -> Option<bool> {
 fn newest_release(
     body: &str,
     installed: &str,
-    include_prereleases: bool,
+    mode: ReleaseCheckMode,
 ) -> Option<(String, Option<String>)> {
+    if !mode.is_enabled() {
+        return None;
+    }
     let installed = parse_semver(installed)?;
     let mut newest = None;
     let mut search_from = 0;
@@ -173,14 +178,17 @@ fn newest_release(
         if json_bool(object, "draft") != Some(false) {
             continue;
         }
-        let is_prerelease = json_bool(object, "prerelease") == Some(true);
-        if is_prerelease && !include_prereleases {
-            continue;
-        }
         if !valid_tag(&tag) {
             continue;
         }
         let version = parse_semver(&tag)?;
+        let is_prerelease = version.prerelease.is_some();
+        if json_bool(object, "prerelease") != Some(is_prerelease) {
+            continue;
+        }
+        if is_prerelease != (mode == ReleaseCheckMode::PreRelease) {
+            continue;
+        }
         if semver_cmp(&version, &installed).is_gt()
             && newest
                 .as_ref()
@@ -205,7 +213,10 @@ fn valid_tag(tag: &str) -> bool {
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '+' | 'v'))
 }
 
-pub fn check(installed: &str, include_prereleases: bool) -> Result<ReleaseStatus, String> {
+pub fn check(installed: &str, mode: ReleaseCheckMode) -> Result<ReleaseStatus, String> {
+    if !mode.is_enabled() {
+        return Err("Release checks are off".to_string());
+    }
     // SAFETY: agent is a NUL-terminated fixed string. The returned session handle
     // is closed with every handle released below.
     let session = unsafe {
@@ -364,7 +375,7 @@ pub fn check(installed: &str, include_prereleases: bool) -> Result<ReleaseStatus
         WinHttpCloseHandle(session);
     };
     let body = String::from_utf8(body).map_err(|_| "GitHub returned invalid UTF-8".to_string())?;
-    match newest_release(&body, installed, include_prereleases) {
+    match newest_release(&body, installed, mode) {
         Some((tag, published_at)) => Ok(ReleaseStatus::Newer { tag, published_at }),
         None => Ok(ReleaseStatus::UpToDate),
     }

@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
+- Replace separate release-check and prerelease toggles with one persisted Off, Release or Pre-release selection, preserving prior explicit opt-ins.
 
 ### Fixed
 

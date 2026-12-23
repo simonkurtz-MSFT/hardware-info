@@ -2,7 +2,8 @@
 //! code so its behavior can be unit tested.
 
 use crate::settings::{
-    LabelAlignment, MinimizeTo, RefreshInterval, RunAs, Settings, TemperatureUnit, Theme,
+    LabelAlignment, MinimizeTo, RefreshInterval, ReleaseCheckMode, RunAs, Settings,
+    TemperatureUnit, Theme,
 };
 use crate::view::Area;
 
@@ -13,8 +14,7 @@ const ID_UNIT: u32 = 1200;
 const ID_THEME: u32 = 1300;
 const ID_RUN_AS: u32 = 1400;
 const ID_MINIMIZE: u32 = 1500;
-const ID_UPDATE_CHECK: u32 = 1600;
-const ID_PRERELEASE_CHECK: u32 = 1610;
+const ID_RELEASE_CHECK: u32 = 1600;
 const ID_SHOW_UNAVAILABLE: u32 = 1700;
 const ID_LABEL_ALIGNMENT: u32 = 1800;
 pub const ID_RESET: u32 = 1900;
@@ -79,7 +79,7 @@ impl BarMenu {
     pub fn entries(self, settings: &Settings) -> Vec<Entry> {
         match self {
             Self::Settings => settings_entries(settings),
-            Self::About => about_entries(),
+            Self::About => about_entries(settings.release_check),
         }
     }
 }
@@ -144,17 +144,27 @@ impl Entry {
 /// The About drop-down: what the program is, who wrote it and where its source
 /// is. Build facts come from the package manifest. The author's website and
 /// source repository are selectable fixed destinations.
-pub fn about_entries() -> Vec<Entry> {
-    vec![
+pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
+    let mut entries = vec![
         Entry::Title("Hardware Info"),
         Entry::Text(concat!("Version ", env!("CARGO_PKG_VERSION"))),
         Entry::Separator,
         Entry::Heading("Releases"),
-        Entry::Command {
+    ];
+    if release_check.is_enabled() {
+        entries.push(Entry::Command {
             id: ID_CHECK_RELEASE,
             label: "Check for a newer release",
-        },
-        Entry::Text("Automatic startup checks are opt-in."),
+        });
+        entries.push(Entry::Text(
+            "Startup checks use the selected release channel.",
+        ));
+    } else {
+        entries.push(Entry::Text(
+            "Select Release or Pre-release in Settings to check.",
+        ));
+    }
+    entries.extend([
         Entry::Separator,
         Entry::Heading("Developer"),
         Entry::Text(env!("CARGO_PKG_AUTHORS")),
@@ -174,14 +184,19 @@ pub fn about_entries() -> Vec<Entry> {
         Entry::Heading("Privacy"),
         Entry::Text("Hardware readings stay on this computer."),
         Entry::Text("Links open your browser when selected."),
-    ]
+    ]);
+    entries
 }
 
 pub fn about_entries_with_status(
     status: &crate::release_check::ReleaseStatus,
     last_checked: Option<&str>,
+    release_check: ReleaseCheckMode,
 ) -> Vec<Entry> {
-    let mut entries = about_entries();
+    let mut entries = about_entries(release_check);
+    if !release_check.is_enabled() {
+        return entries;
+    }
     let status_text = match status {
         crate::release_check::ReleaseStatus::NeverChecked => "Release status: not checked yet.",
         crate::release_check::ReleaseStatus::Checking => "Release status: checking...",
@@ -277,28 +292,17 @@ pub fn settings_entries(settings: &Settings) -> Vec<Entry> {
                 checked: *v == settings.label_alignment,
             }),
     );
-    entries.push(Entry::Heading("Automatic release checks"));
-    entries.push(Entry::Choice {
-        id: ID_UPDATE_CHECK,
-        label: "Off",
-        checked: !settings.check_for_updates,
-    });
-    entries.push(Entry::Choice {
-        id: ID_UPDATE_CHECK + 1,
-        label: "On",
-        checked: settings.check_for_updates,
-    });
-    entries.push(Entry::Heading("Prerelease releases"));
-    entries.push(Entry::Choice {
-        id: ID_PRERELEASE_CHECK,
-        label: "Stable releases only",
-        checked: !settings.include_prereleases,
-    });
-    entries.push(Entry::Choice {
-        id: ID_PRERELEASE_CHECK + 1,
-        label: "Include prereleases",
-        checked: settings.include_prereleases,
-    });
+    entries.push(Entry::Heading("Release checks"));
+    entries.extend(
+        ReleaseCheckMode::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, mode)| Entry::Choice {
+                id: ID_RELEASE_CHECK + i as u32,
+                label: mode.menu_label(),
+                checked: *mode == settings.release_check,
+            }),
+    );
     entries.push(Entry::Separator);
     entries.push(Entry::Command {
         id: ID_RESET,
@@ -360,27 +364,9 @@ pub fn settings_for_command(current: Settings, id: u32) -> Option<Settings> {
             ..current
         });
     }
-    if id == ID_UPDATE_CHECK {
+    if let Some(i) = index(ID_RELEASE_CHECK, ReleaseCheckMode::ALL.len()) {
         return Some(Settings {
-            check_for_updates: false,
-            ..current
-        });
-    }
-    if id == ID_UPDATE_CHECK + 1 {
-        return Some(Settings {
-            check_for_updates: true,
-            ..current
-        });
-    }
-    if id == ID_PRERELEASE_CHECK {
-        return Some(Settings {
-            include_prereleases: false,
-            ..current
-        });
-    }
-    if id == ID_PRERELEASE_CHECK + 1 {
-        return Some(Settings {
-            include_prereleases: true,
+            release_check: ReleaseCheckMode::ALL[i],
             ..current
         });
     }

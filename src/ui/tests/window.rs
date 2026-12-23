@@ -1,4 +1,20 @@
 use super::*;
+
+// Positive tests
+#[test]
+fn release_checks_do_not_start_when_the_selected_mode_is_off() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    assert_eq!(app.settings.release_check, ReleaseCheckMode::Off);
+
+    start_release_check(window.0, app);
+
+    assert!(!app.release_check_pending);
+    assert_eq!(
+        *app.release_status.lock().unwrap(),
+        release_check::ReleaseStatus::NeverChecked
+    );
+}
 use crate::display::{Display, Inventory as DisplayInventory, Orientation};
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use crate::view::SectionHit;
@@ -929,6 +945,7 @@ fn settings_command_refreshes_the_open_popup() {
 #[test]
 fn release_results_refresh_only_an_open_about_menu() {
     let window = HiddenWindow::new(dashboard());
+    app_from_window(window.0).unwrap().settings.release_check = ReleaseCheckMode::Release;
     toggle_menu_with(window.0, BarMenu::About, true, menu_window::open_hidden);
     let popup = app_from_window(window.0).unwrap().menu_popup;
     for status in [
@@ -947,7 +964,7 @@ fn release_results_refresh_only_an_open_about_menu() {
         assert_eq!(app.menu_popup, popup);
         assert_eq!(
             menu_window::test_entries(popup),
-            menu::about_entries_with_status(&status, None)
+            menu::about_entries_with_status(&status, None, ReleaseCheckMode::Release)
         );
     }
     toggle_menu_with(window.0, BarMenu::Settings, true, menu_window::open_hidden);
@@ -962,6 +979,7 @@ fn release_results_refresh_only_an_open_about_menu() {
 #[test]
 fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
     let mut app = dashboard();
+    app.settings.release_check = ReleaseCheckMode::Release;
     *app.release_status.lock().unwrap() = release_check::ReleaseStatus::Newer {
         tag: "v1.2.0".into(),
         published_at: None,
@@ -1007,6 +1025,7 @@ fn footer_release_link_stays_pinned_and_is_keyboard_accessible() {
 #[test]
 fn footer_status_fits_the_minimum_supported_width() {
     let mut app = dashboard();
+    app.settings.release_check = ReleaseCheckMode::Release;
     app.process = Some(ProcessUsage {
         cpu_tenths: Some(24),
         cpu_unavailable: false,

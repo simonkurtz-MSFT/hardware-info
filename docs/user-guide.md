@@ -65,10 +65,12 @@ number preferences, the window reports the error and displays ungrouped numbers 
 Hover or keyboard-focus the blue information buttons for an explanation of a reading or limitation. Press Escape or move away to dismiss a popup. Tab and Shift+Tab move between controls. F10 or Alt+S
 opens the Settings menu.
 
-About offers a manual release check and stays open while checking. When a newer release is found,
-its green version link appears directly below the installed version in About and in the footer.
-Select either link with the mouse or keyboard to open that release on GitHub; the browser makes its
-own request. Automatic startup checks are off by default and can be enabled in Settings.
+**Settings > Release checks** offers Off, Release and Pre-release. Off is the default and disables
+startup and manual checks. Selecting Release or Pre-release enables checks for that channel on the
+next startup and makes the manual About check available. About stays open while checking. When a
+newer matching release is found, its green version link appears below the installed version in
+About and in the footer. Select either link to open that release on GitHub; the browser makes its
+own request. Existing explicit opt-ins are carried forward as the corresponding channel.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.

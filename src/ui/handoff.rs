@@ -26,13 +26,12 @@ pub fn arguments(request: HandoffRequest) -> String {
         theme,
         run_as,
         minimize_to,
-        check_for_updates,
-        include_prereleases,
+        release_check,
         show_unavailable,
         label_alignment,
     ] = request.settings.to_stored();
     format!(
-        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{check_for_updates},{include_prereleases},{show_unavailable},{label_alignment},{}",
+        "{ARG_PREFIX}{refresh},{unit},{theme},{run_as},{minimize_to},{release_check},{show_unavailable},{label_alignment},{}",
         u8::from(request.reset)
     )
 }
@@ -50,8 +49,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         theme,
         run_as,
         minimize_to,
-        check_for_updates,
-        include_prereleases,
+        release_check,
         show_unavailable,
         label_alignment,
         reset,
@@ -68,8 +66,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
         Some(*theme),
         Some(*run_as),
         Some(*minimize_to),
-        Some(*check_for_updates),
-        Some(*include_prereleases),
+        Some(*release_check),
         Some(*show_unavailable),
         Some(*label_alignment),
     ]);
@@ -80,8 +77,7 @@ pub fn parse_argument(argument: &str) -> Option<HandoffRequest> {
             *theme,
             *run_as,
             *minimize_to,
-            *check_for_updates,
-            *include_prereleases,
+            *release_check,
             *show_unavailable,
             *label_alignment,
         ])

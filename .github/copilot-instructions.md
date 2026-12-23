@@ -61,7 +61,7 @@ not add any of the following, even optionally or "just for diagnostics":
 - persisting or exporting data beyond what the user explicitly prints. Only `src/ui/settings_store.rs` may save window settings under `HKEY_CURRENT_USER\Software\Hardware Info`: refresh interval,
   temperature unit, theme, run as, minimize to, show unavailable values (off by default), dashboard
   section order and columns, normal window position and size plus its DPI scale, and the release-check
-  opt-in.
+  mode.
   Placement stores no monitor identity. Never persist readings, device details, release responses, check history or logs;
 - reading data that identifies the machine, its parts or its user: serial numbers, asset tags, UUIDs, machine GUIDs, product IDs, MAC addresses and computer, user or domain names. The Processor,
   Memory and Mainboard details show specifications only. The firmware's SMBIOS table is read only in `src/lib/smbios.rs`, which takes a pinned list of descriptive fields by offset; `tests/privacy.rs`
@@ -71,13 +71,16 @@ not add any of the following, even optionally or "just for diagnostics":
 
 These permissions apply only to the window. They authorize a notification, not an updater. Keep the existing guards until the corresponding feature ships.
 
-- **Consent:** Settings may save one `CheckForUpdates` DWORD. Only an explicit user opt-in (`1`) enables checking. Missing, unreadable or invalid values and Reset to defaults mean off. When off, do
-  not initialize networking or resolve any host. Enabling the setting takes effect at the next startup.
+- **Consent:** Settings may save one `ReleaseCheckMode` DWORD: `0` is Off, `1` is Release, and `2` is
+  Pre-release. Only an explicit selection of Release or Pre-release enables checks. Missing,
+  unreadable or invalid values and Reset to defaults mean Off. When Off, do not initialize networking
+  or resolve any host. A selection takes effect at the next startup.
 - **Request:** After any UAC relaunch decision, the instance that shows the window may make at most one anonymous HTTPS `GET` per startup, to exactly
   `https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases`. Use certificate validation, bounded time and response size, and a fixed, version-free User-Agent. No body, query parameters,
   cookies, credentials, redirects, pagination, retries or polling. Never send the installed version, settings, identifiers or sensor data. Do not block startup or sampling.
-- **Result:** Compare published, non-draft tags locally with `CARGO_PKG_VERSION` using SemVer precedence, allowing a leading `v`. Ignore malformed tags; stable builds must not suggest prereleases.
-  Show a linked version only if strictly newer. A failed check is not evidence that the app is up to date. Never fetch assets, download or install an update, or open a browser automatically.
+- **Result:** Compare published, non-draft tags locally with `CARGO_PKG_VERSION` using SemVer precedence, allowing a leading `v`. Release selects stable tags; Pre-release selects prerelease tags.
+  Ignore malformed tags and tags whose prerelease metadata disagrees with SemVer. Show a linked version only if strictly newer. A failed check is not evidence that the app is up to date. Never fetch
+  assets, download or install an update, or open a browser automatically.
 - **Links:** Only a deliberate click or keyboard activation may open the default browser, independently of the opt-in. About may link to `https://github.com/simonkurtz-MSFT/hardware-info` and its
   `/releases/tag/v<CARGO_PKG_VERSION>` page without probing either destination. A newer-version notice may link only to `/releases/tag/<validated-tag>` on the same repository. Construct URLs locally;
   never open a URL supplied by the response. Allow only a single SemVer tag segment, no query or fragment.

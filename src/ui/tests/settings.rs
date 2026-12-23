@@ -16,7 +16,7 @@ fn defaults_match_the_original_behavior() {
         }
     );
     assert_eq!(settings.minimize_to, MinimizeTo::Taskbar);
-    assert!(!settings.check_for_updates);
+    assert_eq!(settings.release_check, ReleaseCheckMode::Off);
     assert!(!settings.show_unavailable);
     assert_eq!(settings.label_alignment, LabelAlignment::Left);
 }
@@ -24,28 +24,16 @@ fn defaults_match_the_original_behavior() {
 #[test]
 fn label_alignment_defaults_and_invalid_values_fall_back_to_left() {
     assert_eq!(
-        Settings::from_stored([None, None, None, None, None, None, None, None, None,])
+        Settings::from_stored([None, None, None, None, None, None, None, None]).label_alignment,
+        LabelAlignment::Left
+    );
+    assert_eq!(
+        Settings::from_stored([None, None, None, None, None, None, None, Some(u32::MAX),])
             .label_alignment,
         LabelAlignment::Left
     );
     assert_eq!(
-        Settings::from_stored([
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(u32::MAX),
-        ])
-        .label_alignment,
-        LabelAlignment::Left
-    );
-    assert_eq!(
-        Settings::from_stored([None, None, None, None, None, None, None, None, Some(1),])
-            .label_alignment,
+        Settings::from_stored([None, None, None, None, None, None, None, Some(1)]).label_alignment,
         LabelAlignment::Right
     );
 }
@@ -57,21 +45,22 @@ fn every_choice_survives_a_round_trip() {
             for theme in Theme::ALL {
                 for run_as in RunAs::ALL {
                     for minimize_to in MinimizeTo::ALL {
-                        let settings = Settings {
-                            refresh,
-                            unit,
-                            theme,
-                            run_as,
-                            minimize_to,
-                            check_for_updates: false,
-                            include_prereleases: false,
-                            show_unavailable: true,
-                            label_alignment: LabelAlignment::Right,
-                        };
-                        assert_eq!(
-                            Settings::from_stored(settings.to_stored().map(Some)),
-                            settings
-                        );
+                        for release_check in ReleaseCheckMode::ALL {
+                            let settings = Settings {
+                                refresh,
+                                unit,
+                                theme,
+                                run_as,
+                                minimize_to,
+                                release_check,
+                                show_unavailable: true,
+                                label_alignment: LabelAlignment::Right,
+                            };
+                            assert_eq!(
+                                Settings::from_stored(settings.to_stored().map(Some)),
+                                settings
+                            );
+                        }
                     }
                 }
             }
@@ -91,7 +80,6 @@ fn unknown_or_missing_values_fall_back_one_by_one() {
         Some(1),
         Some(0),
         None,
-        None,
     ]);
     assert_eq!(restored.refresh, RefreshInterval::OneSecond);
     assert_eq!(restored.unit, TemperatureUnit::Fahrenheit);
@@ -101,7 +89,6 @@ fn unknown_or_missing_values_fall_back_one_by_one() {
     assert_eq!(
         Settings::from_stored([
             None,
-            Some(99),
             Some(99),
             Some(99),
             Some(99),
@@ -135,8 +122,7 @@ fn active_privilege_mode_updates_run_as_and_preserves_other_preferences() {
         theme: Theme::Dark,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::SystemTray,
-        check_for_updates: false,
-        include_prereleases: false,
+        release_check: ReleaseCheckMode::PreRelease,
         show_unavailable: true,
         label_alignment: LabelAlignment::Left,
     };
@@ -174,13 +160,24 @@ fn minimize_to_is_saved_as_a_yes_or_no_value() {
 }
 
 #[test]
-fn automatic_release_checks_are_saved_as_a_yes_or_no_value() {
-    for enabled in [false, true] {
+fn release_check_modes_have_stable_stored_values_and_default_off() {
+    assert_eq!(Settings::default().release_check, ReleaseCheckMode::Off);
+    assert!(!ReleaseCheckMode::Off.is_enabled());
+    for (mode, value) in [
+        (ReleaseCheckMode::Off, 0),
+        (ReleaseCheckMode::Release, 1),
+        (ReleaseCheckMode::PreRelease, 2),
+    ] {
+        assert_eq!(mode.is_enabled(), mode != ReleaseCheckMode::Off);
         let settings = Settings {
-            check_for_updates: enabled,
+            release_check: mode,
             ..Settings::default()
         };
-        assert_eq!(settings.to_stored()[5], u32::from(enabled));
+        assert_eq!(settings.to_stored()[5], value);
+        assert_eq!(
+            Settings::from_stored(settings.to_stored().map(Some)),
+            settings
+        );
     }
     assert_eq!(
         Settings::from_stored([
@@ -192,36 +189,32 @@ fn automatic_release_checks_are_saved_as_a_yes_or_no_value() {
             Some(99),
             Some(99),
             Some(99),
-            Some(99),
         ]),
         Settings::default()
     );
 }
 
 #[test]
-fn prerelease_inclusion_is_saved_as_a_yes_or_no_value() {
-    for enabled in [false, true] {
-        let settings = Settings {
-            include_prereleases: enabled,
-            ..Settings::default()
-        };
-        assert_eq!(settings.to_stored()[6], u32::from(enabled));
+fn legacy_release_settings_migrate_only_explicitly_enabled_checks() {
+    assert_eq!(
+        ReleaseCheckMode::from_legacy(Some(1), Some(0)),
+        ReleaseCheckMode::Release
+    );
+    assert_eq!(
+        ReleaseCheckMode::from_legacy(Some(1), Some(1)),
+        ReleaseCheckMode::PreRelease
+    );
+    for legacy in [(None, None), (Some(0), Some(1)), (Some(99), Some(1))] {
+        assert_eq!(
+            ReleaseCheckMode::from_legacy(legacy.0, legacy.1),
+            ReleaseCheckMode::Off
+        );
     }
 }
 
 #[test]
 fn settings_saved_before_run_as_existed_ask_for_administrator() {
-    let restored = Settings::from_stored([
-        Some(2),
-        Some(0),
-        Some(1),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    ]);
+    let restored = Settings::from_stored([Some(2), Some(0), Some(1), None, None, None, None, None]);
     assert_eq!(
         restored.run_as,
         if cfg!(feature = "microsoft-store") {
@@ -239,23 +232,14 @@ fn store_build_ignores_saved_administrator_mode() {
     assert_eq!(RunAs::ALL, [RunAs::StandardUser]);
     assert_eq!(RunAs::from_elevation(true), RunAs::StandardUser);
     assert!(!RunAs::Administrator.is_active(true));
-    let restored = Settings::from_stored([None, None, None, Some(1), None, None, None, None, None]);
+    let restored = Settings::from_stored([None, None, None, Some(1), None, None, None, None]);
     assert_eq!(restored.run_as, RunAs::StandardUser);
 }
 
 #[test]
 fn settings_saved_before_the_tray_existed_stay_on_the_taskbar() {
-    let restored = Settings::from_stored([
-        Some(2),
-        Some(0),
-        Some(1),
-        Some(0),
-        None,
-        None,
-        None,
-        None,
-        None,
-    ]);
+    let restored =
+        Settings::from_stored([Some(2), Some(0), Some(1), Some(0), None, None, None, None]);
     assert_eq!(restored.minimize_to, MinimizeTo::Taskbar);
     assert_eq!(restored.run_as, RunAs::StandardUser);
 }

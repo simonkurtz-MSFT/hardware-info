@@ -10,8 +10,8 @@ ARM64 and requires no drivers or account.
 
 ## Why use it
 
-**Hardware Info is privacy focused** The app reports local hardware details without any telemetry. Hardware readings stay on the computer. The optional release checks are disabled by default
-and must be explicitly enabled. See [Privacy](docs/privacy.md) for all enforced boundaries.
+**Hardware Info is privacy focused** The app reports local hardware details without any telemetry. Hardware readings stay on the computer. Release checks offer Off, Release and Pre-release; Off is
+the default and a channel must be explicitly selected. See [Privacy](docs/privacy.md) for all enforced boundaries.
 
 **100% free and open-source software (FOSS)** Review its code, expand upon it, and compile it from scratch.
 

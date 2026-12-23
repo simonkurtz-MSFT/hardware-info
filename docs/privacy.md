@@ -17,13 +17,19 @@ elevation and the tray. Deliberately activating the source-repository link opens
 
 ## Approved release-check exception
 
-The window may be opted in to one anonymous HTTPS request at startup, and users may also check manually from About. The check is off by default and after reset. It sends a fixed, version-free
-User-Agent to `https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases` with no body, query parameters, credentials or cookies and forbids redirects. It has bounded time and response size.
-The CLI stays offline. GitHub necessarily receives the public IP address, request time and normal HTTP metadata.
+The Settings menu offers **Off**, **Release** and **Pre-release**. Off is the default, and neither
+startup nor manual checks run while Off is selected. Selecting Release or Pre-release enables checks
+for that channel; the selection takes effect at the next startup. When enabled, users may also start
+a check manually from About. Each request is an anonymous HTTPS `GET` to
+`https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases` with a fixed, version-free
+User-Agent, no body, query parameters, credentials or cookies, and redirects disabled. Time and
+response size are bounded. The CLI stays offline. GitHub necessarily receives the public IP address,
+request time and normal HTTP metadata.
 
-The app sends no readings, hardware details, identifiers, credentials or installed version. It compares stable release tags locally and may show a newer stable or opt-in prerelease tag and a validated
-release-page link. Stable releases are selected by default; prereleases require the separate opt-in. It never downloads or installs a release. Only the opt-in preference is saved; check results and
-logs remain in memory and disappear when the window closes.
+The app sends no readings, hardware details, identifiers, credentials or installed version. It
+compares only tags matching the selected channel locally and may show a newer matching tag and a
+validated release-page link. It never downloads or installs a release. Only the selected mode is
+saved; check results and logs remain in memory and disappear when the window closes.
 
 Separately, you may choose to open the source repository or a release page in your default browser. Opening a link does not enable checks. The browser makes its own request and may use its normal
 cookies or signed-in GitHub session.

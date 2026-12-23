@@ -1,12 +1,57 @@
 use super::*;
 use crate::placement::{Bounds, SavedPlacement};
-use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, RunAs, TemperatureUnit, Theme};
+use crate::settings::{
+    LabelAlignment, MinimizeTo, RefreshInterval, ReleaseCheckMode, RunAs, TemperatureUnit, Theme,
+};
 use crate::view::{LayoutColumn, SectionId, SectionLayout};
 
 /// A throwaway top-level key per test, so tests never touch the real saved
 /// settings and cannot interfere with each other when run in parallel.
 fn test_key(name: &str) -> String {
     format!("Software\\Hardware Info Test {} {name}", std::process::id())
+}
+
+// Positive tests
+#[test]
+fn release_check_modes_persist_and_legacy_opt_ins_migrate_once() {
+    let key = test_key("release-check-mode");
+    for mode in ReleaseCheckMode::ALL {
+        let settings = Settings {
+            release_check: mode,
+            ..Settings::default()
+        };
+        assert!(save_to(&key, &settings));
+        assert_eq!(load_from(&key).release_check, mode);
+    }
+
+    assert!(set_dword_for_test(&key, LEGACY_CHECK_FOR_UPDATES_VALUE, 1));
+    assert!(set_dword_for_test(
+        &key,
+        LEGACY_INCLUDE_PRERELEASES_VALUE,
+        1
+    ));
+    assert!(set_dword_for_test(&key, RELEASE_CHECK_MODE_VALUE, u32::MAX));
+    assert_eq!(load_from(&key).release_check, ReleaseCheckMode::Off);
+
+    assert!(clear_at(&key));
+    assert!(set_dword_for_test(&key, LEGACY_CHECK_FOR_UPDATES_VALUE, 1));
+    assert!(set_dword_for_test(
+        &key,
+        LEGACY_INCLUDE_PRERELEASES_VALUE,
+        1
+    ));
+    assert_eq!(load_from(&key).release_check, ReleaseCheckMode::PreRelease);
+    assert!(save_to(&key, &Settings::default()));
+    assert_eq!(load_from(&key).release_check, ReleaseCheckMode::Off);
+    assert_eq!(
+        read_dword(HKEY_CURRENT_USER, &key, LEGACY_CHECK_FOR_UPDATES_VALUE),
+        None
+    );
+    assert_eq!(
+        read_dword(HKEY_CURRENT_USER, &key, LEGACY_INCLUDE_PRERELEASES_VALUE),
+        None
+    );
+    assert!(clear_at(&key));
 }
 
 // Positive tests
@@ -19,8 +64,7 @@ fn saved_settings_load_back() {
         theme: Theme::Dark,
         run_as: RunAs::StandardUser,
         minimize_to: MinimizeTo::SystemTray,
-        check_for_updates: false,
-        include_prereleases: false,
+        release_check: ReleaseCheckMode::PreRelease,
         show_unavailable: true,
         label_alignment: LabelAlignment::Right,
     };
@@ -267,8 +311,7 @@ fn fallback_active_mode_persists_without_losing_other_preferences() {
         theme: Theme::Dark,
         run_as: RunAs::Administrator,
         minimize_to: MinimizeTo::SystemTray,
-        check_for_updates: false,
-        include_prereleases: false,
+        release_check: ReleaseCheckMode::PreRelease,
         show_unavailable: true,
         label_alignment: LabelAlignment::Left,
     };

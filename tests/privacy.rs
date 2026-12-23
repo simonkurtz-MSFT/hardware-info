@@ -825,6 +825,22 @@ fn label_alignment_persistence_is_a_preference_only() {
 }
 
 #[test]
+// Positive test: the selected channel is one saved user preference.
+fn release_check_channel_is_saved_as_one_opt_in_preference() {
+    let store = read(
+        &manifest_dir()
+            .join("src")
+            .join("ui")
+            .join("settings_store.rs"),
+    );
+    let code = code_only(&store);
+    assert!(code.contains("const RELEASE_CHECK_MODE_VALUE: &str = \"ReleaseCheckMode\";"));
+    assert!(code.contains("(RELEASE_CHECK_MODE_VALUE, release_check)"));
+    assert!(!code.contains("(LEGACY_CHECK_FOR_UPDATES_VALUE,"));
+    assert!(!code.contains("(LEGACY_INCLUDE_PRERELEASES_VALUE,"));
+}
+
+#[test]
 fn window_placement_persists_only_normal_bounds_and_dpi() {
     let store = read(
         &manifest_dir()

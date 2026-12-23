@@ -1,5 +1,7 @@
 use super::*;
+use crate::settings::ReleaseCheckMode;
 
+// Positive tests
 #[test]
 fn semver_comparison_accepts_stable_tags_and_rejects_prereleases() {
     assert!(
@@ -39,7 +41,7 @@ fn release_parser_ignores_drafts_prereleases_malformed_tags_and_old_versions() {
         {"tag_name":"garbage","draft":false,"prerelease":false,"published_at":"2026-04-01"}
     ]"#;
     assert_eq!(
-        newest_release(body, "1.0.0", false),
+        newest_release(body, "1.0.0", ReleaseCheckMode::Release),
         Some(("v1.8.0".to_string(), Some("2026-03-01".to_string())))
     );
 }
@@ -49,7 +51,10 @@ fn release_parser_reports_no_newer_regular_release() {
     let body = r#"[
         {"tag_name":"v1.0.0","draft":false,"prerelease":false,"published_at":"2026-01-01"}
     ]"#;
-    assert_eq!(newest_release(body, "1.0.0", false), None);
+    assert_eq!(
+        newest_release(body, "1.0.0", ReleaseCheckMode::Release),
+        None
+    );
 }
 
 #[test]
@@ -58,10 +63,43 @@ fn release_parser_includes_prereleases_only_when_opted_in() {
         {"tag_name":"v1.1.0-beta.1","draft":false,"prerelease":true,"published_at":"2026-05-01"},
         {"tag_name":"v1.0.0","draft":false,"prerelease":false,"published_at":"2026-01-01"}
     ]"#;
-    assert_eq!(newest_release(body, "1.0.0", false), None);
     assert_eq!(
-        newest_release(body, "1.0.0", true),
+        newest_release(body, "1.0.0", ReleaseCheckMode::Release),
+        None
+    );
+    assert_eq!(
+        newest_release(body, "1.0.0", ReleaseCheckMode::PreRelease),
         Some(("v1.1.0-beta.1".to_string(), Some("2026-05-01".to_string())))
+    );
+    assert_eq!(newest_release(body, "1.0.0", ReleaseCheckMode::Off), None);
+}
+
+#[test]
+fn prerelease_mode_does_not_select_a_newer_stable_release() {
+    let body = r#"[
+        {"tag_name":"v3.0.0","draft":false,"prerelease":false,"published_at":"2026-06-01"},
+        {"tag_name":"v1.1.0-beta.1","draft":false,"prerelease":true,"published_at":"2026-05-01"}
+    ]"#;
+    assert_eq!(
+        newest_release(body, "1.0.0", ReleaseCheckMode::PreRelease),
+        Some(("v1.1.0-beta.1".to_string(), Some("2026-05-01".to_string())))
+    );
+}
+
+// Negative tests
+#[test]
+fn release_parser_ignores_tags_whose_prerelease_flag_disagrees_with_semver() {
+    let body = r#"[
+        {"tag_name":"v3.0.0-beta.1","draft":false,"prerelease":false,"published_at":"2026-06-01"},
+        {"tag_name":"v2.0.0","draft":false,"prerelease":true,"published_at":"2026-05-01"}
+    ]"#;
+    assert_eq!(
+        newest_release(body, "1.0.0", ReleaseCheckMode::Release),
+        None
+    );
+    assert_eq!(
+        newest_release(body, "1.0.0", ReleaseCheckMode::PreRelease),
+        None
     );
 }
 

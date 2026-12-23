@@ -154,7 +154,11 @@ fn updating_popup_recreates_objects_for_new_colors() {
 fn release_check_keeps_popup_open_for_mouse_and_keyboard() {
     let owner = HiddenWindow::owner();
     for keyboard in [false, true] {
-        let about = popup(&owner, menu::about_entries(), keyboard);
+        let about = popup(
+            &owner,
+            menu::about_entries(crate::settings::ReleaseCheckMode::Release),
+            keyboard,
+        );
         let row = about
             .menu()
             .entries
@@ -183,6 +187,7 @@ fn release_check_keeps_popup_open_for_mouse_and_keyboard() {
                     published_at: None,
                 },
                 None,
+                crate::settings::ReleaseCheckMode::Release,
             ),
             350,
             about.menu().colors,
@@ -247,7 +252,11 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
         settings.0 as LPARAM
     );
 
-    let about = popup(&owner, menu::about_entries(), false);
+    let about = popup(
+        &owner,
+        menu::about_entries(crate::settings::ReleaseCheckMode::Off),
+        false,
+    );
     let menu = about.menu();
     let row = menu
         .entries
@@ -284,7 +293,11 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
     );
     assert!(owner.take_message(WM_COMMAND).is_none());
 
-    let outside = popup(&owner, menu::about_entries(), false);
+    let outside = popup(
+        &owner,
+        menu::about_entries(crate::settings::ReleaseCheckMode::Off),
+        false,
+    );
     outside.send(WM_RBUTTONDOWN, -1);
     assert_eq!(
         owner.take_message(WM_MENU_CLOSED).unwrap().lParam,
@@ -292,7 +305,11 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
     );
     assert!(owner.take_message(WM_COMMAND).is_none());
 
-    let lost_capture = popup(&owner, menu::about_entries(), false);
+    let lost_capture = popup(
+        &owner,
+        menu::about_entries(crate::settings::ReleaseCheckMode::Off),
+        false,
+    );
     lost_capture.send(WM_CAPTURECHANGED, lost_capture.0 as LPARAM);
     assert!(owner.take_message(WM_MENU_CLOSED).is_none());
     lost_capture.send(WM_CAPTURECHANGED, owner.0 as LPARAM);
@@ -303,7 +320,11 @@ fn native_popup_routes_keyboard_and_mouse_choices_but_ignores_incomplete_clicks(
 
     // A captured click on the owner's bar must be forwarded rather than
     // consumed as a dismissal; an outside click elsewhere closes the popup.
-    let switched = popup(&owner, menu::about_entries(), false);
+    let switched = popup(
+        &owner,
+        menu::about_entries(crate::settings::ReleaseCheckMode::Off),
+        false,
+    );
     let bar = menu::bar_item(menu::BarMenu::Settings, |value| value);
     let mut point = POINT {
         x: bar.left + 1,
@@ -338,6 +359,7 @@ fn newer_release_link_routes_keyboard_and_mouse_activation_to_the_owner() {
             published_at: None,
         },
         None,
+        crate::settings::ReleaseCheckMode::Release,
     );
     let keyboard = popup(&owner, entries.clone(), true);
     keyboard.send(WM_PAINT, 0);

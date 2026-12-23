@@ -148,6 +148,55 @@ impl Theme {
     }
 }
 
+/// Which release channel the window may check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseCheckMode {
+    Off,
+    Release,
+    PreRelease,
+}
+
+impl ReleaseCheckMode {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Release, Self::PreRelease];
+
+    pub fn menu_label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Release => "Release",
+            Self::PreRelease => "Pre-release",
+        }
+    }
+
+    pub fn is_enabled(self) -> bool {
+        self != Self::Off
+    }
+
+    pub(crate) fn stored(self) -> u32 {
+        match self {
+            Self::Off => 0,
+            Self::Release => 1,
+            Self::PreRelease => 2,
+        }
+    }
+
+    pub(crate) fn from_stored(value: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|mode| mode.stored() == value)
+    }
+
+    pub(crate) fn from_legacy(
+        check_for_updates: Option<u32>,
+        include_prereleases: Option<u32>,
+    ) -> Self {
+        if check_for_updates != Some(1) {
+            Self::Off
+        } else if include_prereleases == Some(1) {
+            Self::PreRelease
+        } else {
+            Self::Release
+        }
+    }
+}
+
 /// Which privileges the window asks for when it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunAs {
@@ -315,8 +364,7 @@ pub struct Settings {
     pub theme: Theme,
     pub run_as: RunAs,
     pub minimize_to: MinimizeTo,
-    pub check_for_updates: bool,
-    pub include_prereleases: bool,
+    pub release_check: ReleaseCheckMode,
     /// Show missing readings and details in muted text instead of omitting them.
     pub show_unavailable: bool,
     pub label_alignment: LabelAlignment,
@@ -334,8 +382,7 @@ impl Default for Settings {
                 RunAs::Administrator
             },
             minimize_to: MinimizeTo::Taskbar,
-            check_for_updates: false,
-            include_prereleases: false,
+            release_check: ReleaseCheckMode::Off,
             show_unavailable: false,
             label_alignment: LabelAlignment::Left,
         }
@@ -343,8 +390,8 @@ impl Default for Settings {
 }
 
 /// Stored settings in order: refresh seconds, unit, theme, run-as, minimize-to,
-/// release checks, prereleases, unavailable-value visibility and label alignment.
-pub type Stored = [u32; 9];
+/// release-check mode, unavailable-value visibility and label alignment.
+pub type Stored = [u32; 8];
 
 impl Settings {
     pub fn with_active_mode(mut self, elevated: bool) -> Self {
@@ -359,8 +406,7 @@ impl Settings {
             self.theme.stored(),
             self.run_as.stored(),
             self.minimize_to.stored(),
-            u32::from(self.check_for_updates),
-            u32::from(self.include_prereleases),
+            self.release_check.stored(),
             u32::from(self.show_unavailable),
             self.label_alignment.stored(),
         ]
@@ -369,15 +415,14 @@ impl Settings {
     /// Rebuilds settings from stored numbers. A value that is missing or not
     /// one this version knows falls back to its default on its own, so one bad
     /// value never discards the others.
-    pub fn from_stored(values: [Option<u32>; 9]) -> Self {
+    pub fn from_stored(values: [Option<u32>; 8]) -> Self {
         let [
             refresh,
             unit,
             theme,
             run_as,
             minimize_to,
-            check_for_updates,
-            include_prereleases,
+            release_check,
             show_unavailable,
             label_alignment,
         ] = values;
@@ -396,8 +441,9 @@ impl Settings {
             minimize_to: minimize_to
                 .and_then(MinimizeTo::from_stored)
                 .unwrap_or(default.minimize_to),
-            check_for_updates: check_for_updates == Some(1),
-            include_prereleases: include_prereleases == Some(1),
+            release_check: release_check
+                .and_then(ReleaseCheckMode::from_stored)
+                .unwrap_or(ReleaseCheckMode::Off),
             show_unavailable: show_unavailable == Some(1),
             label_alignment: label_alignment
                 .and_then(LabelAlignment::from_stored)

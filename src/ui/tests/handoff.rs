@@ -1,5 +1,7 @@
 use super::*;
-use crate::settings::{LabelAlignment, MinimizeTo, RefreshInterval, TemperatureUnit, Theme};
+use crate::settings::{
+    LabelAlignment, MinimizeTo, RefreshInterval, ReleaseCheckMode, TemperatureUnit, Theme,
+};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
@@ -68,26 +70,27 @@ fn every_valid_setting_and_reset_round_trips_through_the_handoff_argument() {
             for theme in Theme::ALL {
                 for run_as in RunAs::ALL {
                     for minimize_to in MinimizeTo::ALL {
-                        for reset in [false, true] {
-                            let request = HandoffRequest {
-                                settings: Settings {
-                                    refresh,
-                                    unit,
-                                    theme,
-                                    run_as,
-                                    minimize_to,
-                                    check_for_updates: false,
-                                    include_prereleases: false,
-                                    show_unavailable: reset,
-                                    label_alignment: if reset {
-                                        LabelAlignment::Right
-                                    } else {
-                                        LabelAlignment::Left
+                        for release_check in ReleaseCheckMode::ALL {
+                            for reset in [false, true] {
+                                let request = HandoffRequest {
+                                    settings: Settings {
+                                        refresh,
+                                        unit,
+                                        theme,
+                                        run_as,
+                                        minimize_to,
+                                        release_check,
+                                        show_unavailable: reset,
+                                        label_alignment: if reset {
+                                            LabelAlignment::Right
+                                        } else {
+                                            LabelAlignment::Left
+                                        },
                                     },
-                                },
-                                reset,
-                            };
-                            assert_eq!(parse_argument(&arguments(request)), Some(request));
+                                    reset,
+                                };
+                                assert_eq!(parse_argument(&arguments(request)), Some(request));
+                            }
                         }
                     }
                 }
@@ -108,7 +111,7 @@ fn malformed_handoff_arguments_are_rejected() {
         "--other=1,0,0,0,0,0",
         "--hardware-info-handoff=",
         "--hardware-info-handoff=1,0,0,99,0,0,0,0,0",
-        "--hardware-info-handoff=1,0,0,0,0,2,0,0,0",
+        "--hardware-info-handoff=1,0,0,0,0,3,0,0,0",
         "--hardware-info-handoff=1,0,0,0,0,0,2,0,0",
         "--hardware-info-handoff=0,0,0,0,0,0,0,0,0",
         "--hardware-info-handoff=1,2,0,0,0,0,0,0,0",
@@ -588,8 +591,7 @@ fn failed_transition_remembers_actual_mode_without_changing_other_preferences() 
                     RunAs::Administrator
                 },
                 minimize_to: MinimizeTo::SystemTray,
-                check_for_updates: false,
-                include_prereleases: false,
+                release_check: ReleaseCheckMode::Release,
                 show_unavailable: true,
                 label_alignment: LabelAlignment::Right,
             };
