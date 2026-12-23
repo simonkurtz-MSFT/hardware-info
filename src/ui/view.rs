@@ -119,13 +119,26 @@ fn label_battery_rows(rows: &mut [Row]) {
         "Time estimate",
     ];
     let mut field = LABELS.len();
-    for row in rows {
+    for row in rows.iter_mut() {
         if row.label == "Battery" && !row.missing {
             field = 0;
         }
         if let Some(label) = LABELS.get(field) {
             row.label = label;
             field += 1;
+        }
+    }
+    for index in 0..rows.len() {
+        let design = index + 3;
+        let full_charge = index + 4;
+        if rows[index].label == "Battery"
+            && !rows[index].missing
+            && rows.get(design).is_some_and(|row| row.label == "Design")
+            && rows
+                .get(full_charge)
+                .is_some_and(|row| row.label == "Full charge")
+        {
+            rows.swap(design, full_charge);
         }
     }
 }
