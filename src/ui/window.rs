@@ -3343,6 +3343,20 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_COMMAND && wparam == menu::ID_PRIVACY_POLICY as usize && lparam == 0 {
+        if let Err(code) = crate::github_links::open_privacy_policy(hwnd) {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the privacy policy (Windows Shell error {code}).\n\
+                 Open {} in your browser manually.",
+                menu::PRIVACY_POLICY_URL
+            ));
+            // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
+    }
+
     if message == WM_SETTINGS_ERROR {
         show_settings_error(hwnd, wparam as u32);
         return 0;

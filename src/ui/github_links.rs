@@ -1,7 +1,9 @@
-//! The owner's approved, fixed author-website browser handoff.
+//! The owner's approved, explicitly activated About link handoffs.
 #![allow(unsafe_code)]
 
+use std::path::{Path, PathBuf};
 use std::ptr::null;
+use std::{iter::once, os::windows::ffi::OsStrExt};
 
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -9,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use hardware_info::win::wide;
 
-use crate::menu::{AUTHOR_WEBSITE_URL, SOURCE_CODE_URL};
+use crate::menu::{AUTHOR_WEBSITE_URL, PRIVACY_POLICY_URL, SOURCE_CODE_URL};
 
 /// Called only after the About website command is explicitly activated.
 pub fn open_author_website(owner: HWND) -> Result<(), isize> {
@@ -49,6 +51,37 @@ pub fn open_source_code(owner: HWND) -> Result<(), isize> {
     if result > 32 { Ok(()) } else { Err(result) }
 }
 
+/// Opens the packaged privacy policy, or this build's fixed GitHub copy when
+/// the executable's sibling `docs` directory does not contain it.
+pub fn open_privacy_policy(owner: HWND) -> Result<(), isize> {
+    let destination = std::env::current_exe()
+        .ok()
+        .map(|executable| privacy_policy_target(&executable))
+        .unwrap_or(PrivacyPolicyTarget::GitHub);
+    let destination = match destination {
+        PrivacyPolicyTarget::Local(path) => path
+            .as_os_str()
+            .encode_wide()
+            .chain(once(0))
+            .collect::<Vec<_>>(),
+        PrivacyPolicyTarget::GitHub => wide(PRIVACY_POLICY_URL),
+    };
+    let verb = wide("open");
+    // SAFETY: the selected destination is either the fixed versioned HTTPS
+    // policy URL or a NUL-terminated path derived beside this executable.
+    let result = unsafe {
+        ShellExecuteW(
+            owner,
+            verb.as_ptr(),
+            destination.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result > 32 { Ok(()) } else { Err(result) }
+}
+
 /// Opens only a validated `/releases/tag/<SemVer>` page on this repository.
 pub fn open_release(owner: HWND, tag: &str) -> Result<(), isize> {
     if !valid_release_tag(tag) {
@@ -71,6 +104,19 @@ pub fn open_release(owner: HWND, tag: &str) -> Result<(), isize> {
         )
     } as isize;
     if result > 32 { Ok(()) } else { Err(result) }
+}
+
+enum PrivacyPolicyTarget {
+    Local(PathBuf),
+    GitHub,
+}
+
+fn privacy_policy_target(executable: &Path) -> PrivacyPolicyTarget {
+    let local = executable
+        .parent()
+        .map(|directory| directory.join("docs").join("privacy.md"))
+        .filter(|path| path.is_file());
+    local.map_or(PrivacyPolicyTarget::GitHub, PrivacyPolicyTarget::Local)
 }
 
 fn valid_release_tag(tag: &str) -> bool {
@@ -98,4 +144,44 @@ fn parse_tag_semver(tag: &str) -> Option<(u64, u64, u64)> {
         return None;
     }
     Some((major, minor, patch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PRIVACY_POLICY_URL;
+    use super::{PrivacyPolicyTarget, privacy_policy_target};
+    use std::path::PathBuf;
+
+    // Positive tests
+    #[test]
+    fn privacy_policy_prefers_the_document_beside_the_executable() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let executable = root.join("Hardware Info.exe");
+
+        assert!(matches!(
+            privacy_policy_target(&executable),
+            PrivacyPolicyTarget::Local(path) if path == root.join("docs").join("privacy.md")
+        ));
+    }
+
+    // Negative tests
+    #[test]
+    fn privacy_policy_falls_back_when_the_packaged_document_is_missing() {
+        let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("privacy-policy-test")
+            .join("Hardware Info.exe");
+
+        assert!(matches!(
+            privacy_policy_target(&executable),
+            PrivacyPolicyTarget::GitHub
+        ));
+        assert_eq!(
+            PRIVACY_POLICY_URL,
+            format!(
+                "https://github.com/simonkurtz-MSFT/hardware-info/blob/v{}/docs/privacy.md",
+                env!("CARGO_PKG_VERSION")
+            )
+        );
+    }
 }

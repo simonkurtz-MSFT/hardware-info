@@ -438,7 +438,7 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
         .enumerate()
         .filter(|(_, entry)| entry.is_selectable())
         .collect();
-    assert_eq!(selectable.len(), 3);
+    assert_eq!(selectable.len(), 4);
     assert!(selectable.iter().any(|(_, entry)| matches!(
         entry,
         Entry::Command {
@@ -473,6 +473,13 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
             label: SOURCE_CODE_URL,
         }
     )));
+    assert!(selectable.iter().any(|(_, entry)| matches!(
+        entry,
+        Entry::Command {
+            id: ID_PRIVACY_POLICY,
+            label: "Privacy policy",
+        }
+    )));
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
     assert!(step(&entries, None, true).is_some());
     assert!(step(&entries, None, false).is_some());
@@ -487,22 +494,43 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
 
 // Positive tests
 #[test]
-fn newer_release_is_a_selectable_link_directly_below_the_installed_version() {
+fn newer_release_is_a_selectable_link_in_the_releases_section() {
     let status = crate::release_check::ReleaseStatus::Newer {
         tag: "v2.0.0".to_string(),
         published_at: Some("2026-01-01".to_string()),
     };
     let entries = about_entries_with_status(&status, Some("2026-01-02"), ReleaseCheckMode::Release);
-    assert!(matches!(entries[1], Entry::Text(text) if text.starts_with("Version ")));
+    let releases = entries
+        .iter()
+        .position(|entry| *entry == Entry::Heading("Releases"))
+        .unwrap();
+    let developer = entries
+        .iter()
+        .position(|entry| *entry == Entry::Heading("Developer"))
+        .unwrap();
+    let link = entries[releases..developer]
+        .iter()
+        .position(|entry| {
+            matches!(
+                entry,
+                Entry::Link {
+                    id: ID_OPEN_RELEASE,
+                    ..
+                }
+            )
+        })
+        .map(|index| releases + index)
+        .unwrap();
     assert_eq!(
-        entries[2],
+        entries[link],
         Entry::Link {
             id: ID_OPEN_RELEASE,
             label: "Version v2.0.0 is available".to_string(),
         }
     );
-    assert_eq!(entries[2].id(), Some(ID_OPEN_RELEASE));
-    assert_eq!(step(&entries, None, true), Some(2));
+    assert_eq!(entries[link].id(), Some(ID_OPEN_RELEASE));
+    let first = step(&entries, None, true).unwrap();
+    assert_eq!(step(&entries, Some(first), true), Some(link));
     assert_eq!(
         entries.len(),
         about_entries(ReleaseCheckMode::Release).len() + 1
@@ -526,6 +554,21 @@ fn no_release_link_is_shown_without_a_newer_release() {
                 .all(|entry| entry.id() != Some(ID_OPEN_RELEASE))
         );
         assert!(matches!(entries[2], Entry::Separator));
+        let releases = entries
+            .iter()
+            .position(|entry| *entry == Entry::Heading("Releases"))
+            .unwrap();
+        let developer = entries
+            .iter()
+            .position(|entry| *entry == Entry::Heading("Developer"))
+            .unwrap();
+        assert!(entries[releases..developer].iter().any(|entry| {
+            matches!(entry, Entry::TextOwned(text) if text.starts_with("Release status:"))
+        }));
+        assert!(entries[releases..developer].iter().any(|entry| matches!(
+            entry,
+            Entry::Text("GitHub request metadata may be visible.")
+        )));
     }
 }
 
