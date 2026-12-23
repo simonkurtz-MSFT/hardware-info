@@ -851,6 +851,34 @@ fn section_layout_round_trips_stable_ids_and_column_order() {
 }
 
 #[test]
+fn sections_collapse_independently_and_round_trip_with_the_layout() {
+    let mut layout = SectionLayout::default();
+    layout.toggle_collapsed(SectionId::System);
+    layout.toggle_collapsed(SectionId::Temperatures);
+
+    assert!(layout.is_collapsed(SectionId::System));
+    assert!(!layout.is_collapsed(SectionId::Displays));
+    assert!(layout.is_collapsed(SectionId::Temperatures));
+    assert_eq!(SectionLayout::parse(Some(&layout.encode())), layout);
+
+    layout.toggle_collapsed(SectionId::System);
+    assert!(!layout.is_collapsed(SectionId::System));
+    assert!(layout.is_collapsed(SectionId::Temperatures));
+}
+
+#[test]
+fn legacy_section_layouts_restore_every_section_expanded() {
+    let layout = SectionLayout::parse(Some("v1;system:R"));
+
+    assert_eq!(layout.column(SectionId::System), Some(LayoutColumn::Right));
+    assert!(
+        SectionId::ALL
+            .into_iter()
+            .all(|section| !layout.is_collapsed(section))
+    );
+}
+
+#[test]
 fn section_layout_moves_within_and_between_columns_without_duplicates() {
     let mut layout = SectionLayout::default();
     assert!(layout.move_before(SectionId::System, SectionId::Power, false));
@@ -887,7 +915,14 @@ fn section_layout_moves_within_and_between_columns_without_duplicates() {
 #[test]
 fn section_layout_recovers_from_missing_malformed_duplicate_and_unknown_entries() {
     let default = SectionLayout::default();
-    for saved in [None, Some("v2;system:L"), Some("v1;system:bad")] {
+    for saved in [
+        None,
+        Some("v3;system:L"),
+        Some("v2;system:L"),
+        Some("v2;system:L:X"),
+        Some("v2;system:L:C:extra"),
+        Some("v1;system:bad"),
+    ] {
         assert_eq!(SectionLayout::parse(saved), default);
     }
 

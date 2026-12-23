@@ -54,6 +54,12 @@ fn section_hit(section: SectionId, top: i32) -> SectionHit {
             right: 44,
             bottom: top + 24,
         },
+        toggle: Area {
+            left: 48,
+            top,
+            right: 150,
+            bottom: top + 30,
+        },
     }
 }
 
@@ -364,6 +370,43 @@ fn battery_estimate_remains_in_layout_when_it_becomes_unavailable() {
     }
 }
 
+// Positive tests
+#[test]
+fn collapsing_a_section_keeps_its_header_and_removes_its_rows() {
+    let mut app = dashboard();
+    app.rebuild_resources();
+    let dc = Canvas::new();
+    let client = RECT {
+        right: 1200,
+        bottom: 1800,
+        ..RECT::default()
+    };
+    let mut hints = Hints::default();
+    draw(dc.0, client, &app, &mut hints);
+    let expanded = hints
+        .sections
+        .iter()
+        .find(|hit| hit.section == SectionId::System)
+        .copied()
+        .unwrap();
+
+    app.section_layout.toggle_collapsed(SectionId::System);
+    draw(dc.0, client, &app, &mut hints);
+    let collapsed = hints
+        .sections
+        .iter()
+        .find(|hit| hit.section == SectionId::System)
+        .copied()
+        .unwrap();
+
+    assert!(
+        collapsed.bounds.bottom - collapsed.bounds.top
+            < expanded.bounds.bottom - expanded.bounds.top
+    );
+    assert!(collapsed.toggle.right > collapsed.toggle.left);
+    assert!(app.section_layout.is_collapsed(SectionId::System));
+}
+
 #[test]
 fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
     let mut app = dashboard();
@@ -609,11 +652,12 @@ fn dragging_does_not_add_a_status_row_or_shift_the_dashboard() {
 
 // Positive tests
 #[test]
-fn hand_cursor_is_limited_to_section_grips_and_active_drags() {
+fn hand_cursor_marks_section_controls_and_active_drags() {
     let mut app = dashboard();
     app.hints.sections = vec![section_hit(SectionId::System, 80)];
     assert!(section_hand_cursor_at(&app, POINT { x: 30, y: 90 }));
-    assert!(!section_hand_cursor_at(&app, POINT { x: 100, y: 90 }));
+    assert!(section_hand_cursor_at(&app, POINT { x: 100, y: 90 }));
+    assert!(!section_hand_cursor_at(&app, POINT { x: 170, y: 90 }));
 
     app.section_drag = Some(SectionId::System);
     assert!(section_hand_cursor_at(&app, POINT { x: 1000, y: 1000 }));
@@ -683,6 +727,26 @@ fn dragging_a_section_above_another_commits_the_new_order() {
     assert!(app.section_drag.is_none());
     assert_ne!(app.section_layout, before);
     assert_eq!(app.section_layout.position(SectionId::Displays), Some(0));
+}
+
+#[test]
+fn clicking_section_headers_toggles_their_states_independently() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.hints.sections = vec![
+        section_hit(SectionId::System, 80),
+        section_hit(SectionId::Displays, 140),
+    ];
+
+    window.send(WM_LBUTTONDOWN, 0, 80 | (90 << 16));
+    window.send(WM_LBUTTONUP, 0, 80 | (90 << 16));
+    window.send(WM_LBUTTONDOWN, 0, 80 | (150 << 16));
+    window.send(WM_LBUTTONUP, 0, 80 | (150 << 16));
+
+    let app = app_from_window(window.0).unwrap();
+    assert!(app.section_layout.is_collapsed(SectionId::System));
+    assert!(app.section_layout.is_collapsed(SectionId::Displays));
+    assert!(!app.section_layout.is_collapsed(SectionId::Power));
 }
 
 // Negative tests

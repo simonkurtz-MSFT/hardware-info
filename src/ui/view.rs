@@ -602,12 +602,13 @@ pub struct SectionPlacement {
     pub column: LayoutColumn,
 }
 
-/// User-selected order for the two fixed-width dashboard columns.
+/// User-selected dashboard order, columns, and per-section collapsed state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SectionLayout {
     left: Vec<SectionId>,
     right: Vec<SectionId>,
     balanced: Option<SectionId>,
+    collapsed: Vec<SectionId>,
 }
 
 impl Default for SectionLayout {
@@ -629,28 +630,36 @@ impl Default for SectionLayout {
                 SectionId::Memory,
             ],
             balanced: Some(SectionId::App),
+            collapsed: Vec::new(),
         }
     }
 }
 
 impl SectionLayout {
+    /// Parses a saved layout, accepting the legacy `v1` format as expanded.
+    ///
+    /// Missing or malformed data uses the default layout.
     pub fn parse(stored: Option<&str>) -> Self {
-        let Some(entries) = stored.and_then(|value| value.strip_prefix("v1;")) else {
+        let Some((version, entries)) = stored.and_then(|value| {
+            value
+                .strip_prefix("v1;")
+                .map(|entries| (1, entries))
+                .or_else(|| value.strip_prefix("v2;").map(|entries| (2, entries)))
+        }) else {
             return Self::default();
         };
         let mut layout = Self {
             left: Vec::new(),
             right: Vec::new(),
             balanced: None,
+            collapsed: Vec::new(),
         };
         let mut seen = Vec::new();
         for entry in entries.split(';').filter(|entry| !entry.is_empty()) {
-            let Some((name, column)) = entry.split_once(':') else {
+            let mut parts = entry.split(':');
+            let (Some(name), Some(column)) = (parts.next(), parts.next()) else {
                 return Self::default();
             };
-            if column.contains(':') {
-                return Self::default();
-            }
             let Some(section) = SectionId::from_stable_name(name) else {
                 continue;
             };
@@ -665,11 +674,22 @@ impl SectionLayout {
             }) else {
                 return Self::default();
             };
+            let is_collapsed = match (version, parts.next()) {
+                (1, None) | (2, Some("E")) => false,
+                (2, Some("C")) => true,
+                _ => return Self::default(),
+            };
+            if parts.next().is_some() {
+                return Self::default();
+            }
             if column == LayoutColumn::Balanced && section != SectionId::App {
                 continue;
             }
             seen.push(section);
             layout.insert(section, column, usize::MAX);
+            if is_collapsed {
+                layout.collapsed.push(section);
+            }
         }
 
         if seen.is_empty() {
@@ -683,22 +703,48 @@ impl SectionLayout {
         layout
     }
 
+    /// Encodes the complete layout in the current versioned format.
     pub fn encode(&self) -> String {
         let mut entries = Vec::with_capacity(SectionId::ALL.len());
         for (sections, column) in [
             (&self.left, LayoutColumn::Left),
             (&self.right, LayoutColumn::Right),
         ] {
-            entries.extend(
-                sections
-                    .iter()
-                    .map(|section| format!("{}:{}", section.stable_name(), column.code())),
-            );
+            entries.extend(sections.iter().map(|section| {
+                format!(
+                    "{}:{}:{}",
+                    section.stable_name(),
+                    column.code(),
+                    if self.is_collapsed(*section) {
+                        "C"
+                    } else {
+                        "E"
+                    }
+                )
+            }));
         }
         if let Some(section) = self.balanced {
-            entries.push(format!("{}:B", section.stable_name()));
+            entries.push(format!(
+                "{}:B:{}",
+                section.stable_name(),
+                if self.is_collapsed(section) { "C" } else { "E" }
+            ));
         }
-        format!("v1;{}", entries.join(";"))
+        format!("v2;{}", entries.join(";"))
+    }
+
+    /// Returns whether `section` is currently collapsed.
+    pub fn is_collapsed(&self, section: SectionId) -> bool {
+        self.collapsed.contains(&section)
+    }
+
+    /// Toggles the collapsed state of `section`.
+    pub fn toggle_collapsed(&mut self, section: SectionId) {
+        if self.is_collapsed(section) {
+            self.collapsed.retain(|candidate| *candidate != section);
+        } else {
+            self.collapsed.push(section);
+        }
     }
 
     pub fn placements(&self) -> impl Iterator<Item = SectionPlacement> + '_ {
@@ -885,6 +931,7 @@ pub struct SectionHit {
     pub section: SectionId,
     pub bounds: Area,
     pub handle: Area,
+    pub toggle: Area,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

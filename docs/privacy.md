@@ -174,7 +174,7 @@ profile when it is elevated; when running unelevated without a shell token it us
 | `RunAsAdministrator` | 1 to ask for administrator rights at start (default), 0 for not |
 | `MinimizeToTray`     | 0 to minimize to the taskbar (default), 1 for the system tray   |
 | `ShowUnavailable`    | 0 hides unavailable values (default), 1 shows placeholders      |
-| `SectionLayout`      | Bounded stable section IDs and their order and column placement |
+| `SectionLayout`      | Bounded section IDs, order, columns and collapsed states        |
 | `LabelAlignment`     | 0 for left-aligned labels (default), 1 for right-aligned labels |
 | `WindowLeft`         | Left edge of the last normal window rectangle, in screen pixels |
 | `WindowTop`          | Top edge of the last normal window rectangle, in screen pixels  |

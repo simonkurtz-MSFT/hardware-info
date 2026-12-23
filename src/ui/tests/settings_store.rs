@@ -148,13 +148,16 @@ fn clear_removes_what_was_saved() {
 
 // Positive tests
 #[test]
-fn saved_section_layout_round_trips_only_order_and_column_preferences() {
+fn saved_section_layout_round_trips_order_columns_and_collapsed_states() {
     let key = test_key("section-layout-roundtrip");
     let mut layout = SectionLayout::default();
     assert!(layout.move_before(SectionId::System, SectionId::Processor, false));
+    layout.toggle_collapsed(SectionId::Processor);
     assert_eq!(layout.column(SectionId::System), Some(LayoutColumn::Right));
     assert!(save_section_layout_to(&key, &layout));
-    assert_eq!(load_section_layout_from(&key), layout);
+    let restored = load_section_layout_from(&key);
+    assert_eq!(restored, layout);
+    assert!(restored.is_collapsed(SectionId::Processor));
     assert!(clear_at(&key));
 }
 

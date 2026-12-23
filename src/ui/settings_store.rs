@@ -1,9 +1,9 @@
 //! Saves the window's settings in one small registry key of the interactive
 //! user's profile (`HKEY_CURRENT_USER\Software\Hardware Info`): display
-//! preferences, dashboard section order and columns, and the normal window
-//! bounds, updated only after user changes and removed by reset. It also reads
-//! regional number preferences under the intended user's existing profile
-//! scope without saving them.
+//! preferences, dashboard section order, columns and collapsed states, and the
+//! normal window bounds, updated only after user changes and removed by reset.
+//! It also reads regional number preferences under the intended user's
+//! existing profile scope without saving them.
 //!
 //! This is the only code in the program that writes anything, and
 //! `tests/privacy.rs` keeps registry writes confined to this file. Failures are
@@ -77,14 +77,14 @@ pub fn load_placement(profile_token: usize) -> Result<Option<SavedPlacement>, u3
     with_current_user(profile_token, KEY_READ, |root| load_placement_at(root, KEY))
 }
 
-/// Loads the saved section order, defaulting when it is absent or malformed.
+/// Loads the saved section order and collapse states, defaulting when absent or malformed.
 pub fn load_section_layout(profile_token: usize) -> Result<SectionLayout, u32> {
     with_current_user(profile_token, KEY_READ, |root| {
         load_section_layout_at(root, KEY)
     })
 }
 
-/// Saves only stable dashboard section IDs and their order and column placement.
+/// Saves stable dashboard section IDs, their order, column placement, and collapse state.
 pub fn save_section_layout(profile_token: usize, layout: &SectionLayout) -> Result<(), u32> {
     with_current_user(profile_token, KEY_WRITE, |root| {
         save_section_layout_at(root, KEY, layout)
