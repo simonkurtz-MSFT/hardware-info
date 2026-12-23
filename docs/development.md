@@ -362,11 +362,11 @@ loop. It runs the operations sequentially in one process, not at the application
 On 2026-12-23, three release-profile runs on native Windows ARM64 with Rust 1.91.0 yielded these
 ranges, in microseconds per operation:
 
-| Synthetic drives | Clone wall / CPU | Storage rows wall / CPU | Live and storage rows wall / CPU | Initial rows wall / CPU |
-| --- | --- | --- | --- | --- |
-| 1 | 0.076–0.085 / 0.047–0.078 | 1.878–2.354 / 1.562–2.188 | 2.400–2.632 / 1.562–2.500 | 3.203–4.233 / 1.562–3.125 |
-| 4 | 0.246–0.494 / 0.234–0.281 | 7.134–11.490 / 7.188–8.125 | 7.778–15.086 / 7.188–8.750 | 8.900–10.629 / 7.812–10.938 |
-| 16 | 0.971–1.305 / 0.828–1.047 | 31.325–42.722 / 25.938–34.375 | 30.079–51.409 / 27.188–41.875 | 30.203–44.374 / 28.125–40.625 |
+| Synthetic drives | Clone wall / CPU          | Storage rows wall / CPU       | Live and storage rows wall / CPU | Initial rows wall / CPU       |
+| ---------------- | ------------------------- | ----------------------------- | -------------------------------- | ----------------------------- |
+| 1                | 0.076–0.085 / 0.047–0.078 | 1.878–2.354 / 1.562–2.188     | 2.400–2.632 / 1.562–2.500        | 3.203–4.233 / 1.562–3.125     |
+| 4                | 0.246–0.494 / 0.234–0.281 | 7.134–11.490 / 7.188–8.125    | 7.778–15.086 / 7.188–8.750       | 8.900–10.629 / 7.812–10.938   |
+| 16               | 0.971–1.305 / 0.828–1.047 | 31.325–42.722 / 25.938–34.375 | 30.079–51.409 / 27.188–41.875    | 30.203–44.374 / 28.125–40.625 |
 
 During the 50,000-iteration sixteen-drive storage-row loop, private working set increased by
 270,336–303,104 bytes between the before and after readings. This is neither allocation count nor
