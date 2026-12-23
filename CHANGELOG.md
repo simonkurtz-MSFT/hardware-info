@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Add a refactoring evaluation agent and require repository-wide Markdownlint checks for Markdown changes.
+
 ## [1.3.0-beta.2] - 2026-12-23
 
 ### Added
