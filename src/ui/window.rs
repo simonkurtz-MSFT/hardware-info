@@ -883,13 +883,7 @@ fn activate_dashboard(hwnd: HWND, startup_action: StartupAction, settings: Setti
             }
         }
         StartupAction::Show | StartupAction::ShowWithPrivilegeError => {
-            // SAFETY: `hwnd` is a live window owned by this thread.
-            unsafe { ShowWindow(hwnd, SW_SHOW) };
-            if let Some(app) = app_from_window(hwnd)
-                && app.settings.release_check.is_enabled()
-            {
-                start_release_check(hwnd, app);
-            }
+            show_dashboard(hwnd);
             if startup_action == StartupAction::ShowWithPrivilegeError {
                 show_startup_error(
                     "Windows could not determine Hardware Info's active privilege level. \
@@ -2456,9 +2450,18 @@ fn show_handoff_error(
 type ReportHandoffError<'a> =
     dyn Fn(HWND, RunAs, Option<bool>, HandoffFailure, ActiveModePersistence) + 'a;
 
-fn reveal_dashboard(hwnd: HWND) {
-    // SAFETY: the hidden startup window remains live after a failed handoff.
+fn show_dashboard_with(hwnd: HWND, start_check: impl FnOnce(HWND, &mut App)) {
+    // SAFETY: `hwnd` is a live window owned by this thread.
     unsafe { ShowWindow(hwnd, SW_SHOW) };
+    if let Some(app) = app_from_window(hwnd)
+        && app.settings.release_check.is_enabled()
+    {
+        start_check(hwnd, app);
+    }
+}
+
+fn show_dashboard(hwnd: HWND) {
+    show_dashboard_with(hwnd, start_release_check);
 }
 
 fn finish_handoff(
@@ -3328,10 +3331,8 @@ unsafe extern "system" fn window_proc(
         if is_child {
             // SAFETY: stop the hidden-child watchdog and reveal the window
             // only after the parent has verified its process token.
-            unsafe {
-                KillTimer(hwnd, HANDOFF_TIMER_ID);
-                ShowWindow(hwnd, SW_SHOW);
-            }
+            unsafe { KillTimer(hwnd, HANDOFF_TIMER_ID) };
+            show_dashboard(hwnd);
         }
         return 0;
     }
@@ -3341,7 +3342,7 @@ unsafe extern "system" fn window_proc(
             hwnd,
             wparam,
             lparam,
-            &reveal_dashboard,
+            &show_dashboard,
             &show_handoff_error,
             &settings_store::save,
         );

@@ -15,6 +15,34 @@ fn release_checks_do_not_start_when_the_selected_mode_is_off() {
         release_check::ReleaseStatus::NeverChecked
     );
 }
+
+#[test]
+fn showing_dashboard_starts_the_opted_in_release_check() {
+    let mut app = dashboard();
+    app.settings.release_check = ReleaseCheckMode::Release;
+    let window = HiddenWindow::new(app);
+    let called = std::cell::Cell::new(false);
+
+    show_dashboard_with(window.0, |hwnd, app| {
+        assert_eq!(hwnd, window.0);
+        assert_eq!(app.settings.release_check, ReleaseCheckMode::Release);
+        called.set(true);
+    });
+
+    assert!(called.get());
+}
+
+// Negative tests
+#[test]
+fn showing_dashboard_does_not_check_releases_when_checks_are_off() {
+    let window = HiddenWindow::new(dashboard());
+    let called = std::cell::Cell::new(false);
+
+    show_dashboard_with(window.0, |_, _| called.set(true));
+
+    assert!(!called.get());
+}
+
 use crate::display::{Display, Inventory as DisplayInventory, Orientation};
 use crate::settings::{RefreshInterval, TemperatureUnit, Theme};
 use crate::view::SectionHit;
