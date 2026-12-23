@@ -193,14 +193,11 @@ pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
         Entry::Heading("License"),
         Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
         Entry::Separator,
-        Entry::Heading("Privacy"),
-        Entry::Text("Hardware readings stay on this computer."),
-        Entry::Text("The policy opens only when selected."),
+        Entry::Command {
+            id: ID_PRIVACY_POLICY,
+            label: "Privacy Policy",
+        },
     ]);
-    entries.push(Entry::Command {
-        id: ID_PRIVACY_POLICY,
-        label: "Privacy policy",
-    });
     entries
 }
 

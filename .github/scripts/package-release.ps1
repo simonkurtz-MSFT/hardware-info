@@ -41,20 +41,27 @@ foreach ($arch in @(
     cargo build --release --locked --target $arch.Target
     $build = Join-Path $targetDirectory "$($arch.Target)\release"
     $stage = Join-Path $env:RUNNER_TEMP "package-$($arch.Name)"
-    New-Item -ItemType Directory -Path (Join-Path $stage 'docs') -Force | Out-Null
+    if (Test-Path -LiteralPath $stage) { throw "Package staging directory already exists: $stage" }
+    New-Item -ItemType Directory -Path $stage | Out-Null
     Copy-Item (Join-Path $build 'hardware-info.exe') (Join-Path $stage 'Hardware Info.exe')
     Copy-Item (Join-Path $build 'hardware-info-cli.exe') (Join-Path $stage 'Hardware Info CLI.exe')
     Copy-Item LICENSE, README.md $stage
-    Copy-Item docs\privacy.md, docs\sensors.md (Join-Path $stage 'docs')
+    node .github\scripts\privacy-text.cjs docs\privacy.md (Join-Path $stage 'privacy.txt')
     $archive = Join-Path $output "hardware-info-$version-windows-$($arch.Name).zip"
     Compress-Archive -Path "$stage\*" -DestinationPath $archive
 
     $unpacked = Join-Path $env:RUNNER_TEMP "smoke-$($arch.Name)"
     Expand-Archive -Path $archive -DestinationPath $unpacked
-    foreach ($file in @('Hardware Info.exe', 'Hardware Info CLI.exe', 'LICENSE', 'README.md', 'docs\privacy.md', 'docs\sensors.md')) {
+    foreach ($file in @('Hardware Info.exe', 'Hardware Info CLI.exe', 'LICENSE', 'README.md', 'privacy.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $unpacked $file) -PathType Leaf)) {
             throw "Package is missing $file"
         }
+    }
+    if (Test-Path -LiteralPath (Join-Path $unpacked 'docs')) {
+        throw 'Package must not contain a docs directory'
+    }
+    if (@(Get-ChildItem -LiteralPath $unpacked -Force).Count -ne 5) {
+        throw 'Package contains unexpected files or directories'
     }
     foreach ($exe in @('Hardware Info.exe', 'Hardware Info CLI.exe')) {
         $stream = [System.IO.File]::OpenRead((Join-Path $unpacked $exe))

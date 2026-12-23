@@ -106,7 +106,7 @@ shown, including after a startup privilege handoff. About stays open while check
 newer matching release is found, its green version link appears below the installed version in
 About and in the footer. Release status and the GitHub request-metadata notice appear in About's
 Releases section. Select either version link to open that release on GitHub; the browser makes its
-own request. About's Privacy section links to the packaged `docs/privacy.md` beside the executable,
+own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
 or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
 opt-ins are carried forward as the corresponding channel.
 

@@ -60,7 +60,7 @@ cooling profile or PWM percentage. Malformed replies and RPM above 30,000 are un
 This is an undocumented Windows interface. The driver may reject read-only access, and support varies by model and firmware. The protocol references are
 [Surface Toolbox](https://github.com/mkroshana/surface-toolbox/blob/8d2c61e04809223d2f92c78e03b8e44196e674cc/README.md#L61-L85),
 [Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md) and the
-[Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation) for the access restrictions.
+[Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy-technical.md#administrator-elevation) for the access restrictions.
 
 ## Batteries and power
 
@@ -219,7 +219,7 @@ with three it adds "low-power", and with more it falls back to "class N". That i
 module supports and the unlabeled value is what it is configured to run at; they are shown together only when they differ.
 
 **Identifying data is never read.** The firmware table that holds the memory and processor fields also holds serial numbers, asset tags and a unique ID. The reader takes a fixed list of descriptive
-fields by offset and ignores the rest, and tests fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read).
+fields by offset and ignores the rest, and tests fail if that list grows; see [Privacy](privacy-technical.md#identifying-data-is-never-read).
 
 **What this does not show**, compared with tools such as CPU-Z: core voltage and per-core clocks, the memory timings (CAS latency and so on), the SPD contents, graphics memory and benchmarks. Voltage
 and timings need a kernel driver or vendor library; per-core clocks and the others are simply not implemented. None of that is faked or estimated.
@@ -228,7 +228,7 @@ and timings need a kernel driver or vendor library; per-core clocks and the othe
 
 The window can run as Administrator: **Settings > Run as** (Administrator by default) asks Windows, through the UAC prompt, to restart the window elevated. Switching to Standard user also restarts
 immediately when needed. The current window remains available until its replacement is verified and ready; if restart fails or UAC is cancelled, the current window stays open. The "This app" card
-shows which rights it has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation) page. The terminal tool never elevates itself.
+shows which rights it has. How that works and what it may do is on the [Privacy](privacy-technical.md#administrator-elevation) page. The terminal tool never elevates itself.
 
 An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub) when ACPI provides no fan speed. To try it in the window, select **Settings > Run as > Administrator** and approve
 UAC. For the CLI, start it from an elevated terminal. Elevation does not guarantee a reading.

@@ -52,7 +52,7 @@ pub fn open_source_code(owner: HWND) -> Result<(), isize> {
 }
 
 /// Opens the packaged privacy policy, or this build's fixed GitHub copy when
-/// the executable's sibling `docs` directory does not contain it.
+/// `privacy.txt` is absent beside the executable.
 pub fn open_privacy_policy(owner: HWND) -> Result<(), isize> {
     let destination = std::env::current_exe()
         .ok()
@@ -114,7 +114,7 @@ enum PrivacyPolicyTarget {
 fn privacy_policy_target(executable: &Path) -> PrivacyPolicyTarget {
     let local = executable
         .parent()
-        .map(|directory| directory.join("docs").join("privacy.md"))
+        .map(|directory| directory.join("privacy.txt"))
         .filter(|path| path.is_file());
     local.map_or(PrivacyPolicyTarget::GitHub, PrivacyPolicyTarget::Local)
 }
@@ -150,18 +150,23 @@ fn parse_tag_semver(tag: &str) -> Option<(u64, u64, u64)> {
 mod tests {
     use super::PRIVACY_POLICY_URL;
     use super::{PrivacyPolicyTarget, privacy_policy_target};
-    use std::path::PathBuf;
+    use std::{fs, path::PathBuf};
 
     // Positive tests
     #[test]
     fn privacy_policy_prefers_the_document_beside_the_executable() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root =
+            std::env::temp_dir().join(format!("hardware-info-policy-{}", std::process::id()));
+        fs::create_dir(&root).expect("create isolated policy fixture");
+        fs::write(root.join("privacy.txt"), "Privacy policy").expect("write policy fixture");
         let executable = root.join("Hardware Info.exe");
 
         assert!(matches!(
             privacy_policy_target(&executable),
-            PrivacyPolicyTarget::Local(path) if path == root.join("docs").join("privacy.md")
+            PrivacyPolicyTarget::Local(path) if path == root.join("privacy.txt")
         ));
+        fs::remove_file(root.join("privacy.txt")).expect("remove policy fixture");
+        fs::remove_dir(root).expect("remove fixture directory");
     }
 
     // Negative tests
