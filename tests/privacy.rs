@@ -745,11 +745,14 @@ fn the_tray_only_adds_versions_and_deletes_one_local_icon() {
 fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
     let text = read(&manifest_dir().join("src").join("ui").join("window.rs"));
     assert!(text.contains("const WINDOW_CLASS: &str = \"HardwareInfoWindow\";"));
-    assert!(text.contains("const WINDOW_TITLE: &str = \"Hardware Info\";"));
-    assert!(text.contains("const WINDOW_CAPTION_TITLE: &str = \"  Hardware Info\";"));
+    assert!(text.contains(r#"const WINDOW_TITLE: &str = "\u{00a0}\u{00a0}Hardware Info";"#));
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(
-        compact.contains("letclass_name=wide(WINDOW_CLASS);lettitle=wide(WINDOW_CAPTION_TITLE);")
+    assert!(compact.contains("letclass_name=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);"));
+    assert_eq!(
+        compact
+            .matches("letclass=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);")
+            .count(),
+        2
     );
     assert!(
         compact

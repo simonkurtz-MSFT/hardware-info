@@ -2225,6 +2225,7 @@ fn native_startup_places_hidden_dashboard_and_reclaims_uncreated_state() {
     assert!(shared.upgrade().is_none());
 }
 
+// The actual caption must be discoverable before committing the hidden child.
 #[test]
 #[cfg(not(feature = "microsoft-store"))]
 fn native_handoff_startup_arms_the_watchdog_and_attaches_the_sampler() {

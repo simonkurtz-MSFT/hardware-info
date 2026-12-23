@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Use scalable Windows Fluent copy and information icons for dashboard actions.
 - Separate each active display into clearly labelled monitor details, including available manufacturer and model information.
+
+### Fixed
+
+- Restore privilege handoff and tray recovery by using the same caption for creation and discovery.
 
 ## [1.3.0-beta.1] - 2026-12-23
 

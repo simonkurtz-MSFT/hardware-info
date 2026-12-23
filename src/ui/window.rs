@@ -81,7 +81,7 @@ use crate::display::{self, Display, Inventory as DisplayInventory};
 use crate::dxcore;
 use crate::elevation;
 use crate::gdi::{
-    DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
+    self, DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
 };
 use crate::handoff::{
     self, AbortFailures, ActiveModePersistence, HandoffError, HandoffFailure, HandoffPlatform,
@@ -125,8 +125,8 @@ const COPY_FEEDBACK_TIMER_ID: usize = 2;
 const COPY_FEEDBACK_DURATION_MS: u32 = 2500;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
-const WINDOW_TITLE: &str = "Hardware Info";
-const WINDOW_CAPTION_TITLE: &str = "  Hardware Info";
+// Keep this exact title consistent across window creation and discovery.
+const WINDOW_TITLE: &str = "\u{00a0}\u{00a0}Hardware Info";
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
@@ -365,6 +365,7 @@ struct Resources {
     body: HFONT,
     small: HFONT,
     footer: HFONT,
+    action_font: Option<HFONT>,
     background: HBRUSH,
     card: HBRUSH,
     border: HBRUSH,
@@ -385,6 +386,7 @@ impl Resources {
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
             footer: font(dpi, 11, FW_NORMAL),
+            action_font: gdi::action_font(dpi),
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
@@ -427,6 +429,10 @@ impl Drop for Resources {
         ] {
             // SAFETY: each object was created by this struct and is deleted once.
             unsafe { DeleteObject(object) };
+        }
+        if let Some(font) = self.action_font {
+            // SAFETY: the action font is owned by this resource set.
+            unsafe { DeleteObject(font) };
         }
     }
 }
@@ -758,7 +764,7 @@ pub fn run() -> i32 {
         release_last_checked: None,
     });
     let class_name = wide(WINDOW_CLASS);
-    let title = wide(WINDOW_CAPTION_TITLE);
+    let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
     if !register_dashboard(&class_name, instance) || !menu_window::register() {
@@ -4639,7 +4645,17 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(copy_target) || self.hints.open == Some(copy_target) {
                 fill_rounded(p.dc, &rect(copy_button), r.track, s(8));
             }
-            copy_icon(p, copy_button, r.accent, self.dpi);
+            if let Some(font) = r.action_font {
+                p.text(
+                    font,
+                    colors.accent,
+                    gdi::COPY_ACTION,
+                    &mut rect(copy_button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            } else {
+                copy_icon(p, copy_button, r.accent, self.dpi);
+            }
         }
         if let Some(text) = note {
             let target = HintTarget::Information(card);
@@ -4651,7 +4667,15 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(target) || self.hints.open == Some(target) {
                 fill_rounded(p.dc, &rect(info_button), r.track, s(10));
             }
-            if !r
+            if let Some(font) = r.action_font {
+                p.text(
+                    font,
+                    colors.accent,
+                    gdi::INFO_ACTION,
+                    &mut rect(info_button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            } else if !r
                 .icons
                 .info(p.dc, info_button.left + s(3), info_button.top + s(3))
             {

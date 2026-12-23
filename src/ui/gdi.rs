@@ -4,10 +4,11 @@
 
 use windows_sys::Win32::Foundation::{COLORREF, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
-    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateFontW, CreatePen, CreateSolidBrush,
-    DEFAULT_CHARSET, DEFAULT_PITCH, DT_NOPREFIX, DeleteObject, DrawTextW, FF_DONTCARE,
-    GetStockObject, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN, NULL_PEN, OUT_DEFAULT_PRECIS, PS_SOLID,
-    RoundRect, SelectObject, SetTextColor,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateBitmap, CreateCompatibleDC, CreateFontW,
+    CreatePen, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DT_NOPREFIX, DeleteDC,
+    DeleteObject, DrawTextW, FF_DONTCARE, GGI_MARK_NONEXISTING_GLYPHS, GetGlyphIndicesW,
+    GetStockObject, GetTextFaceW, HBRUSH, HDC, HFONT, HGDIOBJ, HPEN, NULL_PEN, OUT_DEFAULT_PRECIS,
+    PS_SOLID, RoundRect, SelectObject, SetTextColor,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateIconIndirect, DI_NORMAL, DestroyIcon, DrawIconEx, HICON, ICONINFO,
@@ -22,7 +23,11 @@ pub fn scale(value: i32, dpi: u32) -> i32 {
 }
 
 pub fn font(dpi: u32, pixels: i32, weight: u32) -> HFONT {
-    let face = wide("Segoe UI");
+    font_for_face(dpi, pixels, weight, "Segoe UI")
+}
+
+fn font_for_face(dpi: u32, pixels: i32, weight: u32, name: &str) -> HFONT {
+    let face = wide(name);
     // SAFETY: `face` is NUL-terminated and outlives the call.
     unsafe {
         CreateFontW(
@@ -43,6 +48,62 @@ pub fn font(dpi: u32, pixels: i32, weight: u32) -> HFONT {
         )
     }
 }
+
+/// Windows 11's scalable action glyphs; the caller owns the returned font.
+pub fn action_font(dpi: u32) -> Option<HFONT> {
+    action_font_for_face(dpi, "Segoe Fluent Icons")
+}
+
+fn action_font_for_face(dpi: u32, name: &str) -> Option<HFONT> {
+    let font = font_for_face(dpi, 24, 400, name);
+    if font.is_null() {
+        return None;
+    }
+    // SAFETY: the screen-compatible memory DC is owned and deleted here.
+    let dc = unsafe { CreateCompatibleDC(std::ptr::null_mut()) };
+    if dc.is_null() {
+        // SAFETY: font is owned here and was never selected.
+        unsafe { DeleteObject(font) };
+        return None;
+    }
+    let mut actual = [0u16; 64];
+    let mut glyphs = [0u16; 2];
+    let characters = [0xE8C8u16, 0xE946u16];
+    // SAFETY: font and DC are live; output buffers cover the specified lengths.
+    let supported = unsafe {
+        let previous = SelectObject(dc, font);
+        let length = GetTextFaceW(dc, actual.len() as i32, actual.as_mut_ptr());
+        let count = GetGlyphIndicesW(
+            dc,
+            characters.as_ptr(),
+            characters.len() as i32,
+            glyphs.as_mut_ptr(),
+            GGI_MARK_NONEXISTING_GLYPHS,
+        );
+        if !previous.is_null() {
+            SelectObject(dc, previous);
+        }
+        DeleteDC(dc);
+        !previous.is_null()
+            && length > 0
+            && String::from_utf16_lossy(&actual[..length as usize])
+                .trim_end_matches('\0')
+                .eq_ignore_ascii_case(name)
+            && count == characters.len() as u32
+            && !glyphs.contains(&0xFFFF)
+    };
+    if supported {
+        Some(font)
+    } else {
+        // SAFETY: the font is no longer selected and is owned here.
+        unsafe { DeleteObject(font) };
+        None
+    }
+}
+
+/// Fluent icon-font code points for section actions.
+pub const COPY_ACTION: &str = "\u{e8c8}";
+pub const INFO_ACTION: &str = "\u{e946}";
 
 pub fn brush(color: COLORREF) -> HBRUSH {
     // SAFETY: plain value argument.
@@ -204,3 +265,7 @@ pub fn fill_rounded(dc: HDC, rect: &RECT, brush: HBRUSH, radius: i32) {
         SelectObject(dc, old_brush);
     }
 }
+
+#[cfg(test)]
+#[path = "tests/gdi.rs"]
+mod tests;
