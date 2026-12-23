@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Show the system-wide AC or battery power source reported by `GetSystemPowerStatus`; wattage remains unavailable.
 - Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.
 - Replace separate release-check and prerelease toggles with one persisted Off, Release or Pre-release selection, preserving prior explicit opt-ins.
 

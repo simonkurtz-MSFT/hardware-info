@@ -12,7 +12,8 @@ Available zero readings remain visible; absence never means zero or proof that a
 The Displays card is read-only and updates when Windows reports a display configuration change. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or
 cannot perform the query, the card shows the Windows error code. A small vertical gap separates each display's details. Display details are local and are not saved.
 
-Power & Battery shows each detected battery and its available readings. Capacity retention and time are estimates, not diagnoses or guarantees.
+Power & Battery shows the Windows-reported AC or battery power source and each detected battery's available readings.
+Capacity retention and time are estimates, not diagnoses or guarantees.
 Surface Smart Charging can cap current charge; its effect on reported full-charge capacity is not established.
 Charger wattage is unavailable when Windows does not report it separately from the battery rate. See [Sensors and limitations](sensors.md#batteries-and-power).
 Battery readings are labeled, including their charging state, battery rate and estimated time to full or remaining time.

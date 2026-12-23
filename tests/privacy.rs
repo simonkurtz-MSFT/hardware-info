@@ -149,6 +149,24 @@ fn display_configuration_feature_and_apis_are_confined_to_the_window() {
     assert!(!code.contains("monitorFriendlyDeviceName"));
 }
 
+#[test]
+fn system_power_status_is_confined_to_the_battery_reader() {
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    let mut uses = Vec::new();
+    for file in files {
+        let code = code_only(&read(&file));
+        let count = code.matches("GetSystemPowerStatus(").count();
+        if count != 0 {
+            uses.push((file, count));
+        }
+    }
+    assert_eq!(
+        uses,
+        vec![(manifest_dir().join("src").join("lib").join("battery.rs"), 1)]
+    );
+}
+
 // Regional formatting reads only separators and digit-grouping preferences;
 // it must not retrieve a locale name, user identity, or other profile data.
 #[test]

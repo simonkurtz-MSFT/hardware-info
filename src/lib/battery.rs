@@ -4,7 +4,7 @@
 //! sample; failed or stale queries remain unavailable and are retried on the
 //! next sample. No device paths or battery identifiers are retained.
 
-use crate::model::{Battery, BatteryAvailability, BatteryPowerState};
+use crate::model::{Battery, BatteryAvailability, BatteryPowerState, PowerSource};
 use windows_sys::Win32::System::Power::{
     BATTERY_CAPACITY_RELATIVE, BATTERY_CHARGING, BATTERY_DISCHARGING, BATTERY_INFORMATION,
     BATTERY_POWER_ON_LINE, BATTERY_STATUS,
@@ -17,6 +17,8 @@ pub struct BatterySnapshot {
     pub batteries: Vec<Battery>,
     /// Whether enumeration and the required queries completed.
     pub availability: BatteryAvailability,
+    /// System-wide AC or battery source reported by Windows.
+    pub power_source: Option<PowerSource>,
     /// Charger power, if reported by a supported source. Currently unavailable.
     pub charger_watts: Option<u32>,
 }
@@ -129,13 +131,13 @@ mod platform {
     use windows_sys::Win32::System::IO::DeviceIoControl;
     use windows_sys::Win32::System::Power::{
         BATTERY_INFORMATION, BATTERY_QUERY_INFORMATION, BATTERY_STATUS, BATTERY_WAIT_STATUS,
-        BatteryInformation, IOCTL_BATTERY_QUERY_INFORMATION, IOCTL_BATTERY_QUERY_STATUS,
-        IOCTL_BATTERY_QUERY_TAG,
+        BatteryInformation, GetSystemPowerStatus, IOCTL_BATTERY_QUERY_INFORMATION,
+        IOCTL_BATTERY_QUERY_STATUS, IOCTL_BATTERY_QUERY_TAG, SYSTEM_POWER_STATUS,
     };
     use windows_sys::core::GUID;
 
     use super::{BatteryAvailability, BatterySnapshot, battery_from_readings};
-    use crate::model::Battery;
+    use crate::model::{Battery, PowerSource};
 
     /// `GUID_DEVINTERFACE_BATTERY`, the battery-class port interface.
     const BATTERY_INTERFACE: GUID = GUID {
@@ -234,8 +236,31 @@ mod platform {
         BatterySnapshot {
             batteries,
             availability,
+            power_source: None,
             charger_watts: None,
         }
+    }
+
+    pub(super) fn system_power_source_with(
+        query: impl FnOnce(&mut SYSTEM_POWER_STATUS) -> bool,
+    ) -> Option<PowerSource> {
+        let mut status = SYSTEM_POWER_STATUS::default();
+        if !query(&mut status) {
+            return None;
+        }
+        match status.ACLineStatus {
+            0 => Some(PowerSource::Battery),
+            1 => Some(PowerSource::Ac),
+            _ => None,
+        }
+    }
+
+    fn system_power_source() -> Option<PowerSource> {
+        system_power_source_with(|status| {
+            // SAFETY: status points to a writable, properly aligned structure
+            // that lives for the duration of this synchronous call.
+            unsafe { GetSystemPowerStatus(status) != 0 }
+        })
     }
 
     pub(super) fn read_port_with(control: &mut Control<'_>) -> Port {
@@ -387,6 +412,7 @@ mod platform {
 
     /// Reads each currently present port without retaining paths or tags.
     pub fn read() -> BatterySnapshot {
+        let power_source = system_power_source();
         // SAFETY: the GUID lives through the call; null enumerator and parent are allowed.
         let set = unsafe {
             SetupDiGetClassDevsW(
@@ -397,9 +423,12 @@ mod platform {
             )
         };
         if set == -1 {
-            return BatterySnapshot::default();
+            return BatterySnapshot {
+                power_source,
+                ..BatterySnapshot::default()
+            };
         }
-        let snapshot = collect_ports(
+        let mut snapshot = collect_ports(
             |index| {
                 let mut interface = SP_DEVICE_INTERFACE_DATA {
                     cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
@@ -430,6 +459,7 @@ mod platform {
             },
             read_port,
         );
+        snapshot.power_source = power_source;
         // SAFETY: set was successfully created and is destroyed exactly once.
         unsafe { SetupDiDestroyDeviceInfoList(set) };
         snapshot

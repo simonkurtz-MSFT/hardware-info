@@ -2,7 +2,7 @@
 
 use super::platform::{
     EnumerationStep, Port, Query, collect_ports, read_port_with, read_port_with_open,
-    terminated_path,
+    system_power_source_with, terminated_path,
 };
 use super::*;
 use std::ffi::c_void;
@@ -13,7 +13,7 @@ use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::System::Power::{
-    BATTERY_QUERY_INFORMATION, BATTERY_WAIT_STATUS, BatteryInformation,
+    BATTERY_QUERY_INFORMATION, BATTERY_WAIT_STATUS, BatteryInformation, SYSTEM_POWER_STATUS,
 };
 
 fn info() -> BATTERY_INFORMATION {
@@ -72,6 +72,24 @@ fn charging_and_discharging_use_individual_capacities_and_signed_rates() {
         Some(&status(BATTERY_POWER_ON_LINE, 45_000, 0)),
     );
     assert_eq!(charged.power_state, BatteryPowerState::Charged);
+}
+
+#[test]
+fn system_power_status_reports_ac_or_battery_without_claiming_watts() {
+    assert_eq!(
+        system_power_source_with(|status| {
+            status.ACLineStatus = 1;
+            true
+        }),
+        Some(PowerSource::Ac)
+    );
+    assert_eq!(
+        system_power_source_with(|status| {
+            status.ACLineStatus = 0;
+            true
+        }),
+        Some(PowerSource::Battery)
+    );
 }
 
 #[test]
@@ -244,6 +262,21 @@ fn invalid_capacity_sentinels_do_not_become_measurements() {
     assert_eq!(battery.rate_mw, None);
     assert_eq!(battery.power_state, BatteryPowerState::Unknown);
     assert_eq!(battery.estimated_minutes, None);
+}
+
+#[test]
+fn failed_or_unknown_system_power_status_is_unavailable() {
+    assert_eq!(
+        system_power_source_with(|_: &mut SYSTEM_POWER_STATUS| false),
+        None
+    );
+    assert_eq!(
+        system_power_source_with(|status| {
+            status.ACLineStatus = 255;
+            true
+        }),
+        None
+    );
 }
 
 #[test]

@@ -558,7 +558,9 @@ fn estimate_time_text(
 /// history; the values themselves are never retained.
 pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
     if snapshot.batteries.is_empty() {
-        return vec![
+        let mut rows = Vec::new();
+        power_source_row(&mut rows, snapshot);
+        rows.extend([
             Row::missing(
                 "Battery",
                 if snapshot.battery_availability == BatteryAvailability::NoBattery {
@@ -568,9 +570,11 @@ pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
                 },
             ),
             Row::missing("Charger", "Wattage unavailable"),
-        ];
+        ]);
+        return rows;
     }
     let mut rows = Vec::new();
+    power_source_row(&mut rows, snapshot);
     if snapshot.battery_availability == BatteryAvailability::Partial {
         rows.push(Row::missing(
             "Battery",
@@ -657,6 +661,13 @@ pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
         }
     }
     rows
+}
+
+fn power_source_row(rows: &mut Vec<Row>, snapshot: &Snapshot) {
+    rows.push(match snapshot.power_source {
+        Some(source) => Row::found("Power source", source.name()),
+        None => Row::missing("Power source", "unavailable"),
+    });
 }
 
 /// Readings are group-wide and never attributed to a particular device.
