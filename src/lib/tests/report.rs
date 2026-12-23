@@ -51,6 +51,7 @@ fn info() -> SystemInfo {
                 ..Default::default()
             },
         },
+        optical_drives: crate::model::OpticalDriveInventory::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),

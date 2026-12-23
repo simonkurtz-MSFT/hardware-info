@@ -184,6 +184,28 @@ fn json_adapter_inventory(inventory: &hardware_info::model::AdapterInventory) ->
     )
 }
 
+fn json_optical_drive_inventory(inventory: &hardware_info::model::OpticalDriveInventory) -> String {
+    let drives: Vec<String> = inventory
+        .drives
+        .iter()
+        .map(|drive| {
+            format!(
+                "{{\"kind\":{},\"name\":{},\"description\":{},\"manufacturer\":{},\"bus\":{}}}",
+                json_string(drive.kind.key()),
+                json_string(&drive.name),
+                json_option(&drive.description),
+                json_option(&drive.manufacturer),
+                json_option(&drive.bus),
+            )
+        })
+        .collect();
+    format!(
+        "{{\"availability\":{},\"drives\":[{}]}}",
+        json_string(inventory.availability.key()),
+        drives.join(",")
+    )
+}
+
 /// The processor object: identification, speeds, layout and instruction sets.
 fn json_processor(info: &SystemInfo, snapshot: &Snapshot) -> String {
     let processor = &info.hardware.processor;
@@ -343,7 +365,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         .collect();
 
     format!(
-        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"networkHardware\":{{\"network\":{},\"bluetooth\":{}}},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"powerSource\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
+        "{{\"version\":{},\"device\":{{\"manufacturer\":{},\"model\":{},\"family\":{},\"placeholder\":{}}},\"cpu\":{{\"name\":{},\"logicalProcessors\":{},\"buildArchitecture\":{},\"nativeArchitecture\":{}}},\"gpus\":{},\"npus\":{},\"gpuDetails\":{},\"npuDetails\":{},\"networkHardware\":{{\"network\":{},\"bluetooth\":{}}},\"opticalDrives\":{},\"processor\":{},\"memory\":{},\"mainboard\":{},\"temperatures\":[{}],\"fans\":[{}],\"batteries\":[{}],\"batteryAvailability\":{},\"powerSource\":{},\"chargerWatts\":{},\"warnings\":[{}]}}",
         json_string(version),
         json_option(&info.device.manufacturer),
         json_option(&info.device.model),
@@ -359,6 +381,7 @@ pub fn render_json(info: &SystemInfo, snapshot: &Snapshot, version: &str) -> Str
         json_accelerators(&info.npu_details),
         json_adapter_inventory(&info.network_hardware.network),
         json_adapter_inventory(&info.network_hardware.bluetooth),
+        json_optical_drive_inventory(&info.optical_drives),
         json_processor(info, snapshot),
         json_memory(info, snapshot),
         json_mainboard(info),

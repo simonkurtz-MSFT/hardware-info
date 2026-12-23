@@ -176,6 +176,49 @@ pub fn bluetooth_rows(info: &SystemInfo) -> Vec<Row> {
     rows
 }
 
+/// Describes present optical drives without inspecting media or disc contents.
+pub fn optical_drive_rows(info: &SystemInfo) -> Vec<Row> {
+    let inventory = &info.optical_drives;
+    let mut rows = Vec::new();
+    match inventory.availability {
+        InventoryAvailability::Unavailable => rows.push(Row::missing(
+            "Optical drives",
+            "Optical-drive information unavailable",
+        )),
+        InventoryAvailability::NotDetected => {
+            rows.push(Row::missing("Optical drives", "No optical drives detected"))
+        }
+        InventoryAvailability::Partial => rows.push(Row::missing(
+            "Inventory",
+            "Some optical-drive information is unavailable",
+        )),
+        InventoryAvailability::Available => {}
+    }
+    for (index, drive) in inventory.drives.iter().enumerate() {
+        rows.push(Row::found(
+            if index == 0 { "Optical drive" } else { "" },
+            drive.name.as_str(),
+        ));
+        rows.push(Row::found("Type", drive.kind.name()));
+        if let Some(description) = drive
+            .description
+            .as_deref()
+            .filter(|description| *description != drive.name)
+        {
+            rows.push(Row::found("Description", description));
+        }
+        rows.push(match drive.manufacturer.as_deref() {
+            Some(manufacturer) => Row::found("Manufacturer", manufacturer),
+            None => Row::missing("Manufacturer", "unavailable"),
+        });
+        rows.push(match drive.bus.as_deref() {
+            Some(bus) => Row::found("Bus", bus),
+            None => Row::missing("Bus", "unavailable"),
+        });
+    }
+    rows
+}
+
 /// A titled group of rows, such as the processor details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -218,6 +261,7 @@ pub fn detail_sections(
         ("Mainboard and BIOS", mainboard_rows(info), false),
         ("Network", network_rows(info), false),
         ("Bluetooth", bluetooth_rows(info), false),
+        ("Optical drives", optical_drive_rows(info), false),
     ]
     .into_iter()
     .filter(|(heading, rows, _)| {
@@ -225,7 +269,10 @@ pub fn detail_sections(
             *heading == GPU_HEADING && info.gpus.is_empty() && info.gpu_details.is_empty();
         let npu_missing =
             *heading == NPU_HEADING && info.npus.is_empty() && info.npu_details.is_empty();
-        !rows.is_empty() && !graphics_missing && !npu_missing
+        let optical_missing = *heading == "Optical drives"
+            && info.optical_drives.drives.is_empty()
+            && info.optical_drives.availability != crate::model::InventoryAvailability::Partial;
+        !rows.is_empty() && !graphics_missing && !npu_missing && !optical_missing
     })
     .map(|(heading, rows, live)| Section {
         heading,
