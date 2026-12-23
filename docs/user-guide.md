@@ -10,8 +10,9 @@ Unavailable values and not-detected components are hidden by default, including 
 their explanations immediately, without waiting for another sample. This display preference is saved locally and survives privilege restarts. Reset to defaults turns it off.
 Available zero readings remain visible; absence never means zero or proof that a component is missing or healthy. Explicit operation warnings remain visible.
 
-The Displays card is read-only and updates when Windows reports a display configuration change. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or
-cannot perform the query, the card shows the Windows error code. A small vertical gap separates each display's details. Display details are local and are not saved.
+The Displays card is read-only and updates when Windows reports a display configuration change. Each monitor is grouped under its own heading with available manufacturer and model details, followed
+by resolution, refresh rate, orientation and connection. With unavailable values enabled, unsupported values are shown as unavailable; if Windows denies or cannot perform the query, the card shows the
+Windows error code. Serial numbers and other identifying monitor fields are not read or saved. A small vertical gap separates each display's details.
 
 Power & Battery shows the Windows-reported AC or battery power source and each detected battery's available readings.
 Capacity retention and time are estimates, not diagnoses or guarantees.

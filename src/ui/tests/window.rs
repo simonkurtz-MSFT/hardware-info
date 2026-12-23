@@ -502,6 +502,8 @@ fn display_groups_have_only_an_inter_display_gap_at_each_dpi() {
                 (0..count)
                     .map(|index| Display {
                         label: format!("Display {}", index + 1),
+                        manufacturer: None,
+                        model: None,
                         resolution: None,
                         refresh_rate: None,
                         orientation: None,
@@ -638,6 +640,8 @@ fn display_configuration_changes_refresh_the_dashboard_rows() {
     let mut app = dashboard();
     let inventory = DisplayInventory::available(vec![Display {
         label: "Display 1".into(),
+        manufacturer: Some("DEL".into()),
+        model: Some("Dell Monitor".into()),
         resolution: Some((2560, 1440)),
         refresh_rate: Some((144, 1)),
         orientation: Some(Orientation::Landscape),
