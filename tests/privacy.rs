@@ -1,7 +1,8 @@
-//! Privacy guardrails. This application must never communicate off the
-//! machine, so these tests fail loudly if a dependency, a Windows API feature,
-//! or an imported system library could change that. Adding a new entry to an
-//! allowlist below is a deliberate, reviewed privacy decision.
+//! Privacy guardrails. The CLI and shared library remain offline. The window
+//! is offline by default and may make only the narrowly authorized, opt-in
+//! GitHub release check. These tests fail loudly if a dependency, a Windows
+//! API feature or an imported system library could change that. Adding a new
+//! entry to an allowlist below is a deliberate, reviewed privacy decision.
 
 use std::fs;
 use std::path::{Path, PathBuf};

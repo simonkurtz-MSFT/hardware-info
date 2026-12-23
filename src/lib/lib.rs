@@ -4,8 +4,8 @@
 //! (`src/cli`) share: reading the sensors and describing what was read. The
 //! front ends depend on it and never on each other.
 //!
-//! The crate reads local sensors only. It has no networking code, no update
-//! check and no telemetry, and `tests/privacy.rs` guards that property.
+//! The crate reads local sensors only and performs no network or update
+//! requests. It has no telemetry, and `tests/privacy.rs` guards that property.
 
 #![deny(unsafe_code)]
 
