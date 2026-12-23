@@ -6,7 +6,9 @@ use crate::dxcore::{
 };
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
-use hardware_info::storage::{NvmeHealth, StorageAvailability, StorageDevice, StorageSnapshot};
+use hardware_info::storage::{
+    NvmeHealth, StorageAvailability, StorageBus, StorageDevice, StorageLocation, StorageSnapshot,
+};
 
 fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
     DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
@@ -524,6 +526,9 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
         devices: vec![
             StorageDevice {
                 label: "Drive 1".into(),
+                model: Some("Example NVMe drive".into()),
+                bus: Some(StorageBus::Nvme),
+                location: StorageLocation::Internal,
                 handle_opened: true,
                 capacity_bytes: Some(512 * 1024 * 1024 * 1024),
                 device_temperature_celsius: Some(48),
@@ -540,6 +545,9 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
             },
             StorageDevice {
                 label: "Drive 2".into(),
+                model: Some("Portable USB drive".into()),
+                bus: Some(StorageBus::Usb),
+                location: StorageLocation::External,
                 handle_opened: true,
                 capacity_bytes: Some(1024 * 1024 * 1024),
                 ..StorageDevice::default()
@@ -551,6 +559,36 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
 
     assert!(rows.storage.iter().any(|row| row.value == "Drive 1"));
     assert!(rows.storage.iter().any(|row| row.value == "Drive 2"));
+    assert!(
+        rows.storage.iter().any(|row| {
+            row.label == "Model" && row.value == "Example NVMe drive" && !row.missing
+        })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "NVMe" && !row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "Internal" && !row.missing })
+    );
+    assert!(
+        rows.storage.iter().any(|row| {
+            row.label == "Model" && row.value == "Portable USB drive" && !row.missing
+        })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "USB" && !row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "External" && !row.missing })
+    );
     assert!(rows.storage.iter().any(|row| row.value == "512.0 GiB"));
     assert!(rows.storage.iter().any(|row| row.value == "48.0 \u{b0}C"));
     assert!(rows.storage.iter().any(|row| row.value == "125% estimate"));
@@ -587,6 +625,21 @@ fn storage_rows_do_not_treat_missing_queries_as_healthy_values() {
             && row.value == "Unavailable (unsupported or query failed)"
             && row.missing
     }));
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Model" && row.value == "unavailable" && row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "unavailable" && row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "unknown" && row.missing })
+    );
     assert!(!rows.storage.iter().any(|row| row.value.contains("healthy")));
 }
 

@@ -311,6 +311,25 @@ fn storage_rows(
     }
     for device in &snapshot.devices {
         rows.push(Row::found("Drive", device.label.as_str()));
+        rows.push(match device.model.as_deref() {
+            Some(model) => Row::found("Model", model),
+            None => Row::missing("Model", "unavailable"),
+        });
+        rows.push(match device.bus {
+            Some(bus) => Row::found("Connection", bus.label()),
+            None => Row::missing("Connection", "unavailable"),
+        });
+        rows.push(match device.location {
+            hardware_info::storage::StorageLocation::Internal => {
+                Row::found("Drive type", "Internal")
+            }
+            hardware_info::storage::StorageLocation::External => {
+                Row::found("Drive type", "External")
+            }
+            hardware_info::storage::StorageLocation::Unknown => {
+                Row::missing("Drive type", "unknown")
+            }
+        });
         if !device.handle_opened {
             rows.push(Row::missing("Access", "Read-only access unavailable"));
         } else if !device.has_readings() {

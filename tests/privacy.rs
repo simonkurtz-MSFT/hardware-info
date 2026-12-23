@@ -327,13 +327,15 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
         }
         if storage {
-            assert!(compact.contains("crate::fan::device_paths(&GUID_DEVINTERFACE_DISK)"));
+            assert!(compact.contains(
+                "crate::fan::device_paths_with(&GUID_DEVINTERFACE_DISK,&mutstorage_model)"
+            ));
             assert!(compact.contains("read_device_with(path,label,crate::fan::open_read_only"));
-            assert!(
-                compact.contains(
-                    "enumQuery{Capacity,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
-                )
-            );
+            assert!(compact.contains(
+                "enumQuery{Capacity,Connection,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
+            ));
+            assert!(compact.contains("STORAGE_DEVICE_PROPERTY:u32=0;"));
+            assert!(compact.contains("SPDRP_DEVICEDESC"));
             assert!(compact.contains("Query::Capacity=>IOCTL_DISK_GET_LENGTH_INFO"));
             assert!(compact.contains("IOCTL_STORAGE_QUERY_PROPERTY"));
             assert!(compact.contains("STORAGE_DEVICE_TEMPERATURE_PROPERTY"));

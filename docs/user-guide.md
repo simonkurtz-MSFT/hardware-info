@@ -22,8 +22,11 @@ Battery readings are labeled, including their charging state, battery rate and e
 While a battery remains listed, a previously displayed battery field stays visible as unavailable if its reading is lost. This visibility history is kept only in the current window process;
 other dashboard values and removed batteries do not yet have this protection.
 
-Storage lists each disk by an ordinal label, with supported capacity, temperature and NVMe health
-readings. Missing values are unavailable, not zero or proof of health. Storage refreshes every five
+Storage lists each Windows-enumerated disk by an ordinal label, including attached external drives
+that Windows exposes as disk interfaces. It shows the available model description, capacity,
+connection type and internal/external classification, plus supported temperature and NVMe health
+readings. Classification is unknown when the reported connection does not establish a reliable
+type; missing properties are unavailable, not zero or proof of health. Storage refreshes every five
 minutes while the window is active; a query may wake an idle drive. See
 [Storage temperatures and NVMe health](sensors.md#storage-temperatures-and-nvme-health).
 

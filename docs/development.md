@@ -367,8 +367,11 @@ shared code or assets were copied.
 
 Storage reporting adapts CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and
 `docs/guides/validation-and-releases.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to
-`src/lib/storage.rs`, `src/lib/tests/storage.rs`, and `src/ui/tests/view.rs`. The local boundary uses fixed read-only
-Windows property requests and synthetic response buffers; no reference code or assets were copied.
+`src/lib/fan.rs`, `src/lib/storage.rs`, `src/lib/tests/storage.rs`, `src/ui/view.rs` and
+`src/ui/tests/view.rs`. User-facing behavior is documented in `README.md`, `docs/user-guide.md` and
+`docs/sensors.md`. The local boundary uses the existing SetupAPI enumeration, one descriptive device
+property and fixed read-only storage queries, with synthetic response buffers and conservative bus
+classification; no reference code or assets were copied.
 
 For menu interaction, the same collection commit's `docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md` inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and
 their tests. The browser-specific appearance guidance is adapted to the existing Win32 palette and drawing code; no reference assets or code were copied.
