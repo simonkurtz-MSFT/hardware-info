@@ -52,11 +52,13 @@ keyboard-accessible link in the footer; other release-check states are shown in 
 displays the result of an existing manual or opted-in startup check; it never starts a check itself.
 Activating the link opens the release page in the browser.
 
+Click a section header to collapse or expand it; each section keeps its own state across restarts.
 Drag a section by its grip (the pointer becomes a hand) to change its order or move it between
 columns. For a keyboard alternative, press F6 to begin rearranging, use Tab or Shift+Tab to select a
 section, Up/Down to reorder it, Left/Right to move it between columns, then Enter or Space to save;
 Escape cancels. The section layout is saved in the current user's settings. Reset to defaults restores
-settings, including left alignment and the original section layout, and clears saved window placement.
+settings, including left alignment, expanded sections and the original section layout, and clears saved
+window placement.
 Hover over Settings to open its menu without clicking. The menu remains open after a selection so you can change more than one option. A privilege change may restart the window.
 
 Numbers use the interactive user's Windows regional grouping and decimal separators, including custom settings. Restart the window after changing these settings. If Windows cannot provide valid

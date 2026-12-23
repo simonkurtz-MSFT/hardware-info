@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Allow dashboard sections to collapse independently and restore their collapsed state from the user's saved layout.
+
 ### Changed
 
 - Clarify release-preparer request scope and distinguish PR preparation from tag and GitHub release publication.

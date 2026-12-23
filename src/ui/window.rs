@@ -636,7 +636,7 @@ pub fn run() -> i32 {
             Err(error) => {
                 show_startup_error(&format!(
                     "Hardware Info could not read its saved section layout (Windows error {error}). \
-                     It will use the default section order."
+                     It will use the default section layout."
                 ));
                 SectionLayout::default()
             }
@@ -2073,7 +2073,7 @@ fn show_section_layout_error(hwnd: HWND, error: u32) {
     let title = wide("Hardware Info");
     let message = wide(&format!(
         "Hardware Info could not save the section layout (Windows error {error}). \
-         The previous saved order has been restored."
+         The previous saved layout has been restored."
     ));
     // SAFETY: hwnd is live and both strings remain valid for the dialog.
     unsafe { MessageBoxW(hwnd, message.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
@@ -2142,11 +2142,9 @@ fn cancel_reordering(app: &mut App, release_capture: bool) {
 
 fn section_hand_cursor_at(app: &App, point: POINT) -> bool {
     app.section_drag.is_some()
-        || app
-            .hints
-            .sections
-            .iter()
-            .any(|hit| hit.handle.contains(point.x, point.y))
+        || app.hints.sections.iter().any(|hit| {
+            hit.handle.contains(point.x, point.y) || hit.toggle.contains(point.x, point.y)
+        })
 }
 
 type SaveSettings<'a> = dyn Fn(usize, &Settings) -> Result<(), u32> + 'a;
@@ -3358,6 +3356,18 @@ unsafe extern "system" fn window_proc(
                 // active section drag, and releases it on drop or cancellation.
                 unsafe { SetCapture(hwnd) };
                 invalidate(hwnd);
+            } else if let Some(section) = app
+                .hints
+                .sections
+                .iter()
+                .find(|hit| hit.toggle.contains(x, y))
+                .map(|hit| hit.section)
+            {
+                let previous = app.section_layout.clone();
+                app.section_layout.toggle_collapsed(section);
+                app.hints.dismiss();
+                persist_section_layout(hwnd, app, previous);
+                invalidate(hwnd);
             } else if app.hints.focused.is_some()
                 && !app.hints.popup.is_some_and(|r| r.contains(x, y))
             {
@@ -4064,11 +4074,16 @@ impl Dashboard<'_> {
             .max(s(30));
         let body_offset = s(12) + header_height;
         let section = card.section();
+        let collapsed = self.layout.is_collapsed(section);
         let column = self
             .layout
             .column(section)
             .unwrap_or_else(|| section.default_column());
-        let bounds = rect(self.columns.place_in(body_offset + height + s(10), column));
+        let body_height = if collapsed { 0 } else { height };
+        let bounds = rect(
+            self.columns
+                .place_in(body_offset + body_height + s(10), column),
+        );
         let section_bounds = Area {
             left: bounds.left,
             top: bounds.top,
@@ -4082,14 +4097,37 @@ impl Dashboard<'_> {
             top: bounds.top + s(8),
             bottom: bounds.top + s(8) + header_height,
         };
+        let toggle = Area {
+            left: bounds.left,
+            top: header.top,
+            right: if note.is_some() {
+                section_info_button(handle, header, self.dpi).left
+            } else {
+                handle.left
+            },
+            bottom: header.bottom,
+        };
         self.hints.sections.push(crate::view::SectionHit {
             section,
             bounds: section_bounds,
             handle,
+            toggle,
         });
         if bounds.bottom > 0 && bounds.top < p.visible_height {
             p.card(&bounds, r, s(16));
             r.icons.card(p.dc, card, header.left, header.top + s(3));
+            let mut disclosure = RECT {
+                left: header.left + s(30),
+                right: header.left + s(48),
+                ..header
+            };
+            p.text(
+                r.group,
+                colors.accent,
+                if collapsed { "+" } else { "-" },
+                &mut disclosure,
+                SINGLE_LINE | DT_CENTER,
+            );
             let selected = self
                 .keyboard_reorder
                 .is_some_and(|reorder| reorder.section == section);
@@ -4112,7 +4150,7 @@ impl Dashboard<'_> {
                 }
             }
             let mut title = RECT {
-                left: header.left + s(32),
+                left: header.left + s(48),
                 right: header.right - s(40) - if note.is_some() { s(32) } else { 0 },
                 ..header
             };
@@ -4143,7 +4181,11 @@ impl Dashboard<'_> {
         }
         RECT {
             top: bounds.top + body_offset,
-            bottom: bounds.bottom - s(10),
+            bottom: if collapsed {
+                bounds.top + body_offset
+            } else {
+                bounds.bottom - s(10)
+            },
             ..header
         }
     }
@@ -4203,6 +4245,10 @@ impl Dashboard<'_> {
     ) -> Option<RECT> {
         let rows = visible_rows(rows, self.show_unavailable, retained);
         rows.clone().next()?;
+        if self.layout.is_collapsed(card.section()) {
+            self.start(card, 0, note);
+            return None;
+        }
         let dpi = self.dpi;
         let s = |v| scale(v, dpi);
         let p = self.painter;
@@ -4377,6 +4423,9 @@ fn draw_fans(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows) {
             .then(|| fan_explanation(&app.snapshot))
             .flatten(),
     );
+    if board.layout.is_collapsed(Card::Fans.section()) {
+        return;
+    }
     if count == 0 {
         board.painter.text(
             board.resources.body,
@@ -4451,6 +4500,9 @@ fn draw_temperatures(board: &mut Dashboard<'_>, app: &App, rows: &DashboardRows)
         body_height,
         group_explanation(&app.snapshot),
     );
+    if board.layout.is_collapsed(Card::Temperatures.section()) {
+        return;
+    }
     let (inner_left, inner_right) = (body.left, body.right);
     let mut row_top = body.top;
     if groups.is_empty() {
