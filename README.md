@@ -1,9 +1,7 @@
 # Hardware Info
 
-Hardware Info is a native Windows 11 application and terminal tool for viewing local CPU, GPU, NPU, memory,
-mainboard, battery, storage, display, network adapter, Bluetooth radio, optical drive, temperature and fan information. The
-window presents network adapters, Bluetooth radios and optical drives in dedicated cards, and includes external disks that
-Windows exposes as disk interfaces. It supports x64 and ARM64 and requires no drivers or account.
+Hardware Info is a native Windows 11 app and terminal tool for inspecting your computer's hardware.
+It supports x64 and ARM64 without an account or added drivers.
 
 [![Hardware Info window showing system, CPU, GPU, NPU, fan and temperature information][screenshot]][screenshot-page]
 
@@ -14,36 +12,67 @@ Windows exposes as disk interfaces. It supports x64 and ARM64 and requires no dr
 
 ## Why use it
 
-**Hardware Info is privacy focused** The app reports local hardware details without any telemetry. Hardware readings stay on the computer. Release checks offer Off, Release and Pre-release; Off is
-the default and a channel must be explicitly selected. See [Privacy](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/privacy.md) for all enforced boundaries; release ZIPs include
-`privacy.txt` for offline reading.
+Check temperatures and fan speeds, identify components such as your CPU, GPU, storage,
+and network adapters, or inspect battery status. The dashboard has dedicated network,
+Bluetooth and optical drive cards and includes external disks that Windows exposes as
+disk interfaces. Use the dashboard for a live view or the terminal tool for a one-time
+report. Available readings depend on the hardware.
 
-**100% free and open-source software (FOSS)** Review its code, expand upon it, and compile it from scratch.
-
-**Performant and memory-safe** Rust powers this application. It uses minimal CPU and memory (~ 6 MB).
+Hardware readings stay on your computer. There is no telemetry, and release checks
+are off unless you select Release or Pre-release. Release ZIPs include `privacy.txt`
+for offline reading.
 
 ## Get started
 
-Download a matching Windows executable from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases). To build from source, install Rust with rustup and Visual Studio C++ Build Tools
-with the MSVC tools for your architecture and a Windows SDK; see [development prerequisites](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/development.md#development-prerequisites).
+Download the Windows x64 or ARM64 ZIP from [Releases](https://github.com/simonkurtz-MSFT/hardware-info/releases)
+and extract it. Open **Hardware Info.exe** to see the dashboard, or run
+**Hardware Info CLI.exe** in a terminal to print a report. The window asks for
+administrator access by default but can continue as a standard user.
 
-```powershell
+Release executables are not code-signed, so Windows may report an unknown publisher.
+If security software flags the download as malware or potentially unwanted software,
+do not bypass it. See the [user guide](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/user-guide.md) for app and terminal usage.
+
+## Contribute
+
+Clone the repository and open the checkout:
+
+```shell
 git clone https://github.com/simonkurtz-MSFT/hardware-info.git
 cd hardware-info
-cargo run --release --locked --bin hardware-info
 ```
 
-The window opens after the build completes.
+**Windows:** In PowerShell 7.3+, run this if you don't already have MSVC and the Windows SDK:
 
-The release executables are named `Hardware Info.exe` and `Hardware Info CLI.exe`. Windows may show the extension depending on Explorer settings; shortcuts can use either application name.
+```powershell
+.\start.ps1 install-build-tools
+```
 
-The downloaded executables are not code-signed. Windows may warn that the publisher is unknown. A malware or potentially unwanted software detection is a different warning: do not bypass it;
-record the detection name and product and investigate it. Signing Windows releases requires a code-signing certificate. An application has been submitted to SignPath Foundation for code signing.
+Then install [Rust with rustup](https://www.rust-lang.org/tools/install), reopen
+PowerShell, and prepare the checkout and open the dashboard:
 
-Requirements and source-build details are in [Development layout and tests](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/development.md). For the window and terminal interfaces,
-including keyboard behavior and output examples, see the [User guide](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/user-guide.md).
+```powershell
+.\start.ps1 setup
+.\start.ps1 run
+```
 
-The default launch asks for Administrator access and can continue as a standard user. Elevation is only a sensor-access and privilege handoff; declining UAC does not prevent the app from opening.
+**Linux:** Install rustup and Bash. On APT- or DNF-based systems, the first command
+below installs the native C toolchain and `setsid` (util-linux) if needed. Then
+prepare the checkout and run the portable library checks:
+
+```bash
+bash start.sh install-build-tools
+bash start.sh setup
+bash start.sh validate
+```
+
+For an existing Visual Studio installation or a different Linux package manager,
+see [Build tools](docs/developer-cli.md#build-tools). The Windows app does not run on Linux.
+
+`setup` prepares the pinned native Rust toolchain and fetches locked dependencies.
+No Node.js is needed for the Developer CLI or normal Rust work. Run `.\start.ps1`
+or `bash start.sh` without arguments in a terminal to open the interactive menu,
+or pass `help` for the full list of scriptable commands.
 
 ## Project documentation
 
@@ -51,6 +80,7 @@ The default launch asks for Administrator access and can continue as a standard 
 - [Sensors and limitations](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/sensors.md) - supported readings and honest unavailable states.
 - [Privacy](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/privacy.md) - local-only behavior and permitted release checks and browser links.
 - [Development layout and tests](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/development.md) - architecture, test conventions and validation commands.
+- [Developer CLI](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/developer-cli.md) - contributor setup, package checks and Windows/Linux validation workflows.
 - [Contributing](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/CONTRIBUTING.md) - discuss changes in an issue before submitting a pull request.
 - [Releases](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/releases.md) - preparation, tagging and publication.
 - [Changelog](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/CHANGELOG.md) - notable behavior and policy changes.

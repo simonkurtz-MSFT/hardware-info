@@ -3,10 +3,12 @@
 //! The reader uses present-device metadata from SetupAPI. It does not query
 //! network interfaces, connection state, addresses, nearby devices or traffic.
 
+#[cfg(any(windows, test))]
 use crate::device::clean_text;
-use crate::model::{
-    AdapterInventory, AdapterKind, HardwareAdapter, InventoryAvailability, NetworkHardware,
-};
+#[cfg(any(windows, test))]
+use crate::model::NetworkHardware;
+#[cfg(any(windows, test))]
+use crate::model::{AdapterInventory, AdapterKind, HardwareAdapter, InventoryAvailability};
 
 /// Reads the available adapter descriptions once during system discovery.
 #[cfg(windows)]
@@ -14,6 +16,7 @@ pub fn detect() -> NetworkHardware {
     platform::detect()
 }
 
+#[cfg(any(windows, test))]
 fn classify_network_adapter(name: &str, description: Option<&str>) -> AdapterKind {
     let text = format!("{name} {}", description.unwrap_or_default()).to_ascii_lowercase();
     if ["wireless", "wi-fi", "wifi", "wlan", "802.11", "80211"]
@@ -31,6 +34,7 @@ fn classify_network_adapter(name: &str, description: Option<&str>) -> AdapterKin
     }
 }
 
+#[cfg(any(windows, test))]
 fn adapter_from_properties(
     kind: AdapterKind,
     friendly_name: Option<&str>,
@@ -51,6 +55,7 @@ fn adapter_from_properties(
     })
 }
 
+#[cfg(any(windows, test))]
 fn inventory_availability(adapter_count: usize, complete: bool) -> InventoryAvailability {
     match (adapter_count, complete) {
         (_, false) if adapter_count == 0 => InventoryAvailability::Unavailable,
@@ -60,6 +65,7 @@ fn inventory_availability(adapter_count: usize, complete: bool) -> InventoryAvai
     }
 }
 
+#[cfg(any(windows, test))]
 fn finish_inventory(adapters: Vec<HardwareAdapter>, complete: bool) -> AdapterInventory {
     let availability = inventory_availability(adapters.len(), complete);
     AdapterInventory {
@@ -68,24 +74,28 @@ fn finish_inventory(adapters: Vec<HardwareAdapter>, complete: bool) -> AdapterIn
     }
 }
 
+#[cfg(any(windows, test))]
 fn is_physical_enumerator(name: &str) -> bool {
     ["pci", "usb", "acpi", "sd", "sdio", "i2c", "spi", "pcmcia"]
         .iter()
         .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
+#[cfg(any(windows, test))]
 fn is_software_enumerator(name: &str) -> bool {
     ["root", "swd", "vmbus", "bthenum", "bthle", "bthledevice"]
         .iter()
         .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
+#[cfg(any(windows, test))]
 fn is_bluetooth_radio_service(service: &str) -> bool {
     ["bthusb", "bthmini"]
         .iter()
         .any(|candidate| service.eq_ignore_ascii_case(candidate))
 }
 
+#[cfg(any(windows, test))]
 fn is_bluetooth_peripheral_service(service: &str) -> bool {
     ["bthenum", "bthleenum"]
         .iter()
