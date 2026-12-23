@@ -190,7 +190,7 @@ mod platform {
         Some(unsafe { OwnedHandle::from_raw_handle(handle) })
     }
 
-    fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
+    pub(super) fn open_hub(path: &[u16]) -> Option<OwnedHandle> {
         open_hub_with(path, open_read_only)
     }
 
@@ -208,7 +208,7 @@ mod platform {
         fn result(&self, device: HANDLE, transfer: &mut Transfer) -> Result<u32, u32>;
     }
 
-    struct WindowsHubIo;
+    pub(super) struct WindowsHubIo;
 
     impl HubIo for WindowsHubIo {
         fn create_event(&self) -> Option<OwnedHandle> {
@@ -305,7 +305,7 @@ mod platform {
     pub(super) fn query_with(
         device: &OwnedHandle,
         request: Query,
-        io_api: &impl HubIo,
+        io_api: &dyn HubIo,
     ) -> Result<Option<u16>, &'static str> {
         let handle = device.as_raw_handle();
         let event = io_api.create_event().ok_or(FAILED)?;
@@ -341,7 +341,7 @@ mod platform {
             .and_then(|bytes| request.decode(bytes)))
     }
 
-    fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
+    pub(super) fn query(device: &OwnedHandle, request: Query) -> Result<Option<u16>, &'static str> {
         query_with(device, request, &WindowsHubIo)
     }
 }

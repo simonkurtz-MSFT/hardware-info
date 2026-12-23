@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Allow dashboard sections to collapse independently and restore their collapsed state from the user's saved layout.
+- Expand shared-library regression tests for device enumeration, firmware decoding, unavailable readings and formatting.
+- Cover native device-query failures, incomplete inventories, sampling fallback and malformed topology responses without accessing physical devices in the new fixtures.
 
 ### Changed
 

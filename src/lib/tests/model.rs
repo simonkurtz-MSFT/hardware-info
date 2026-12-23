@@ -82,3 +82,37 @@ fn sensor_changes_invalidate_the_view_even_when_clock_and_memory_stay_fixed() {
     assert!(base.differs_beyond_live(&with_note));
     assert!(base.differs_beyond_live(&with_temperature));
 }
+
+#[test]
+fn battery_availability_and_charger_changes_invalidate_the_view() {
+    let base = Snapshot::default();
+    let battery = Battery {
+        label: "Battery 1".into(),
+        charge_percent: Some(50),
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: BatteryPowerState::Unknown,
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes: None,
+    };
+    for changed in [
+        Snapshot {
+            batteries: vec![battery],
+            ..base.clone()
+        },
+        Snapshot {
+            battery_availability: BatteryAvailability::Available,
+            ..base.clone()
+        },
+        Snapshot {
+            charger_watts: Some(60),
+            ..base.clone()
+        },
+    ] {
+        assert!(base.differs_beyond_live(&changed));
+    }
+}

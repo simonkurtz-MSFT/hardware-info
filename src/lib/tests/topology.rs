@@ -97,7 +97,55 @@ fn skips_other_relationships_and_reads_past_them() {
     assert_eq!(topology.cores(), 1);
 }
 
+#[cfg(windows)]
+#[test]
+fn native_topology_buffer_parses_only_the_reported_bytes() {
+    let record = core_record(2, 0b11);
+    let topology = super::platform::read_with(&mut |buffer, length| {
+        if let Some(words) = buffer {
+            assert_eq!(*length, record.len() as u32 + 8);
+            for (word, bytes) in words.iter_mut().zip(record.chunks_exact(8)) {
+                *word = u64::from_le_bytes(bytes.try_into().unwrap());
+            }
+            *length = record.len() as u32;
+            1
+        } else {
+            assert_eq!(*length, 0);
+            *length = record.len() as u32 + 8;
+            0
+        }
+    });
+    assert_eq!(topology.cores(), 1);
+    assert_eq!(topology.threads(), 2);
+}
+
 // Negative tests
+#[cfg(windows)]
+#[test]
+fn topology_does_not_parse_failed_or_oversized_native_responses() {
+    assert_eq!(
+        super::platform::read_with(&mut |buffer, _| {
+            assert!(buffer.is_none(), "empty size must not trigger a fill");
+            0
+        }),
+        Topology::default()
+    );
+    for status in [0, 1] {
+        assert_eq!(
+            super::platform::read_with(&mut |buffer, length| {
+                if buffer.is_some() {
+                    *length += 1;
+                    status
+                } else {
+                    *length = 48;
+                    0
+                }
+            }),
+            Topology::default()
+        );
+    }
+}
+
 #[test]
 fn malformed_buffers_yield_what_was_readable() {
     assert_eq!(parse(&[]), Topology::default());

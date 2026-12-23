@@ -126,15 +126,16 @@ mod platform {
 
     impl ThermalZones {
         pub fn open() -> Result<Self, String> {
-            let mut query: PDH_HQUERY = null_mut();
-            // SAFETY: a null data source selects the local machine; `query` is a
-            // valid out-pointer.
-            let status = unsafe { PdhOpenQueryW(null(), 0, &mut query) };
-            if status != PDH_SUCCESS {
-                return Err(format!("PdhOpenQuery failed (0x{status:08X})"));
-            }
+            Self::open_with(Self::open_query, add_counter)
+        }
 
-            let (counter, to_decikelvin) = match select_counter(|path| add_counter(query, path)) {
+        pub(super) fn open_with(
+            open: impl FnOnce() -> Result<PDH_HQUERY, u32>,
+            add: impl Fn(PDH_HQUERY, &str) -> Result<PDH_HCOUNTER, u32>,
+        ) -> Result<Self, String> {
+            let query = open().map_err(|status| format!("PdhOpenQuery failed (0x{status:08X})"))?;
+
+            let (counter, to_decikelvin) = match select_counter(|path| add(query, path)) {
                 Ok(selected) => selected,
                 Err(status) => {
                     // SAFETY: `query` was opened above and is not used again.
@@ -153,6 +154,17 @@ mod platform {
             })
         }
 
+        pub(super) fn open_query() -> Result<PDH_HQUERY, u32> {
+            let mut query: PDH_HQUERY = null_mut();
+            // SAFETY: null selects the local machine and query is a writable out-pointer.
+            let status = unsafe { PdhOpenQueryW(null(), 0, &mut query) };
+            if status == PDH_SUCCESS {
+                Ok(query)
+            } else {
+                Err(status)
+            }
+        }
+
         /// Returns `(instance name, tenths of a kelvin)` for every zone.
         pub fn read(&mut self) -> Result<Vec<(String, f64)>, String> {
             let query = self.query;
@@ -163,8 +175,8 @@ mod platform {
                 read_zones(
                     &mut self.buffer,
                     self.to_decikelvin,
-                    || PdhCollectQueryData(query),
-                    |size, count, items| {
+                    &|| PdhCollectQueryData(query),
+                    &mut |size, count, items| {
                         PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, size, count, items)
                     },
                 )
@@ -172,13 +184,16 @@ mod platform {
         }
     }
 
+    type ArrayQuery<'a> =
+        dyn FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32 + 'a;
+
     // On a successful fill `query` must initialize the returned items as
     // PDH_FMT_DOUBLE values with valid names for the duration of this call.
     pub(super) unsafe fn read_zones(
         buffer: &mut Vec<u64>,
         to_decikelvin: f64,
-        collect: impl FnOnce() -> u32,
-        query: impl FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32,
+        collect: &dyn Fn() -> u32,
+        query: &mut ArrayQuery<'_>,
     ) -> Result<Vec<(String, f64)>, String> {
         let status = collect();
         if status != PDH_SUCCESS {
@@ -225,7 +240,7 @@ mod platform {
 
     pub(super) fn collect_array(
         buffer: &mut Vec<u64>,
-        mut query: impl FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32,
+        query: &mut ArrayQuery<'_>,
     ) -> Result<usize, String> {
         let error = |status| format!("PdhGetFormattedCounterArray failed (0x{status:08X})");
         let (mut size, mut count) = (0, 0);
@@ -258,7 +273,7 @@ mod platform {
         }
     }
 
-    fn add_counter(query: PDH_HQUERY, path: &str) -> Result<PDH_HCOUNTER, u32> {
+    pub(super) fn add_counter(query: PDH_HQUERY, path: &str) -> Result<PDH_HCOUNTER, u32> {
         let path = wide(path);
         let mut counter: PDH_HCOUNTER = null_mut();
         // SAFETY: `path` is NUL-terminated and outlives the call.

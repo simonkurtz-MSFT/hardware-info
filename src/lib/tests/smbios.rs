@@ -130,6 +130,40 @@ fn reads_a_memory_module() {
     );
 }
 
+#[test]
+fn decodes_supported_memory_technologies_and_form_factors() {
+    for (code, expected) in [
+        (0x12, "DDR"),
+        (0x13, "DDR2"),
+        (0x18, "DDR3"),
+        (0x1a, "DDR4"),
+        (0x1b, "LPDDR"),
+        (0x1c, "LPDDR2"),
+        (0x1d, "LPDDR3"),
+        (0x1e, "LPDDR4"),
+        (0x20, "HBM"),
+        (0x21, "HBM2"),
+        (0x22, "DDR5"),
+        (0x23, "LPDDR5"),
+        (0x24, "HBM3"),
+    ] {
+        let parsed = parse(&table(&[module(8192, &[(0x12, &[code])])]));
+        assert_eq!(parsed.modules[0].kind, Some(expected));
+    }
+    for (code, expected) in [
+        (0x05, "soldered"),
+        (0x0b, "soldered"),
+        (0x10, "soldered"),
+        (0x09, "DIMM"),
+        (0x0c, "RIMM"),
+        (0x0d, "SO-DIMM"),
+        (0x0f, "FB-DIMM"),
+    ] {
+        let parsed = parse(&table(&[module(8192, &[(0x0e, &[code])])]));
+        assert_eq!(parsed.modules[0].form, Some(expected));
+    }
+}
+
 // Negative tests
 #[test]
 fn identifying_strings_never_reach_the_output() {
@@ -138,6 +172,14 @@ fn identifying_strings_never_reach_the_output() {
     for secret in ["SERIAL-4411-SECRET", "ASSET-7788-SECRET"] {
         assert!(!shown.contains(secret), "{secret} leaked: {shown}");
     }
+}
+
+#[test]
+fn unknown_memory_codes_are_not_assigned_a_type_or_form() {
+    let parsed = parse(&table(&[module(8192, &[(0x12, &[0xff]), (0x0e, &[0xff])])]));
+    assert_eq!(parsed.modules[0].kind, None);
+    assert_eq!(parsed.modules[0].form, None);
+    assert_eq!(parsed.modules[0].size_mb, Some(8192));
 }
 
 // Positive tests
@@ -189,6 +231,20 @@ fn a_short_structure_leaves_newer_fields_absent() {
     assert_eq!(module.kind, Some("DDR4"));
     assert_eq!(module.part_number, None);
     assert_eq!(module.configured_mts, None);
+}
+
+#[test]
+fn extended_memory_size_requires_a_complete_extended_field() {
+    let short = structure(
+        TYPE_MEMORY_DEVICE,
+        0x1e,
+        &[(0x0C, &0x7fffu16.to_le_bytes())],
+        &[],
+    );
+    let parsed = parse(&table(&[short, module(8192, &[])]));
+    assert!(parsed.modules[0].populated);
+    assert_eq!(parsed.modules[0].size_mb, None);
+    assert_eq!(parsed.modules[1].size_mb, Some(8192));
 }
 
 #[test]

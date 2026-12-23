@@ -294,7 +294,7 @@ mod platform {
         result
     }
 
-    fn read_port(path: &[u16]) -> Port {
+    pub(super) fn read_port(path: &[u16]) -> Port {
         read_port_with_open(
             path,
             crate::fan::open_read_only,
@@ -331,18 +331,21 @@ mod platform {
     }
 
     fn interface_path(set: isize, interface: &SP_DEVICE_INTERFACE_DATA) -> Option<Vec<u16>> {
+        interface_path_with(&mut |detail, size, required| {
+            // SAFETY: set/interface remain live; detail is null for the size
+            // probe or points to `size` writable bytes during the fill.
+            unsafe {
+                SetupDiGetDeviceInterfaceDetailW(set, interface, detail, size, required, null_mut())
+            }
+        })
+    }
+
+    type InterfaceQuery<'a> =
+        dyn FnMut(*mut SP_DEVICE_INTERFACE_DETAIL_DATA_W, u32, &mut u32) -> i32 + 'a;
+
+    pub(super) fn interface_path_with(query: &mut InterfaceQuery<'_>) -> Option<Vec<u16>> {
         let mut required = 0u32;
-        // SAFETY: the live set and interface are valid; null detail requests its size.
-        unsafe {
-            SetupDiGetDeviceInterfaceDetailW(
-                set,
-                interface,
-                null_mut(),
-                0,
-                &mut required,
-                null_mut(),
-            )
-        };
+        query(null_mut(), 0, &mut required);
         if !(size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32..=MAX_DETAIL_BYTES)
             .contains(&required)
         {
@@ -357,19 +360,7 @@ mod platform {
         // SAFETY: the buffer is aligned and at least the structure's size; cbSize
         // is the only field written before SetupAPI initializes the detail buffer.
         unsafe { (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32 };
-        // SAFETY: set/interface remain live and detail points to `size` writable bytes.
-        if unsafe {
-            SetupDiGetDeviceInterfaceDetailW(
-                set,
-                interface,
-                detail,
-                size,
-                &mut required,
-                null_mut(),
-            )
-        } == 0
-            || required > size
-        {
+        if query(detail, size, &mut required) == 0 || required > size {
             return None;
         }
         let offset = offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);

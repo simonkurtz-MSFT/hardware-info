@@ -35,6 +35,13 @@ fn regional_settings_fail_on_os_errors_or_invalid_grouping() {
     );
 }
 
+#[test]
+fn a_missing_registry_key_supplies_neither_a_string_nor_a_dword() {
+    let missing = r"SOFTWARE\Hardware Info Unit Test\Missing Registry Key";
+    assert_eq!(local_machine_string(missing, "Fixture"), None);
+    assert_eq!(local_machine_dword(missing, "Fixture"), None);
+}
+
 // Positive tests
 #[test]
 fn wide_round_trips_through_a_pointer() {

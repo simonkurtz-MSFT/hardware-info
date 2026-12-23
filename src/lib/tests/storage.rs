@@ -1,4 +1,4 @@
-use super::platform::{query_device_with, read_device_with};
+use super::platform::{query_device_with, read_device, read_device_with};
 use super::*;
 use std::fs::File;
 use std::os::windows::io::IntoRawHandle;
@@ -160,6 +160,15 @@ fn disk_open_rejects_failed_handles_and_unterminated_paths() {
         |_: HANDLE, _| panic!("a failed disk open must not be queried"),
     );
     assert!(failed_open.is_none());
+    assert!(
+        read_device_with(
+            &path,
+            "Drive 1".into(),
+            |_, _| std::ptr::null_mut(),
+            |_, _| panic!("a null handle must not be queried")
+        )
+        .is_none()
+    );
 
     let unterminated = read_device_with(
         &[65],
@@ -237,7 +246,7 @@ fn nvme_health_preserves_warning_flags_and_endurance_above_one_hundred() {
 #[test]
 fn storage_inventory_keeps_each_reading_with_its_ordinal_device() {
     let paths = vec![vec![1, 0], vec![2, 0]];
-    let snapshot = collect_paths(paths, true, |path, label| {
+    let snapshot = collect_paths(paths, true, &mut |path, label| {
         (path[0] == 1).then(|| StorageDevice {
             label,
             handle_opened: true,
@@ -258,18 +267,35 @@ fn storage_inventory_keeps_each_reading_with_its_ordinal_device() {
 #[test]
 fn storage_inventory_distinguishes_empty_from_unavailable() {
     assert_eq!(
-        collect_paths(Vec::new(), true, |_, _| None).availability,
+        collect_paths(Vec::new(), true, &mut |_, _| None).availability,
         StorageAvailability::NoDevices
     );
     assert_eq!(
-        collect_paths(Vec::new(), false, |_, _| None).availability,
+        collect_paths(Vec::new(), false, &mut |_, _| None).availability,
         StorageAvailability::Unavailable
     );
 }
 
 #[test]
+fn complete_enumeration_reports_available_devices_in_order() {
+    let snapshot = collect_paths(vec![vec![1, 0], vec![2, 0]], true, &mut |path, label| {
+        Some(StorageDevice {
+            label,
+            handle_opened: true,
+            capacity_bytes: Some(u64::from(path[0]) * 4096),
+            ..StorageDevice::default()
+        })
+    });
+    assert_eq!(snapshot.availability, StorageAvailability::Available);
+    assert_eq!(snapshot.devices[0].label, "Drive 1");
+    assert_eq!(snapshot.devices[0].capacity_bytes, Some(4096));
+    assert_eq!(snapshot.devices[1].label, "Drive 2");
+    assert_eq!(snapshot.devices[1].capacity_bytes, Some(8192));
+}
+
+#[test]
 fn incomplete_enumeration_keeps_readable_devices_and_marks_the_snapshot_partial() {
-    let snapshot = collect_paths(vec![vec![1, 0]], false, |_, label| {
+    let snapshot = collect_paths(vec![vec![1, 0]], false, &mut |_, label| {
         Some(StorageDevice {
             label,
             handle_opened: true,
@@ -286,7 +312,7 @@ fn incomplete_enumeration_keeps_readable_devices_and_marks_the_snapshot_partial(
 #[test]
 fn storage_inventory_caps_device_work_and_marks_truncation_partial() {
     let paths = vec![vec![0]; 65];
-    let snapshot = collect_paths(paths, true, |_, label| {
+    let snapshot = collect_paths(paths, true, &mut |_, label| {
         Some(StorageDevice {
             label,
             handle_opened: true,
@@ -421,4 +447,12 @@ fn storage_query_errors_are_preserved_and_oversized_results_are_rejected() {
         query_device_with(Query::Capacity, |_, _, _, _, _| Ok(9)),
         Err(ERROR_INVALID_DATA)
     );
+}
+
+#[test]
+fn native_disk_queries_on_the_null_device_do_not_fabricate_readings() {
+    let disk = read_device(&crate::win::wide("NUL"), "Drive 1".into()).unwrap();
+    assert!(disk.handle_opened);
+    assert_eq!(disk.label, "Drive 1");
+    assert!(!disk.has_readings());
 }

@@ -6,7 +6,7 @@
 
 use crate::fan::AcpiFans;
 use crate::live::{ProcessorClock, memory_use};
-use crate::model::Snapshot;
+use crate::model::{Snapshot, Temperature};
 use crate::surface_fan::SurfaceFans;
 use crate::temperature::{ThermalZones, build_temperatures};
 
@@ -30,25 +30,20 @@ impl Sampler {
     }
 
     pub fn sample(&mut self) -> Snapshot {
-        let mut snapshot = self.sample_standard();
-        if !snapshot.has_fan_speed() {
+        with_fan_fallback(self.sample_standard(), &mut |snapshot| {
             self.surface
                 .get_or_insert_with(SurfaceFans::open)
-                .read(&mut snapshot);
-        }
-        snapshot
+                .read(snapshot);
+        })
     }
 
     /// Reads standard sources without querying the Surface Serial Hub.
     pub fn sample_standard(&mut self) -> Snapshot {
         let mut snapshot = Snapshot::default();
 
-        match &mut self.zones {
-            Ok(zones) => match zones.read() {
-                Ok(raw) => snapshot.temperatures = build_temperatures(raw),
-                Err(message) => snapshot.warnings.push(message),
-            },
-            Err(message) => snapshot.warnings.push(message.clone()),
+        match sample_temperatures(self.zones.as_mut(), ThermalZones::read) {
+            Ok(temperatures) => snapshot.temperatures = temperatures,
+            Err(message) => snapshot.warnings.push(message),
         }
 
         snapshot.fans = self.fans.read();
@@ -65,8 +60,26 @@ impl Sampler {
     }
 }
 
+fn with_fan_fallback(mut snapshot: Snapshot, read: &mut dyn FnMut(&mut Snapshot)) -> Snapshot {
+    if !snapshot.has_fan_speed() {
+        read(&mut snapshot);
+    }
+    snapshot
+}
+
+fn sample_temperatures<T>(
+    zones: Result<&mut T, &mut String>,
+    read: impl FnOnce(&mut T) -> Result<Vec<(String, f64)>, String>,
+) -> Result<Vec<Temperature>, String> {
+    read(zones.map_err(|message| message.clone())?).map(build_temperatures)
+}
+
 impl Default for Sampler {
     fn default() -> Self {
         Self::new()
     }
 }
+
+#[cfg(test)]
+#[path = "tests/sampler.rs"]
+mod tests;

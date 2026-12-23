@@ -84,13 +84,13 @@ fn rejects_malformed_or_unsupported_replies() {
 mod windows {
     use super::*;
     use crate::surface_fan::platform::{
-        FAILED, HubIo, TIMEOUT, Transfer, TransferState, finish_submission, open_hub_with,
-        query_with,
+        FAILED, HubIo, TIMEOUT, Transfer, TransferState, WindowsHubIo, finish_submission, open_hub,
+        open_hub_with, query, query_with,
     };
     use crate::win::wide;
     use std::cell::{Cell, RefCell};
     use std::fs::File;
-    use std::os::windows::io::{IntoRawHandle, OwnedHandle};
+    use std::os::windows::io::{AsRawHandle, IntoRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::{ERROR_IO_PENDING, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OVERLAPPED;
 
@@ -227,7 +227,34 @@ mod windows {
         );
     }
 
+    #[test]
+    fn a_native_hub_event_starts_unsignaled() {
+        let event = WindowsHubIo.create_event().expect("create a private event");
+        assert!(!WindowsHubIo.wait(event.as_raw_handle(), 0));
+    }
+
+    #[test]
+    fn a_pending_reply_that_completes_is_decoded_without_cancellation() {
+        let pending = FakeHubIo::new(true, Err(ERROR_IO_PENDING), &[true], Ok(2), [0x80, 0x0c]);
+        assert_eq!(query_with_fake(&pending, Query::Fan1), Ok(Some(3200)));
+        assert_eq!(
+            *pending.calls.borrow(),
+            [
+                HubCall::CreateEvent,
+                HubCall::Submit,
+                HubCall::Wait(1000),
+                HubCall::Result
+            ]
+        );
+    }
+
     // Negative tests
+    #[test]
+    fn native_hub_transport_rejects_the_null_device() {
+        let device = open_hub(&wide("NUL")).expect("open the Windows null device");
+        assert_eq!(query(&device, Query::Fan1), Err(FAILED));
+    }
+
     #[test]
     fn hub_query_reports_event_submission_and_result_errors() {
         let no_event = FakeHubIo::new(false, Ok(()), &[], Ok(2), [0x80, 0x0c]);

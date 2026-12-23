@@ -1,14 +1,15 @@
 #![allow(unsafe_code)]
 
 use super::platform::{
-    EnumerationStep, Port, Query, collect_ports, read_port_with, read_port_with_open,
-    terminated_path,
+    EnumerationStep, Port, Query, collect_ports, interface_path_with, read_port, read_port_with,
+    read_port_with_open, terminated_path,
 };
 use super::*;
 use std::ffi::c_void;
 use std::fs::File;
 use std::mem::size_of;
 use std::os::windows::io::IntoRawHandle;
+use windows_sys::Win32::Devices::DeviceAndDriverInstallation::SP_DEVICE_INTERFACE_DETAIL_DATA_W;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_SUCH_DEVICE, INVALID_HANDLE_VALUE,
 };
@@ -201,7 +202,73 @@ fn device_path_preserves_the_terminator_for_the_windows_open_call() {
     assert_eq!(terminated_path(&[65, 66, 0, 67]), Some(vec![65, 66, 0]));
 }
 
+#[test]
+fn setupapi_detail_fill_has_the_required_header_and_keeps_one_terminated_path() {
+    const HEADER: usize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>();
+    const OFFSET: usize = std::mem::offset_of!(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath);
+    let path = [65u16, 66, 0, 67];
+    let required_size = (OFFSET + size_of::<[u16; 4]>()).max(HEADER) as u32;
+    let actual = interface_path_with(&mut |detail, size, required| {
+        if detail.is_null() {
+            assert_eq!(size, 0);
+            *required = required_size;
+            return 0;
+        }
+        assert_eq!(size, required_size);
+        // SAFETY: the seam provides an aligned writable buffer of the checked
+        // size and initializes cbSize before calling the fill operation.
+        unsafe {
+            assert_eq!((*detail).cbSize, HEADER as u32);
+            detail
+                .cast::<u8>()
+                .add(OFFSET)
+                .cast::<u16>()
+                .copy_from_nonoverlapping(path.as_ptr(), path.len());
+        }
+        1
+    });
+    assert_eq!(actual, Some(vec![65, 66, 0]));
+}
+
 // Negative tests
+#[test]
+fn setupapi_detail_rejects_unusable_sizes_and_failed_or_growing_fills() {
+    let header = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+    for invalid in [0, header - 1, 65_537] {
+        assert_eq!(
+            interface_path_with(&mut |detail, size, required| {
+                assert!(detail.is_null(), "invalid probes must not be retried");
+                assert_eq!(size, 0);
+                *required = invalid;
+                0
+            }),
+            None
+        );
+    }
+    for status in [0, 1] {
+        assert_eq!(
+            interface_path_with(&mut |detail, size, required| {
+                if detail.is_null() {
+                    *required = header;
+                    return 0;
+                }
+                assert_eq!(size, header);
+                *required = size + 2;
+                status
+            }),
+            None
+        );
+    }
+}
+
+#[test]
+fn native_battery_query_on_the_null_device_reports_unavailable() {
+    assert!(matches!(
+        read_port(&crate::win::wide("NUL")),
+        Port::Unavailable
+    ));
+}
+
 #[test]
 fn empty_denied_stale_and_truncated_responses_are_distinct() {
     let mut empty =
@@ -309,6 +376,49 @@ fn failed_or_invalid_enumeration_preserves_partial_battery_results() {
     assert_eq!(snapshot.batteries[0].label, "Battery 1");
 }
 
+#[test]
+fn empty_and_failed_inventories_do_not_claim_the_same_availability() {
+    let empty = collect_ports(
+        |index| match index {
+            0 => EnumerationStep::Path(vec![1, 0]),
+            _ => EnumerationStep::End,
+        },
+        |_| Port::Empty,
+    );
+    assert_eq!(empty.availability, BatteryAvailability::NoBattery);
+    assert!(empty.batteries.is_empty());
+
+    for step in [EnumerationStep::Failed, EnumerationStep::InvalidInterface] {
+        let mut step = Some(step);
+        let failed = collect_ports(
+            |_| step.take().unwrap_or(EnumerationStep::End),
+            |_| panic!("no battery path was returned"),
+        );
+        assert_eq!(failed.availability, BatteryAvailability::Unavailable);
+        assert!(failed.batteries.is_empty());
+    }
+}
+
+#[test]
+fn stale_status_invalidates_a_tag_even_when_information_succeeded() {
+    let mut control =
+        |kind: Query, _: *const c_void, _: u32, output: *mut c_void, output_len: u32| {
+            match kind {
+                Query::Tag => {
+                    // SAFETY: the tag query provides a writable u32 output buffer.
+                    unsafe { output.cast::<u32>().write(77) };
+                }
+                Query::Information => {
+                    // SAFETY: the information query provides a writable BATTERY_INFORMATION buffer.
+                    unsafe { output.cast::<BATTERY_INFORMATION>().write(info()) };
+                }
+                Query::Status => return Err(ERROR_NO_SUCH_DEVICE),
+            }
+            Ok(output_len)
+        };
+    assert!(matches!(read_port_with(&mut control), Port::Unavailable));
+}
+
 // Positive tests
 #[test]
 fn battery_port_open_and_ioctl_boundaries_use_mocked_handles() {
@@ -353,6 +463,12 @@ fn battery_port_open_rejects_unterminated_paths_and_failed_handles() {
         |_, _, _, _, _, _| panic!("a failed open must not be queried"),
     );
     assert!(matches!(failed_open, Port::Unavailable));
+    let null = read_port_with_open(
+        &path,
+        |_, _| std::ptr::null_mut(),
+        |_, _, _, _, _, _| panic!("a null handle must not be queried"),
+    );
+    assert!(matches!(null, Port::Unavailable));
 }
 
 #[test]
