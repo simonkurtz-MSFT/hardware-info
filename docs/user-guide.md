@@ -22,8 +22,11 @@ Battery readings are labeled, including their charging state, battery rate and e
 While a battery remains listed, a previously displayed battery field stays visible as unavailable if its reading is lost. This visibility history is kept only in the current window process;
 other dashboard values and removed batteries do not yet have this protection.
 
-Storage lists each disk by an ordinal label, with supported capacity, temperature and NVMe health
-readings. Missing values are unavailable, not zero or proof of health. Storage refreshes every five
+Storage lists each Windows-enumerated disk by an ordinal label, including attached external drives
+that Windows exposes as disk interfaces. It shows the available model description, capacity,
+connection type and internal/external classification, plus supported temperature and NVMe health
+readings. Classification is unknown when the reported connection does not establish a reliable
+type; missing properties are unavailable, not zero or proof of health. Storage refreshes every five
 minutes while the window is active; a query may wake an idle drive. See
 [Storage temperatures and NVMe health](sensors.md#storage-temperatures-and-nvme-health).
 
@@ -39,6 +42,12 @@ The Network and Bluetooth cards and terminal report list present Ethernet, Wi-Fi
 by adapter name, manufacturer and bus type when Windows provides them. This is hardware inventory only;
 using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
 names and addresses, and paired or nearby Bluetooth devices are not collected.
+
+The Optical Drives card and terminal report list present CD-ROM setup-class devices by Windows device name,
+manufacturer and bus type when those properties are available. CD, DVD or Blu-ray labels are inferred only
+from Windows-provided model or description text and are never guessed from disc contents or media. The list
+is reported even when no disc is inserted and does not open or read a disc. Disconnected or inaccessible
+devices may be omitted or reported with unavailable properties.
 
 It refreshes every second by default, follows the Windows light/dark setting and scales with display DPI. The Settings menu changes the refresh interval, temperature unit, theme, elevation mode,
 minimize behavior and low/high tracking. **Settings > Track low/high readings** adds low and high
@@ -95,8 +104,11 @@ startup and manual checks. Selecting Release or Pre-release enables checks for t
 next startup and makes the manual About check available. The startup check begins when the window is
 shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
-About and in the footer. Select either link to open that release on GitHub; the browser makes its
-own request. Existing explicit opt-ins are carried forward as the corresponding channel.
+About and in the footer. Release status and the GitHub request-metadata notice appear in About's
+Releases section. Select either version link to open that release on GitHub; the browser makes its
+own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
+or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
+opt-ins are carried forward as the corresponding channel.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.

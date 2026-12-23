@@ -6,10 +6,51 @@ use crate::dxcore::{
 };
 use hardware_info::device::DeviceInfo;
 use hardware_info::model::{Arch, Battery, BatteryAvailability, BatteryPowerState, Temperature};
-use hardware_info::storage::{NvmeHealth, StorageAvailability, StorageDevice, StorageSnapshot};
+use hardware_info::storage::{
+    NvmeHealth, StorageAvailability, StorageBus, StorageDevice, StorageLocation, StorageSnapshot,
+};
 
 fn fixture_rows(info: &SystemInfo, snapshot: &Snapshot, unit: TemperatureUnit) -> DashboardRows {
     DashboardRows::new(info, snapshot, unit, NumberFormat::invariant())
+}
+
+fn battery(label: &str, estimated_minutes: Option<u32>) -> Battery {
+    Battery {
+        label: label.into(),
+        charge_percent: None,
+        remaining_mwh: None,
+        design_mwh: None,
+        full_mwh: None,
+        cycle_count: None,
+        retention_percent: None,
+        power_state: if estimated_minutes.is_some() {
+            BatteryPowerState::Charging
+        } else {
+            BatteryPowerState::Unknown
+        },
+        rate_mw: None,
+        temperature_tenth_kelvin: None,
+        estimated_minutes,
+    }
+}
+
+fn battery_field_visible(rows: &DashboardRows, battery_name: &str, label: &str) -> bool {
+    let start = rows
+        .power
+        .iter()
+        .position(|row| row.label == "Battery" && row.value == battery_name)
+        .unwrap();
+    let end = rows
+        .power
+        .iter()
+        .enumerate()
+        .skip(start + 1)
+        .find(|(_, row)| row.label == "Battery")
+        .map_or(rows.power.len(), |(index, _)| index);
+    let index = (start + 1..end)
+        .find(|index| rows.power[*index].label == label)
+        .unwrap();
+    rows.power_visible[index]
 }
 
 fn format_temperature(celsius: Option<f64>, unit: TemperatureUnit) -> String {
@@ -26,9 +67,97 @@ fn fixture_system() -> SystemInfo {
         gpu_details: Vec::new(),
         npu_details: Vec::new(),
         network_hardware: hardware_info::model::NetworkHardware::default(),
+        optical_drives: hardware_info::model::OpticalDriveInventory::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Default::default(),
+    }
+}
+
+// This opt-in benchmark uses only fixture data and the current process counters.
+#[cfg(windows)]
+#[test]
+#[ignore = "manual synthetic storage refresh measurement"]
+fn measure_synthetic_storage_refresh() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    fn measure(name: &str, iterations: u32, mut operation: impl FnMut()) {
+        for _ in 0..100 {
+            operation();
+        }
+        let (cpu_before, memory_before) =
+            crate::process::measurement_counters().expect("process counters unavailable");
+        let start = Instant::now();
+        for _ in 0..iterations {
+            operation();
+        }
+        let elapsed = start.elapsed();
+        let (cpu_after, memory_after) =
+            crate::process::measurement_counters().expect("process counters unavailable");
+        eprintln!(
+            "{name}: {iterations} iterations, wall {:.3} us/op, CPU {:.3} us/op, \
+             private working set before {} bytes, after {} bytes",
+            elapsed.as_secs_f64() * 1_000_000.0 / f64::from(iterations),
+            (cpu_after - cpu_before) as f64 / 10.0 / f64::from(iterations),
+            memory_before,
+            memory_after,
+        );
+    }
+
+    let info = fixture_system();
+    let live = Snapshot::default();
+    for count in [1, 4, 16] {
+        let storage = StorageSnapshot {
+            availability: StorageAvailability::Available,
+            devices: (0..count)
+                .map(|index| StorageDevice {
+                    label: format!("Drive {}", index + 1),
+                    model: Some("Synthetic NVMe drive".into()),
+                    bus: Some(StorageBus::Nvme),
+                    location: StorageLocation::Internal,
+                    handle_opened: true,
+                    capacity_bytes: Some(512 * 1024 * 1024 * 1024),
+                    device_temperature_celsius: Some(48),
+                    controller_temperature_celsius: Some(46),
+                    nvme_health: Some(NvmeHealth {
+                        critical_warning: 0,
+                        temperature_celsius: Some(46),
+                        available_spare_percent: Some(92),
+                        available_spare_threshold_percent: Some(10),
+                        percentage_used: 25,
+                        media_errors: Some(0),
+                        power_on_hours: Some(360),
+                    }),
+                })
+                .collect(),
+        };
+        let mut rows = fixture_rows(&info, &live, TemperatureUnit::Celsius);
+        measure(
+            &format!("{count} drives, snapshot clone"),
+            1_000_000,
+            || {
+                black_box(black_box(&storage).clone());
+            },
+        );
+        measure(&format!("{count} drives, storage rows"), 50_000, || {
+            rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+            black_box(&rows.storage);
+        });
+        measure(
+            &format!("{count} drives, live and storage rows"),
+            50_000,
+            || {
+                rows.update_live(&info, black_box(&live), TemperatureUnit::Celsius);
+                rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+                black_box(&rows.storage);
+            },
+        );
+        measure(&format!("{count} drives, initial rows"), 10_000, || {
+            let mut rows = fixture_rows(&info, &live, TemperatureUnit::Celsius);
+            rows.update_storage(black_box(&storage), TemperatureUnit::Celsius);
+            black_box(rows);
+        });
     }
 }
 
@@ -318,44 +447,54 @@ fn battery_rows_keep_previously_displayed_fields_when_readings_disappear_and_rec
 // Negative tests
 #[test]
 fn unavailable_placeholders_do_not_become_readings_or_survive_a_new_session() {
-    let rows = [
-        Row::found("Battery", "Battery 1"),
-        Row::missing("", "Charge unavailable"),
-    ];
-    let mut history = PowerHistory::default();
-    assert!(history.visibility(&rows, true)[1]);
-    assert!(!history.visibility(&rows, false)[1]);
+    let info = fixture_system();
+    let mut snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![battery("Battery 1", None)],
+        ..Snapshot::default()
+    };
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(true);
+    assert!(battery_field_visible(&rows, "Battery 1", "Time estimate"));
+    rows.update_power_visibility(false);
+    assert!(!battery_field_visible(&rows, "Battery 1", "Time estimate"));
 
-    history.visibility(
-        &[Row::found("Battery", "Battery 1"), Row::found("", "50%")],
-        false,
-    );
-    assert!(history.visibility(&rows, false)[1]);
-    assert!(!PowerHistory::default().visibility(&rows, false)[1]);
+    snapshot.batteries[0] = battery("Battery 1", Some(50));
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    snapshot.batteries[0] = battery("Battery 1", None);
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    assert!(battery_field_visible(&rows, "Battery 1", "Time estimate"));
+
+    let mut new_session = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    new_session.update_power_visibility(false);
+    assert!(!battery_field_visible(
+        &new_session,
+        "Battery 1",
+        "Time estimate"
+    ));
 }
 
 #[test]
 fn battery_visibility_is_per_slot_and_survives_temporarily_missing_other_slots() {
-    let mut history = PowerHistory::default();
-    let battery = |estimate: bool| {
-        let mut rows = vec![Row::found("Battery", "Battery")];
-        rows.extend((0..8).map(|_| Row::missing("", "unavailable")));
-        rows.push(if estimate {
-            Row::found("", "Estimated")
-        } else {
-            Row::missing("", "Time estimate unavailable")
-        });
-        rows
+    let info = fixture_system();
+    let mut snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Available,
+        batteries: vec![battery("Battery 1", None), battery("Battery 2", Some(50))],
+        ..Snapshot::default()
     };
-    let mut both = battery(false);
-    both.extend(battery(true));
-    history.visibility(&both, false);
-    history.visibility(&battery(false), false);
-    let mut both_missing = battery(false);
-    both_missing.extend(battery(false));
-    let visible = history.visibility(&both_missing, false);
-    assert!(!visible[9]);
-    assert!(visible[19]);
+    let mut rows = fixture_rows(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+
+    snapshot.batteries.truncate(1);
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    snapshot.batteries.push(battery("Battery 2", None));
+    rows.update_live(&info, &snapshot, TemperatureUnit::Celsius);
+    rows.update_power_visibility(false);
+    assert!(!battery_field_visible(&rows, "Battery 1", "Time estimate"));
+    assert!(battery_field_visible(&rows, "Battery 2", "Time estimate"));
 }
 
 // Positive tests
@@ -523,6 +662,9 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
         devices: vec![
             StorageDevice {
                 label: "Drive 1".into(),
+                model: Some("Example NVMe drive".into()),
+                bus: Some(StorageBus::Nvme),
+                location: StorageLocation::Internal,
                 handle_opened: true,
                 capacity_bytes: Some(512 * 1024 * 1024 * 1024),
                 device_temperature_celsius: Some(48),
@@ -539,6 +681,9 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
             },
             StorageDevice {
                 label: "Drive 2".into(),
+                model: Some("Portable USB drive".into()),
+                bus: Some(StorageBus::Usb),
+                location: StorageLocation::External,
                 handle_opened: true,
                 capacity_bytes: Some(1024 * 1024 * 1024),
                 ..StorageDevice::default()
@@ -550,6 +695,36 @@ fn storage_rows_keep_per_drive_health_and_allow_endurance_over_one_hundred() {
 
     assert!(rows.storage.iter().any(|row| row.value == "Drive 1"));
     assert!(rows.storage.iter().any(|row| row.value == "Drive 2"));
+    assert!(
+        rows.storage.iter().any(|row| {
+            row.label == "Model" && row.value == "Example NVMe drive" && !row.missing
+        })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "NVMe" && !row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "Internal" && !row.missing })
+    );
+    assert!(
+        rows.storage.iter().any(|row| {
+            row.label == "Model" && row.value == "Portable USB drive" && !row.missing
+        })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "USB" && !row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "External" && !row.missing })
+    );
     assert!(rows.storage.iter().any(|row| row.value == "512.0 GiB"));
     assert!(rows.storage.iter().any(|row| row.value == "48.0 \u{b0}C"));
     assert!(rows.storage.iter().any(|row| row.value == "125% estimate"));
@@ -586,6 +761,21 @@ fn storage_rows_do_not_treat_missing_queries_as_healthy_values() {
             && row.value == "Unavailable (unsupported or query failed)"
             && row.missing
     }));
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Model" && row.value == "unavailable" && row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Connection" && row.value == "unavailable" && row.missing })
+    );
+    assert!(
+        rows.storage
+            .iter()
+            .any(|row| { row.label == "Drive type" && row.value == "unknown" && row.missing })
+    );
     assert!(!rows.storage.iter().any(|row| row.value.contains("healthy")));
 }
 
@@ -1027,7 +1217,8 @@ fn section_layout_moves_within_and_between_columns_without_duplicates() {
             SectionId::Power,
             SectionId::Fans,
             SectionId::Temperatures,
-            SectionId::Storage
+            SectionId::Storage,
+            SectionId::OpticalDrives
         ]
     );
     assert!(layout.move_before(SectionId::System, SectionId::Processor, true));

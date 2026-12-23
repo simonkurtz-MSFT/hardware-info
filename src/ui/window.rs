@@ -81,7 +81,7 @@ use crate::display::{self, Display, Inventory as DisplayInventory};
 use crate::dxcore;
 use crate::elevation;
 use crate::gdi::{
-    DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
+    self, DashboardIcons, app_icon, brush, client_point, draw_text, fill_rounded, font, pen, scale,
 };
 use crate::handoff::{
     self, AbortFailures, ActiveModePersistence, HandoffError, HandoffFailure, HandoffPlatform,
@@ -90,8 +90,8 @@ use crate::handoff::{
 use crate::menu::{self, BarMenu, ID_RESET, settings_for_command};
 use crate::menu_window::{self, WM_MENU_CLOSED, WM_MENU_HOVER};
 use crate::placement::{self, Bounds, SavedPlacement, WorkArea};
-use crate::process::ProcessMeter;
 use crate::release_check;
+use crate::sampling::{self, Sample, Shared};
 use crate::settings::{
     HandoffWindowAction, LabelAlignment, MinimizeTo, ReleaseCheckMode, RunAs, Settings,
     StartupAction, TransitionDecision, transition_decision,
@@ -125,8 +125,8 @@ const COPY_FEEDBACK_TIMER_ID: usize = 2;
 const COPY_FEEDBACK_DURATION_MS: u32 = 2500;
 const HANDOFF_CHILD_TIMEOUT_MS: u32 = 20_000;
 const WINDOW_CLASS: &str = "HardwareInfoWindow";
-const WINDOW_TITLE: &str = "Hardware Info";
-const WINDOW_CAPTION_TITLE: &str = "  Hardware Info";
+// Keep this exact title consistent across window creation and discovery.
+const WINDOW_TITLE: &str = "\u{00a0}\u{00a0}Hardware Info";
 const WHEEL_DELTA: i32 = 120;
 
 /// Design size in device-independent pixels (96 DPI). The window is created at
@@ -141,8 +141,6 @@ const FOOTER_SIDE_PADDING: i32 = 12;
 /// The window may start up to this share of the work area's height; beyond
 /// that the content scrolls.
 const MAX_START_HEIGHT_PERCENT: i32 = 90;
-const STORAGE_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
-
 const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
@@ -364,7 +362,9 @@ struct Resources {
     group: HFONT,
     body: HFONT,
     small: HFONT,
+    display_heading: HFONT,
     footer: HFONT,
+    action_font: Option<HFONT>,
     background: HBRUSH,
     card: HBRUSH,
     border: HBRUSH,
@@ -384,7 +384,9 @@ impl Resources {
             group: font(dpi, 14, FW_SEMIBOLD),
             body: font(dpi, 14, FW_NORMAL),
             small: font(dpi, 12, FW_NORMAL),
+            display_heading: font(dpi, 12, FW_SEMIBOLD),
             footer: font(dpi, 11, FW_NORMAL),
+            action_font: gdi::action_font(dpi),
             background: brush(palette.background),
             card: brush(palette.card),
             border: brush(palette.border),
@@ -414,6 +416,7 @@ impl Drop for Resources {
             self.group,
             self.body,
             self.small,
+            self.display_heading,
             self.footer,
             self.background,
             self.card,
@@ -428,25 +431,11 @@ impl Drop for Resources {
             // SAFETY: each object was created by this struct and is deleted once.
             unsafe { DeleteObject(object) };
         }
+        if let Some(font) = self.action_font {
+            // SAFETY: the action font is owned by this resource set.
+            unsafe { DeleteObject(font) };
+        }
     }
-}
-
-/// One sampling pass plus this program's own resource use, which only the
-/// window measures.
-struct Sample {
-    snapshot: Snapshot,
-    storage: StorageSnapshot,
-    dxcore: dxcore::Snapshot,
-    process: Option<ProcessUsage>,
-}
-
-/// State shared with the sampling thread.
-struct Shared {
-    latest: Mutex<Option<Sample>>,
-    stop: AtomicBool,
-    paused: AtomicBool,
-    /// Seconds between samples; the Settings menu changes it while running.
-    interval_secs: AtomicU32,
 }
 
 struct App {
@@ -758,7 +747,7 @@ pub fn run() -> i32 {
         release_last_checked: None,
     });
     let class_name = wide(WINDOW_CLASS);
-    let title = wide(WINDOW_CAPTION_TITLE);
+    let title = wide(WINDOW_TITLE);
     // SAFETY: a null module name returns the handle of this executable.
     let instance = unsafe { GetModuleHandleW(null()) };
     if !register_dashboard(&class_name, instance) || !menu_window::register() {
@@ -1764,41 +1753,13 @@ fn sample_on_worker(
     hwnd: usize,
     shared: &Shared,
     logical_processors: u32,
-    mut sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
-    mut read_storage: impl FnMut() -> StorageSnapshot,
+    sample: impl FnMut() -> (Snapshot, dxcore::Snapshot),
+    read_storage: impl FnMut() -> StorageSnapshot,
 ) {
-    let mut meter = ProcessMeter::new(logical_processors);
-    let mut storage_snapshot = StorageSnapshot::default();
-    let mut next_storage_refresh = Instant::now();
-    while !shared.stop.load(Ordering::Relaxed) {
-        if shared.paused.load(Ordering::Relaxed) {
-            thread::park();
-            // Do not average CPU use over time spent paused.
-            meter.reset();
-            continue;
-        }
-        let (snapshot, dxcore) = sample();
-        // Native sensor calls cannot be canceled safely. If a pause began
-        // during one, skip the remaining reads and wait before polling again.
-        if shared.paused.load(Ordering::Relaxed) {
-            continue;
-        }
-        if Instant::now() >= next_storage_refresh {
-            storage_snapshot = read_storage();
-            next_storage_refresh = Instant::now() + STORAGE_REFRESH_INTERVAL;
-        }
-        let process = meter.read();
-        *shared.latest.lock().unwrap_or_else(PoisonError::into_inner) = Some(Sample {
-            snapshot,
-            storage: storage_snapshot.clone(),
-            dxcore,
-            process,
-        });
+    sampling::run(shared, logical_processors, sample, read_storage, || {
         // SAFETY: posting to a window that may already be gone is harmless.
         unsafe { PostMessageW(hwnd as HWND, WM_APP_SAMPLE, 0, 0) };
-        let seconds = shared.interval_secs.load(Ordering::Relaxed);
-        thread::park_timeout(Duration::from_secs(u64::from(seconds)));
-    }
+    });
 }
 
 fn system_uses_dark_theme() -> bool {
@@ -2010,12 +1971,16 @@ fn refresh_settings_menu(hwnd: HWND) {
 /// Puts `new` into effect and saves it. `reset` removes the saved settings
 /// instead of writing the defaults.
 fn apply_settings(hwnd: HWND, app: &mut App, new: Settings, reset: bool) {
-    apply_settings_with(hwnd, app, new, reset, |profile_token| {
+    let release_capture = apply_settings_with(hwnd, app, new, reset, |profile_token| {
         if reset {
             settings_store::clear(profile_token)
         } else {
             settings_store::save(profile_token, &new)
         }
+    });
+    release_capture_after_update(release_capture, || {
+        // SAFETY: reset cleared the drag state before releasing its capture.
+        unsafe { ReleaseCapture() };
     });
 }
 
@@ -2025,7 +1990,7 @@ fn apply_settings_with(
     new: Settings,
     reset: bool,
     persist: impl FnOnce(usize) -> Result<(), u32>,
-) {
+) -> bool {
     #[cfg(feature = "microsoft-store")]
     let new = Settings {
         run_as: RunAs::StandardUser,
@@ -2033,7 +1998,7 @@ fn apply_settings_with(
     };
     let old = app.settings;
     if app.handoff_pending {
-        return;
+        return false;
     }
     if new == old && !reset {
         match transition_decision(new.run_as, app.elevated, false) {
@@ -2047,27 +2012,27 @@ fn apply_settings_with(
             }
             TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
         }
-        return;
+        return false;
     }
 
     if new.run_as != old.run_as || reset {
         match transition_decision(new.run_as, app.elevated, false) {
             TransitionDecision::StartHandoff => {
                 begin_handoff(hwnd, app, new, reset);
-                return;
+                return false;
             }
             TransitionDecision::PrivilegeUnknown => {
                 app.handoff_pending = true;
                 app.handoff_target = Some(new.run_as);
                 post_handoff_result(hwnd, Err(HandoffError::ActivePrivilegeUnknown));
-                return;
+                return false;
             }
             TransitionDecision::AlreadyActive | TransitionDecision::HandoffChild => {}
         }
     }
 
+    let release_capture = if reset { cancel_reordering(app) } else { false };
     if reset {
-        cancel_reordering(app, true);
         app.section_layout = SectionLayout::default();
         app.temperature_tracking.reset();
     }
@@ -2101,10 +2066,11 @@ fn apply_settings_with(
         apply_title_bar_theme(hwnd, dark);
     }
     if new.minimize_to == MinimizeTo::Taskbar && !app.tray_icon.is_null() {
-        drop_tray_icon(hwnd, app);
+        drop_tray_icon(hwnd);
         show_taskbar_if_hidden(hwnd);
     }
     invalidate(hwnd);
+    release_capture
 }
 
 fn find_window_for_process(process_id: u32) -> Option<HWND> {
@@ -2312,6 +2278,7 @@ fn section_copy_text(app: &App, section: SectionId) -> String {
             rows
         }
         SectionId::Storage => dashboard.storage.clone(),
+        SectionId::OpticalDrives => dashboard.optical_drives.clone(),
         SectionId::Processor => dashboard.cpu.clone(),
         SectionId::Graphics => dashboard.graphics.clone(),
         SectionId::NeuralProcessing => dashboard.neural.clone(),
@@ -2340,6 +2307,7 @@ fn section_copy_text(app: &App, section: SectionId) -> String {
     )
 }
 
+#[cfg(test)]
 fn copy_section_with(
     app: &App,
     section: SectionId,
@@ -2349,8 +2317,23 @@ fn copy_section_with(
     write(&text)
 }
 
-fn copy_section_to_clipboard(hwnd: HWND, app: &mut App, section: SectionId) {
-    let result = copy_section_with(app, section, |text| write_clipboard_text(hwnd, text));
+fn copy_section_to_clipboard(hwnd: HWND, section: SectionId) {
+    copy_section_to_clipboard_with(hwnd, section, |text| write_clipboard_text(hwnd, text));
+}
+
+fn copy_section_to_clipboard_with(
+    hwnd: HWND,
+    section: SectionId,
+    write: impl FnOnce(&str) -> Result<(), u32>,
+) {
+    // The writer can dispatch messages, so retain only owned text across it.
+    let Some(text) = app_from_window(hwnd).map(|app| section_copy_text(app, section)) else {
+        return;
+    };
+    let result = write(&text);
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
     app.hints.dismiss();
     app.footer_hot = false;
     app.footer_link_focused = false;
@@ -2425,16 +2408,43 @@ fn persist_section_layout(hwnd: HWND, app: &mut App, previous: SectionLayout) {
     }
 }
 
-fn cancel_reordering(app: &mut App, release_capture: bool) {
+/// Clears reordering state and reports whether capture must be released afterward.
+fn cancel_reordering(app: &mut App) -> bool {
     if let Some(reorder) = app.keyboard_reorder.take() {
         app.section_layout = reorder.original;
     }
     let had_capture = app.section_drag.take().is_some();
     app.drop_target = None;
-    if release_capture && had_capture {
-        // SAFETY: this window owns capture while `section_drag` is set.
-        unsafe { ReleaseCapture() };
+    had_capture
+}
+
+fn release_capture_after_update(release_capture: bool, release: impl FnOnce()) {
+    if release_capture {
+        release();
     }
+}
+
+/// Finishes the state update before releasing capture, which can synchronously
+/// dispatch messages and destroy the window.
+fn finish_section_drag(hwnd: HWND, release_capture: impl FnOnce()) {
+    let Some(app) = app_from_window(hwnd) else {
+        return;
+    };
+    let Some(dragged) = app.section_drag.take() else {
+        return;
+    };
+    let target = app.drop_target.take();
+    if let Some(target) = target {
+        let previous = app.section_layout.clone();
+        if app
+            .section_layout
+            .move_before(dragged, target.section, target.after)
+        {
+            persist_section_layout(hwnd, app, previous);
+        }
+    }
+    invalidate(hwnd);
+    release_capture_after_update(true, release_capture);
 }
 
 fn section_hand_cursor_at(app: &App, point: POINT) -> bool {
@@ -2801,12 +2811,14 @@ impl HandoffPlatform for WindowsHandoff {
 }
 
 /// Takes the notification-area icon out, if it is shown, and frees it.
-fn drop_tray_icon(hwnd: HWND, app: &mut App) {
-    drop_tray_icon_with(hwnd, app, &tray::remove);
+fn drop_tray_icon(hwnd: HWND) {
+    drop_tray_icon_with(hwnd, &tray::remove);
 }
 
-fn drop_tray_icon_with(hwnd: HWND, app: &mut App, remove: &dyn Fn(HWND)) {
-    let icon = std::mem::replace(&mut app.tray_icon, null_mut());
+fn drop_tray_icon_with(hwnd: HWND, remove: &dyn Fn(HWND)) {
+    let icon = app_from_window(hwnd)
+        .map(|app| std::mem::replace(&mut app.tray_icon, null_mut()))
+        .unwrap_or(null_mut());
     if icon.is_null() {
         return;
     }
@@ -3262,8 +3274,9 @@ fn apply_scrollbar(hwnd: HWND, info: &SCROLLINFO) {
 
 fn app_from_window<'a>(hwnd: HWND) -> Option<&'a mut App> {
     // SAFETY: GWLP_USERDATA holds either null or the Box<App> pointer stored in
-    // WM_NCCREATE, which stays valid until WM_NCDESTROY clears it. Messages are
-    // dispatched on one thread and never re-enter with a second live borrow.
+    // WM_NCCREATE, which stays valid until WM_NCDESTROY clears it. Callers must
+    // end the borrow before any call that can re-enter or destroy the window;
+    // single-threaded message dispatch does not enforce that requirement.
     unsafe { (GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App).as_mut() }
 }
 
@@ -3326,6 +3339,20 @@ unsafe extern "system" fn window_proc(
             let text = wide(&format!(
                 "Could not open the source repository (Windows Shell error {code}).\n\
                  Open https://github.com/simonkurtz-MSFT/hardware-info in your browser manually."
+            ));
+            // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
+    }
+
+    if message == WM_COMMAND && wparam == menu::ID_PRIVACY_POLICY as usize && lparam == 0 {
+        if let Err(code) = crate::github_links::open_privacy_policy(hwnd) {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the privacy policy (Windows Shell error {code}).\n\
+                 Open {} in your browser manually.",
+                menu::PRIVACY_POLICY_URL
             ));
             // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
             unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
@@ -3453,7 +3480,7 @@ unsafe extern "system" fn window_proc(
         if !app.tray_icon.is_null() {
             // A DPI change or duplicate broadcast can leave the old icon
             // registered. Clear it before adding its replacement.
-            drop_tray_icon(hwnd, app);
+            drop_tray_icon(hwnd);
             if !ensure_tray_icon(hwnd) {
                 show_taskbar_if_hidden(hwnd);
             }
@@ -3687,7 +3714,7 @@ unsafe extern "system" fn window_proc(
                 invalidate(hwnd);
             }
             if app.keyboard_reorder.is_some() {
-                cancel_reordering(app, false);
+                cancel_reordering(app);
                 invalidate(hwnd);
             }
             if let Some(menu) = menu::bar_menu_at(x, y, |value| scale(value, app.dpi)) {
@@ -3699,7 +3726,7 @@ unsafe extern "system" fn window_proc(
                 .find(|hint| hint.button.contains(x, y))
                 .map(|hint| hint.target)
             {
-                copy_section_to_clipboard(hwnd, app, section);
+                copy_section_to_clipboard(hwnd, section);
             } else if let Some(hit) = app
                 .hints
                 .sections
@@ -3761,22 +3788,11 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_LBUTTONUP if app.section_drag.is_some() => {
-            let Some(dragged) = app.section_drag.take() else {
-                return 0;
-            };
-            let target = app.drop_target.take();
-            // SAFETY: capture was acquired for this drag in WM_LBUTTONDOWN.
-            unsafe { ReleaseCapture() };
-            if let Some(target) = target {
-                let previous = app.section_layout.clone();
-                if app
-                    .section_layout
-                    .move_before(dragged, target.section, target.after)
-                {
-                    persist_section_layout(hwnd, app, previous);
-                }
-            }
-            invalidate(hwnd);
+            finish_section_drag(hwnd, || {
+                // SAFETY: capture was acquired for this drag in WM_LBUTTONDOWN;
+                // no dashboard state is borrowed across the resulting messages.
+                unsafe { ReleaseCapture() };
+            });
             0
         }
         WM_MOUSELEAVE => {
@@ -3806,7 +3822,7 @@ unsafe extern "system" fn window_proc(
         }
         WM_ACTIVATE => {
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE && app.keyboard_reorder.is_some() {
-                cancel_reordering(app, false);
+                cancel_reordering(app);
                 invalidate(hwnd);
             }
             if (wparam & 0xFFFF) as u32 == WA_INACTIVE {
@@ -3820,16 +3836,20 @@ unsafe extern "system" fn window_proc(
         }
         WM_CANCELMODE => {
             let reordering = app.keyboard_reorder.is_some() || app.section_drag.is_some();
-            cancel_reordering(app, true);
+            let release_capture = cancel_reordering(app);
             if app.hints.dismiss() || reordering {
                 invalidate(hwnd);
             }
             menu_window::close(app.menu_popup);
+            release_capture_after_update(release_capture, || {
+                // SAFETY: dashboard drag state is cleared before this synchronous notification.
+                unsafe { ReleaseCapture() };
+            });
             // SAFETY: default handling.
             unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
         }
         WM_CAPTURECHANGED if app.section_drag.is_some() => {
-            cancel_reordering(app, false);
+            cancel_reordering(app);
             invalidate(hwnd);
             0
         }
@@ -3948,7 +3968,7 @@ unsafe extern "system" fn window_proc(
                         return 0;
                     }
                     VK_ESCAPE => {
-                        cancel_reordering(app, false);
+                        cancel_reordering(app);
                         invalidate(hwnd);
                         return 0;
                     }
@@ -3986,7 +4006,7 @@ unsafe extern "system" fn window_proc(
                 VK_RETURN | VK_SPACE if app.hints.focused.is_some() => {
                     match app.hints.focused.unwrap() {
                         HintTarget::Copy(section) => {
-                            copy_section_to_clipboard(hwnd, app, section);
+                            copy_section_to_clipboard(hwnd, section);
                         }
                         target @ HintTarget::Information(_) => {
                             app.hints.open = if app.hints.open == Some(target) {
@@ -4016,12 +4036,20 @@ unsafe extern "system" fn window_proc(
             0
         }
         WM_DESTROY => {
-            drop_tray_icon(hwnd, app);
+            let icon = std::mem::replace(&mut app.tray_icon, null_mut());
+            let handoff_cancelled = Arc::clone(&app.handoff_cancelled);
+            let shared = Arc::clone(&app.shared);
+            let worker = app.worker.clone();
+            if !icon.is_null() {
+                tray::remove(hwnd);
+                // SAFETY: the app no longer owns this icon.
+                unsafe { DestroyIcon(icon) };
+            }
             // SAFETY: releases the window's optional copy-feedback timer.
             unsafe { KillTimer(hwnd, COPY_FEEDBACK_TIMER_ID) };
-            app.handoff_cancelled.store(true, Ordering::Relaxed);
-            app.shared.stop.store(true, Ordering::Relaxed);
-            if let Some(worker) = &app.worker {
+            handoff_cancelled.store(true, Ordering::Relaxed);
+            shared.stop.store(true, Ordering::Relaxed);
+            if let Some(worker) = worker {
                 worker.unpark();
             }
             // SAFETY: ends the message loop.
@@ -4639,7 +4667,17 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(copy_target) || self.hints.open == Some(copy_target) {
                 fill_rounded(p.dc, &rect(copy_button), r.track, s(8));
             }
-            copy_icon(p, copy_button, r.accent, self.dpi);
+            if let Some(font) = r.action_font {
+                p.text(
+                    font,
+                    colors.accent,
+                    gdi::COPY_ACTION,
+                    &mut rect(copy_button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            } else {
+                copy_icon(p, copy_button, r.accent, self.dpi);
+            }
         }
         if let Some(text) = note {
             let target = HintTarget::Information(card);
@@ -4651,7 +4689,15 @@ impl Dashboard<'_> {
             if self.hints.focused == Some(target) || self.hints.open == Some(target) {
                 fill_rounded(p.dc, &rect(info_button), r.track, s(10));
             }
-            if !r
+            if let Some(font) = r.action_font {
+                p.text(
+                    font,
+                    colors.accent,
+                    gdi::INFO_ACTION,
+                    &mut rect(info_button),
+                    SINGLE_LINE | DT_CENTER,
+                );
+            } else if !r
                 .icons
                 .info(p.dc, info_button.left + s(3), info_button.top + s(3))
             {
@@ -4750,7 +4796,12 @@ impl Dashboard<'_> {
             .clone()
             .enumerate()
             .map(|(index, row)| {
-                let wrapped = p.wrapped_height(font, &row.value, value_width);
+                let row_font = if card == Card::Displays && row.label.is_empty() && !row.missing {
+                    self.resources.display_heading
+                } else {
+                    font
+                };
+                let wrapped = p.wrapped_height(row_font, &row.value, value_width);
                 (
                     (wrapped + s(6)).max(s(26)),
                     s(row_top_gap(card, index, row)),
@@ -4778,6 +4829,16 @@ impl Dashboard<'_> {
                 ..label
             };
             top += height;
+            if card == Card::Displays && row.label.is_empty() && !row.missing {
+                p.text(
+                    self.resources.display_heading,
+                    self.palette.text,
+                    &row.value,
+                    &mut value,
+                    DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+                continue;
+            }
             if card == Card::App && row.label == MEMORY_LABEL && !row.missing {
                 if self.label_alignment == LabelAlignment::Right {
                     p.text(
@@ -5191,6 +5252,15 @@ fn draw_ordered_sections(board: &mut Dashboard<'_>, app: &App, rows: &DashboardR
                     ),
                 );
             }
+            Card::OpticalDrives => {
+                board.rows(
+                    card,
+                    &rows.optical_drives,
+                    Some(
+                        "Optical-drive inventory is read locally from Windows and does not inspect discs or read disc contents. Media type labels are inferred only from Windows-provided model or description text.",
+                    ),
+                );
+            }
             Card::Processor | Card::Graphics | Card::NeuralProcessing | Card::Memory => {
                 let (card_rows, note) = match card {
                     Card::Processor => (&rows.cpu, None),
@@ -5490,6 +5560,13 @@ fn draw(dc: HDC, client: RECT, app: &App, hints: &mut Hints) -> i32 {
         &rows.storage,
         Some(
             "Missing values mean unsupported or failed queries, not zero or a healthy drive. Endurance used is an estimate, not a universal health score, and can exceed 100%. Storage is refreshed every five minutes while the window is active; a query may wake an idle drive.",
+        ),
+    );
+    board.rows(
+        Card::OpticalDrives,
+        &rows.optical_drives,
+        Some(
+            "Optical-drive inventory is read locally from Windows and does not inspect discs or read disc contents. Media type labels are inferred only from Windows-provided model or description text.",
         ),
     );
 

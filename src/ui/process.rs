@@ -59,6 +59,12 @@ fn memory_bytes() -> Option<(u64, u64)> {
     ))
 }
 
+/// Raw current-process counters for the opt-in synthetic performance test.
+#[cfg(test)]
+pub(crate) fn measurement_counters() -> Option<(u64, u64)> {
+    Some((cpu_time_100ns()?, memory_bytes()?.1))
+}
+
 /// Measures this process between successive calls to [`ProcessMeter::read`].
 pub struct ProcessMeter {
     logical_processors: u32,

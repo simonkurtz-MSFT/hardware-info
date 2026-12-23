@@ -6,8 +6,9 @@ use crate::settings::TemperatureUnit;
 use hardware_info::model::{Group, Snapshot, SystemInfo};
 use hardware_info::number_format::NumberFormat;
 use hardware_info::report::{
-    PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_rows, bluetooth_rows, cpu_rows,
-    gpu_rows, mainboard_rows, memory_rows, network_rows, npu_rows, system_rows,
+    BatteryField, BatteryReport, PLACEHOLDER_NOTE, Row, accelerator_monitor_rows, battery_report,
+    bluetooth_rows, cpu_rows, gpu_rows, mainboard_rows, memory_rows, network_rows, npu_rows,
+    optical_drive_rows, system_rows,
 };
 use hardware_info::storage::StorageSnapshot;
 
@@ -35,7 +36,7 @@ pub(crate) fn visible_rows<'a>(
 /// counts visible rows: the inventory count and first heading have no gap.
 pub(crate) fn row_top_gap(card: Card, index: usize, row: &Row) -> i32 {
     if card == Card::Displays && index > 1 && row.label.is_empty() && !row.missing {
-        8
+        12
     } else {
         0
     }
@@ -56,44 +57,25 @@ pub(crate) struct DashboardRows {
     pub(crate) neural: Vec<Row>,
     pub(crate) power: Vec<Row>,
     pub(crate) power_visible: Vec<bool>,
+    power_report: BatteryReport,
     power_history: PowerHistory,
     pub(crate) storage: Vec<Row>,
+    pub(crate) optical_drives: Vec<Row>,
 }
 
 /// Visibility history contains only flags, never previous sensor values.
 #[derive(Default)]
 struct PowerHistory {
     charger: bool,
-    // battery_rows emits one heading followed by nine fixed fields per battery.
-    batteries: Vec<[bool; 10]>,
+    batteries: Vec<Vec<BatteryField>>,
 }
 
 impl PowerHistory {
-    fn visibility(&mut self, rows: &[Row], show_unavailable: bool) -> Vec<bool> {
-        let mut visible = Vec::with_capacity(rows.len());
-        let mut battery = None;
-        let mut next_battery = 0;
-        let mut offset = 0;
-        for row in rows {
-            if row.label == "Battery" && !row.missing {
-                battery = Some(next_battery);
-                next_battery += 1;
-                offset = 0;
-                if self.batteries.len() < next_battery {
-                    self.batteries.resize(next_battery, [false; 10]);
-                }
-            }
+    fn visibility(&mut self, report: &BatteryReport, show_unavailable: bool) -> Vec<bool> {
+        let mut visible = Vec::new();
+        for row in &report.leading_rows {
             let shown = reading_visible(!row.missing, show_unavailable);
-            let retained = if let Some(index) = battery {
-                if offset < 10 {
-                    let was_shown = &mut self.batteries[index][offset];
-                    *was_shown |= !row.missing;
-                    offset += 1;
-                    *was_shown || shown
-                } else {
-                    shown
-                }
-            } else if row.label == "Charger" {
+            let retained = if row.label == "Charger" {
                 self.charger |= !row.missing;
                 self.charger || shown
             } else {
@@ -101,46 +83,61 @@ impl PowerHistory {
             };
             visible.push(retained);
         }
+        for (index, battery) in report.batteries.iter().enumerate() {
+            visible.push(reading_visible(!battery.heading.missing, show_unavailable));
+            if self.batteries.len() <= index {
+                self.batteries.resize_with(index + 1, Vec::new);
+            }
+            for field in DASHBOARD_BATTERY_FIELDS {
+                let row = battery.field(field);
+                let shown = reading_visible(!row.missing, show_unavailable);
+                if !row.missing && !self.batteries[index].contains(&field) {
+                    self.batteries[index].push(field);
+                }
+                visible.push(self.batteries[index].contains(&field) || shown);
+            }
+        }
         visible
     }
 }
 
-fn label_battery_rows(rows: &mut [Row]) {
-    const LABELS: [&str; 10] = [
-        "Battery",
-        "Charge",
-        "Remaining",
-        "Design",
-        "Full charge",
-        "Cycles",
-        "Retention",
-        "State",
-        "Battery rate",
-        "Time estimate",
-    ];
-    let mut field = LABELS.len();
-    for row in rows.iter_mut() {
-        if row.label == "Battery" && !row.missing {
-            field = 0;
-        }
-        if let Some(label) = LABELS.get(field) {
-            row.label = label;
-            field += 1;
+const DASHBOARD_BATTERY_FIELDS: [BatteryField; 9] = [
+    BatteryField::Charge,
+    BatteryField::RemainingCapacity,
+    BatteryField::FullChargeCapacity,
+    BatteryField::DesignCapacity,
+    BatteryField::CycleCount,
+    BatteryField::CapacityRetention,
+    BatteryField::PowerState,
+    BatteryField::Rate,
+    BatteryField::TimeEstimate,
+];
+
+fn dashboard_battery_label(field: BatteryField) -> &'static str {
+    match field {
+        BatteryField::Charge => "Charge",
+        BatteryField::RemainingCapacity => "Remaining",
+        BatteryField::DesignCapacity => "Design",
+        BatteryField::FullChargeCapacity => "Full charge",
+        BatteryField::CycleCount => "Cycles",
+        BatteryField::CapacityRetention => "Retention",
+        BatteryField::PowerState => "State",
+        BatteryField::Rate => "Battery rate",
+        BatteryField::TimeEstimate => "Time estimate",
+    }
+}
+
+fn dashboard_battery_rows(report: &BatteryReport) -> Vec<Row> {
+    let mut rows = report.leading_rows.clone();
+    for battery in &report.batteries {
+        rows.push(battery.heading.clone());
+        for field in DASHBOARD_BATTERY_FIELDS {
+            let mut row = battery.field(field).clone();
+            row.label = dashboard_battery_label(field);
+            rows.push(row);
         }
     }
-    for index in 0..rows.len() {
-        let design = index + 3;
-        let full_charge = index + 4;
-        if rows[index].label == "Battery"
-            && !rows[index].missing
-            && rows.get(design).is_some_and(|row| row.label == "Design")
-            && rows
-                .get(full_charge)
-                .is_some_and(|row| row.label == "Full charge")
-        {
-            rows.swap(design, full_charge);
-        }
-    }
+    rows
 }
 
 impl DashboardRows {
@@ -173,15 +170,19 @@ impl DashboardRows {
             neural: Vec::new(),
             power: Vec::new(),
             power_visible: Vec::new(),
+            power_report: BatteryReport::default(),
             power_history: PowerHistory::default(),
             storage,
+            optical_drives: optical_drive_rows(info),
         };
         rows.update_live(info, snapshot, unit);
         rows
     }
 
     pub(crate) fn update_power_visibility(&mut self, show_unavailable: bool) {
-        self.power_visible = self.power_history.visibility(&self.power, show_unavailable);
+        self.power_visible = self
+            .power_history
+            .visibility(&self.power_report, show_unavailable);
     }
 
     pub(crate) fn update_live(
@@ -200,8 +201,8 @@ impl DashboardRows {
         unit: TemperatureUnit,
         dxcore: &dxcore::Snapshot,
     ) {
-        self.power = battery_rows(snapshot, &self.numbers);
-        label_battery_rows(&mut self.power);
+        self.power_report = battery_report(snapshot, &self.numbers);
+        self.power = dashboard_battery_rows(&self.power_report);
         self.cpu = cpu_rows(info, snapshot, &self.numbers);
         self.memory = memory_rows(info, snapshot, &self.numbers);
         self.graphics = gpu_rows(info);
@@ -309,6 +310,25 @@ fn storage_rows(
     }
     for device in &snapshot.devices {
         rows.push(Row::found("Drive", device.label.as_str()));
+        rows.push(match device.model.as_deref() {
+            Some(model) => Row::found("Model", model),
+            None => Row::missing("Model", "unavailable"),
+        });
+        rows.push(match device.bus {
+            Some(bus) => Row::found("Connection", bus.label()),
+            None => Row::missing("Connection", "unavailable"),
+        });
+        rows.push(match device.location {
+            hardware_info::storage::StorageLocation::Internal => {
+                Row::found("Drive type", "Internal")
+            }
+            hardware_info::storage::StorageLocation::External => {
+                Row::found("Drive type", "External")
+            }
+            hardware_info::storage::StorageLocation::Unknown => {
+                Row::missing("Drive type", "unknown")
+            }
+        });
         if !device.handle_opened {
             rows.push(Row::missing("Access", "Read-only access unavailable"));
         } else if !device.has_readings() {
@@ -479,6 +499,7 @@ impl Columns {
             | Card::Mainboard
             | Card::Power
             | Card::Storage
+            | Card::OpticalDrives
             | Card::Temperatures
             | Card::Fans => false,
             Card::Processor | Card::Memory | Card::Graphics | Card::NeuralProcessing => true,
@@ -531,6 +552,7 @@ pub enum SectionId {
     Fans,
     Temperatures,
     Storage,
+    OpticalDrives,
     Processor,
     Graphics,
     NeuralProcessing,
@@ -541,7 +563,7 @@ pub enum SectionId {
 }
 
 impl SectionId {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::System,
         Self::Displays,
         Self::Mainboard,
@@ -549,6 +571,7 @@ impl SectionId {
         Self::Fans,
         Self::Temperatures,
         Self::Storage,
+        Self::OpticalDrives,
         Self::Processor,
         Self::Graphics,
         Self::NeuralProcessing,
@@ -569,6 +592,7 @@ impl SectionId {
             Self::Fans => Card::Fans,
             Self::Temperatures => Card::Temperatures,
             Self::Storage => Card::Storage,
+            Self::OpticalDrives => Card::OpticalDrives,
             Self::Processor => Card::Processor,
             Self::Graphics => Card::Graphics,
             Self::NeuralProcessing => Card::NeuralProcessing,
@@ -586,6 +610,7 @@ impl SectionId {
             Self::Fans => "fans",
             Self::Temperatures => "temperatures",
             Self::Storage => "storage",
+            Self::OpticalDrives => "optical-drives",
             Self::Processor => "processor",
             Self::Graphics => "graphics",
             Self::NeuralProcessing => "neural-processing",
@@ -610,7 +635,8 @@ impl SectionId {
             | Self::Power
             | Self::Fans
             | Self::Temperatures
-            | Self::Storage => LayoutColumn::Left,
+            | Self::Storage
+            | Self::OpticalDrives => LayoutColumn::Left,
             Self::Processor
             | Self::Graphics
             | Self::NeuralProcessing
@@ -652,6 +678,7 @@ impl Default for SectionLayout {
                 SectionId::Fans,
                 SectionId::Temperatures,
                 SectionId::Storage,
+                SectionId::OpticalDrives,
             ],
             right: vec![
                 SectionId::Processor,
@@ -986,6 +1013,7 @@ pub enum Card {
     Displays,
     Power,
     Storage,
+    OpticalDrives,
     Temperatures,
     Fans,
     Processor,
@@ -1005,6 +1033,7 @@ impl Card {
             Self::Displays => SectionId::Displays,
             Self::Power => SectionId::Power,
             Self::Storage => SectionId::Storage,
+            Self::OpticalDrives => SectionId::OpticalDrives,
             Self::Temperatures => SectionId::Temperatures,
             Self::Fans => SectionId::Fans,
             Self::Processor => SectionId::Processor,
@@ -1024,6 +1053,7 @@ impl Card {
             Self::Displays => "Displays",
             Self::Power => "Power & Battery",
             Self::Storage => "Storage",
+            Self::OpticalDrives => "Optical Drives",
             Self::Temperatures => "Temperatures",
             Self::Fans => "Fans",
             Self::Processor => hardware_info::report::CPU_HEADING,

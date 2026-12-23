@@ -3,18 +3,24 @@
 Hardware Info is a native Windows 11 app and terminal tool for inspecting your computer's hardware.
 It supports x64 and ARM64 without an account or added drivers.
 
-[![Hardware Info window showing system, CPU, GPU, NPU, fan and temperature information](assets/Hardware%20Info%201.1.0-beta.1.png)](assets/Hardware%20Info%201.1.0-beta.1.png)
+[![Hardware Info window showing system, CPU, GPU, NPU, fan and temperature information][screenshot]][screenshot-page]
+
+[screenshot]: https://github.com/simonkurtz-MSFT/hardware-info/raw/main/assets/Hardware%20Info%201.1.0-beta.1.png
+[screenshot-page]: https://github.com/simonkurtz-MSFT/hardware-info/blob/main/assets/Hardware%20Info%201.1.0-beta.1.png
 
 *Hardware Info 1.1.0-beta.1 on Windows ARM64, in light theme. Available sensors and readings vary by device. Select the image to view it at full size.*
 
 ## Why use it
 
 Check temperatures and fan speeds, identify components such as your CPU, GPU, storage,
-and network adapters, or inspect battery status. Use the dashboard for a live view
-or the terminal tool for a one-time report. Available readings depend on the hardware.
+and network adapters, or inspect battery status. The dashboard has dedicated network,
+Bluetooth and optical drive cards and includes external disks that Windows exposes as
+disk interfaces. Use the dashboard for a live view or the terminal tool for a one-time
+report. Available readings depend on the hardware.
 
 Hardware readings stay on your computer. There is no telemetry, and release checks
-are off unless you opt in. The Rust source is available under the MIT license.
+are off unless you select Release or Pre-release. Release ZIPs include `privacy.txt`
+for offline reading.
 
 ## Get started
 
@@ -25,7 +31,7 @@ administrator access by default but can continue as a standard user.
 
 Release executables are not code-signed, so Windows may report an unknown publisher.
 If security software flags the download as malware or potentially unwanted software,
-do not bypass it. See the [user guide](docs/user-guide.md) for app and terminal usage.
+do not bypass it. See the [user guide](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/user-guide.md) for app and terminal usage.
 
 ## Contribute
 
@@ -60,13 +66,14 @@ No Node.js is needed for the Developer CLI or normal Rust work. Use
 
 ## Project documentation
 
-- [User guide](docs/user-guide.md) - window and terminal usage.
-- [Sensors and limitations](docs/sensors.md) - supported readings and honest unavailable states.
-- [Privacy](docs/privacy.md) - local-only behavior and permitted release checks and browser links.
-- [Development layout and tests](docs/development.md) - architecture, test conventions and validation commands.
-- [Developer CLI](docs/developer-cli.md) - contributor setup, package checks and Windows/Linux validation workflows.
-- [Releases](docs/releases.md) - preparation, tagging and publication.
-- [Changelog](CHANGELOG.md) - notable behavior and policy changes.
+- [User guide](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/user-guide.md) - window and terminal usage.
+- [Sensors and limitations](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/sensors.md) - supported readings and honest unavailable states.
+- [Privacy](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/privacy.md) - local-only behavior and permitted release checks and browser links.
+- [Development layout and tests](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/development.md) - architecture, test conventions and validation commands.
+- [Developer CLI](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/developer-cli.md) - contributor setup, package checks and Windows/Linux validation workflows.
+- [Contributing](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/CONTRIBUTING.md) - discuss changes in an issue before submitting a pull request.
+- [Releases](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/docs/releases.md) - preparation, tagging and publication.
+- [Changelog](https://github.com/simonkurtz-MSFT/hardware-info/blob/main/CHANGELOG.md) - notable behavior and policy changes.
 
 ## License
 

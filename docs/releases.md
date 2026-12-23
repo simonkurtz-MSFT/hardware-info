@@ -48,8 +48,11 @@ Cargo version records. The workflow reuses CI for that commit, builds both archi
 is inspected but not run. Pull request CI does not build distributable release executables, and a merge to `main` does not start CI or release packaging. Tests can still compile test executables.
 
 The ZIP assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `Hardware Info CLI.exe`,
-`LICENSE`, `README.md`, `docs/privacy.md`, and `docs/sensors.md`. Verify the downloaded archives against the checksums before use. The release notes are copied from the version's reviewed changelog
-section.
+`LICENSE`, `README.md`, and a plain-text `privacy.txt` at the archive root; no `docs` directory is bundled. The packaging script generates `privacy.txt` from `docs/privacy.md` so the packaged policy
+tracks the maintained source. Verify the downloaded archives against the checksums before use. The release notes are copied from the version's reviewed changelog section.
+
+The archive-content checks adapt `docs/guides/release-management.md` from the private best-practices
+collection at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`; no reference assets were copied.
 
 Both executables have the embedded thermometer icon. Explorer shows `.exe` extensions when file-name extensions are enabled. A desktop shortcut can be named `Hardware Info` regardless of that setting.
 The release archives name the terminal executable `Hardware Info CLI.exe`. Cargo source builds retain the `hardware-info.exe` and `hardware-info-cli.exe` filenames.

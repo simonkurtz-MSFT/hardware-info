@@ -61,6 +61,9 @@ Run the relevant checks below after setup. Native ARM64 tests require an ARM64 W
 This setup guidance adapts QA-001 in the private best-practices collection's `docs/guides/validation-and-releases.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to this project's
 Windows and MSVC targets. No reference assets were copied.
 
+The contribution guidance in `CONTRIBUTING.md` adapts the collection's `CONTRIBUTING.md` and `.github/instructions/documentation.instructions.md` at the same commit to this project's
+issue-first workflow and Windows validation. No reference assets were copied.
+
 ## Directory ownership
 
 | Path | Owns |
@@ -75,7 +78,27 @@ Windows and MSVC targets. No reference assets were copied.
 | `tests/automation/` | Node.js tests for repository automation, including `sync-main.test.cjs`. |
 | `docs/` | Project documentation and contributor guidance. |
 
-`src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls; `src/ui/window.rs` owns native window state and drawing.
+Release packaging renders `docs/privacy.md` as root-level `privacy.txt` using `.github/scripts/privacy-text.cjs`;
+`tests/automation/privacy-text.test.cjs` covers the supported formatting and missing-input failures.
+The ZIP smoke check rejects a `docs` folder or unexpected root entries.
+
+`src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls.
+`src/ui/sampling.rs` owns worker polling, storage cadence and the latest-sample mailbox; its fixture
+tests cover publication and a pause during a read. `src/ui/window.rs` retains native window state,
+drawing, worker startup and shutdown, DXCore FFI and HWND notification. Message dispatch and Win32
+state borrowing remain in the separate [#147 audit](https://github.com/simonkurtz-MSFT/hardware-info/issues/147).
+
+Window creation, privilege-handoff discovery and tray recovery use the same exact title.
+The native handoff fixture creates a hidden window with that title and checks discovery without
+launching UAC or reading hardware. For a manual check, switch between Standard user and Administrator,
+accepting the UAC prompt; also confirm a tray-hidden window can be restored by starting the app again.
+
+Section copy and information actions use the installed Windows 11 Segoe Fluent Icons font
+(`Copy` U+E8C8 and `Info` U+E946), scaled for the current DPI and colored for the active theme.
+If the font or either glyph is unavailable, the previous local artwork remains available.
+This follows ICON-001 in the private best-practices collection's `docs/guides/iconography.md`
+at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`; no reference assets were copied.
+The native font test checks supported scales and rejects substituted fonts without reading hardware.
 
 Unavailable-value filtering follows CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` in the private best-practices collection at commit
 `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. The local adaptation keeps cached rows intact and filters only window presentation in `src/ui/view.rs` and `src/ui/window.rs`.
@@ -335,6 +358,44 @@ For an optional local comparison of dashboard drawing with synthetic data, run `
 deliberately ignored timing test performs no sensor reads and measures layout and drawing calls on a memory DC, not complete window paints or startup. Compare repeated runs on the same machine; it is
 not a CI performance gate.
 
+### Synthetic storage refresh baseline
+
+Run the following on Windows in an initialized native MSVC environment. It uses synthetic storage
+data and queries only the test process's CPU time and private working set; it does not read sensors.
+
+```powershell
+cargo test --release --locked --bin hardware-info measure_synthetic_storage_refresh -- --ignored --nocapture --test-threads=1
+```
+
+The test warms each operation, then measures snapshot cloning, storage row formatting, live plus
+storage row formatting, and constructing initial dashboard rows followed by storage rows. It uses
+one, four and sixteen fully populated synthetic NVMe devices, a minimal synthetic system and an empty
+live snapshot. It reports elapsed time, process CPU time and private working set before and after each
+loop. It runs the operations sequentially in one process, not at the application's sampling cadence.
+
+On 2026-12-23, three release-profile runs on native Windows ARM64 with Rust 1.91.0 yielded these
+ranges, in microseconds per operation:
+
+| Synthetic drives | Clone wall / CPU          | Storage rows wall / CPU       | Live and storage rows wall / CPU | Initial rows wall / CPU       |
+| ---------------- | ------------------------- | ----------------------------- | -------------------------------- | ----------------------------- |
+| 1                | 0.076–0.085 / 0.047–0.078 | 1.878–2.354 / 1.562–2.188     | 2.400–2.632 / 1.562–2.500        | 3.203–4.233 / 1.562–3.125     |
+| 4                | 0.246–0.494 / 0.234–0.281 | 7.134–11.490 / 7.188–8.125    | 7.778–15.086 / 7.188–8.750       | 8.900–10.629 / 7.812–10.938   |
+| 16               | 0.971–1.305 / 0.828–1.047 | 31.325–42.722 / 25.938–34.375 | 30.079–51.409 / 27.188–41.875    | 30.203–44.374 / 28.125–40.625 |
+
+During the 50,000-iteration sixteen-drive storage-row loop, private working set increased by
+270,336–303,104 bytes between the before and after readings. This is neither allocation count nor
+allocated bytes: the allocator and operating system can retain or reclaim pages, and earlier phases
+affect later ones. CPU counters have coarse resolution, especially for short loops; scheduling,
+optimization, fixture size and machine load also affect the results. The initial-row loop is a
+construction proxy, not a measurement of process startup, Windows initialization, hardware reads
+or first paint. No physical hardware, idle CPU, actual application working set, peak memory or
+allocation counts were measured.
+
+This baseline does not justify added caching complexity on its own. No ownership or invalidation
+change was made, so cadence, pause handling, and invalidation on storage or unit changes are
+unchanged. Compare repeated measurements on the target machine before proposing an optimization;
+measure its startup and refresh behavior separately.
+
 ## Shared guidance reviewed
 
 The [best-practices collection](https://github.com/simonkurtz-MSFT/best-practices) was reviewed at full commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`. Its
@@ -345,6 +406,11 @@ informs the automation test naming and discovery guidance.
 
 The collection's `docs/guides/style-and-coding.md` and `docs/guides/copilot-customization.md` at that same commit also inform the engineering priorities in `.github/copilot-instructions.md`. The local
 adaptation emphasizes privacy-safe measurement and the application's Windows and security boundaries; no reference text or assets were copied.
+
+For the storage refresh baseline, `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` at collection commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` inform `src/ui/tests/view.rs` and this guide. The local
+adaptation measures synthetic fixtures and current-process counters without copying reference assets.
 
 The collection's `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` also inform the handoff's pure diagnostics and boundary tests in `src/ui/handoff.rs`,
 `src/ui/tests/handoff.rs` and `src/ui/tests/settings_store.rs`. The tests use Rust's existing runner, deterministic platform fakes and an isolated registry key; live UAC and cross-integrity behavior
@@ -365,8 +431,11 @@ shared code or assets were copied.
 
 Storage reporting adapts CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and
 `docs/guides/validation-and-releases.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` to
-`src/lib/storage.rs`, `src/lib/tests/storage.rs`, and `src/ui/tests/view.rs`. The local boundary uses fixed read-only
-Windows property requests and synthetic response buffers; no reference code or assets were copied.
+`src/lib/fan.rs`, `src/lib/storage.rs`, `src/lib/tests/storage.rs`, `src/ui/view.rs` and
+`src/ui/tests/view.rs`. User-facing behavior is documented in `README.md`, `docs/user-guide.md` and
+`docs/sensors.md`. The local boundary uses the existing SetupAPI enumeration, one descriptive device
+property and fixed read-only storage queries, with synthetic response buffers and conservative bus
+classification; no reference code or assets were copied.
 
 For menu interaction, the same collection commit's `docs/guides/style-and-coding.md` and `docs/guides/themes-and-appearance.md` inform `src/ui/menu.rs`, `src/ui/menu_window.rs`, `src/ui/window.rs` and
 their tests. The browser-specific appearance guidance is adapted to the existing Win32 palette and drawing code; no reference assets or code were copied.
@@ -385,3 +454,6 @@ verifying full commit hashes and release tags, and checking runtime compatibilit
 
 The Rust lint policy adapts `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` at the same commit to `Cargo.toml`, `.github/workflows/ci.yml` and this guide. It uses
 Cargo's existing lint configuration and separates formatting, lint and tests; no reference asset was copied.
+
+For refactoring reviews, `docs/guides/style-and-coding.md` at collection commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` informs `.github/agents/refactoring-evaluator.agent.md` and
+`.github/copilot-instructions.md`. The local adaptation emphasizes the project's privacy boundaries, measured performance and full-scope lint checks; no reference asset was copied.

@@ -1,7 +1,8 @@
-//! Privacy guardrails. This application must never communicate off the
-//! machine, so these tests fail loudly if a dependency, a Windows API feature,
-//! or an imported system library could change that. Adding a new entry to an
-//! allowlist below is a deliberate, reviewed privacy decision.
+//! Privacy guardrails. The CLI and shared library remain offline. The window
+//! is offline by default and may make only the narrowly authorized, opt-in
+//! GitHub release check. These tests fail loudly if a dependency, a Windows
+//! API feature or an imported system library could change that. Adding a new
+//! entry to an allowlist below is a deliberate, reviewed privacy decision.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ const ALLOWED_CRATES: &[&str] = &["hardware-info", "windows-sys", "windows-link"
 
 /// DLLs both executables may import. Anything else, in particular any
 /// networking, HTTP, DNS, TLS or crypto-transport library, fails the test.
-/// `shell32.dll` is used by the privilege handoff, tray and fixed author link.
+/// `shell32.dll` is used by the privilege handoff, tray and explicit About links.
 /// `ole32.dll` is used only to initialize COM before the UAC shell call.
 const ALLOWED_DLLS: &[&str] = &[
     "kernel32.dll",
@@ -277,7 +278,7 @@ fn sources_contain_no_network_or_process_launching_code() {
             {
                 continue;
             }
-            if text.contains(token) {
+            if code_only(&text).contains(token) {
                 violations.push(format!("{} uses `{token}`", file.display()));
             }
         }
@@ -327,13 +328,15 @@ fn fan_devices_are_read_only_and_surface_commands_are_closed() {
             assert!(!compact.contains("IOCTL_BATTERY_SET_INFORMATION"));
         }
         if storage {
-            assert!(compact.contains("crate::fan::device_paths(&GUID_DEVINTERFACE_DISK)"));
+            assert!(compact.contains(
+                "crate::fan::device_paths_with(&GUID_DEVINTERFACE_DISK,&mutstorage_model)"
+            ));
             assert!(compact.contains("read_device_with(path,label,crate::fan::open_read_only"));
-            assert!(
-                compact.contains(
-                    "enumQuery{Capacity,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
-                )
-            );
+            assert!(compact.contains(
+                "enumQuery{Capacity,Connection,DeviceTemperature,AdapterTemperature,NvmeHealth,}"
+            ));
+            assert!(compact.contains("STORAGE_DEVICE_PROPERTY:u32=0;"));
+            assert!(compact.contains("SPDRP_DEVICEDESC"));
             assert!(compact.contains("Query::Capacity=>IOCTL_DISK_GET_LENGTH_INFO"));
             assert!(compact.contains("IOCTL_STORAGE_QUERY_PROPERTY"));
             assert!(compact.contains("STORAGE_DEVICE_TEMPERATURE_PROPERTY"));
@@ -531,8 +534,8 @@ fn process_token_and_impersonated_profile_apis_stay_confined() {
 }
 
 /// The Shell API surface is large (it can open documents and URLs), so only
-/// reviewed uses exist: elevation, the fixed author website, and the handful
-/// of names `tray.rs` needs to draw one notification-area icon.
+/// reviewed uses exist: elevation, explicitly activated About links, and the
+/// handful of names `tray.rs` needs to draw one notification-area icon.
 #[test]
 fn only_reviewed_shell_apis_are_used() {
     const ELEVATION_SHELL_NAMES: &[&str] = &[
@@ -604,14 +607,18 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
         .split_whitespace()
         .collect::<String>()
         .replace(",)", ")");
-    assert_eq!(compact.matches("ShellExecuteW(").count(), 3);
-    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 4);
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 4);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 5);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
     assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
     assert!(compact.contains("letdestination=wide(AUTHOR_WEBSITE_URL);"));
     assert!(compact.contains("pubfnopen_source_code(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letdestination=wide(SOURCE_CODE_URL);"));
+    assert!(compact.contains("pubfnopen_privacy_policy(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("wide(PRIVACY_POLICY_URL)"));
+    assert!(compact.contains("directory.join(\"privacy.txt\")"));
+    assert!(compact.contains("filter(|path|path.is_file())"));
     assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
         "ShellExecuteW(owner,verb.as_ptr(),destination.as_ptr(),null(),null(),SW_SHOWNORMAL)"
@@ -625,16 +632,24 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
     assert!(menu.contains(
         "pub const SOURCE_CODE_URL: &str = \"https://github.com/simonkurtz-MSFT/hardware-info\";"
     ));
+    assert!(menu.contains("https://github.com/simonkurtz-MSFT/hardware-info/blob/v"));
+    assert!(menu.contains("\"/docs/privacy.md\""));
+    assert!(menu.contains("env!(\"CARGO_PKG_VERSION\")"));
     let mut files = Vec::new();
     rust_sources(&root.join("src"), &mut files);
     for file in files {
         let text = read(&file);
         let calls = text.matches("open_author_website(").count();
         let source_calls = text.matches("open_source_code(").count();
+        let privacy_calls = text.matches("open_privacy_policy(").count();
         let window = file == root.join("src").join("ui").join("window.rs");
         assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
         assert_eq!(
             source_calls,
+            usize::from(window || is_browser_handoff(&file))
+        );
+        assert_eq!(
+            privacy_calls,
             usize::from(window || is_browser_handoff(&file))
         );
         if window {
@@ -646,6 +661,10 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
             assert!(compact.contains(concat!(
                 "ifmessage==WM_COMMAND&&wparam==menu::ID_SOURCE_CODEasusize&&lparam==0{",
                 "ifletErr(code)=crate::github_links::open_source_code(hwnd)"
+            )));
+            assert!(compact.contains(concat!(
+                "ifmessage==WM_COMMAND&&wparam==menu::ID_PRIVACY_POLICYasusize&&lparam==0{",
+                "ifletErr(code)=crate::github_links::open_privacy_policy(hwnd)"
             )));
         }
     }
@@ -745,11 +764,14 @@ fn the_tray_only_adds_versions_and_deletes_one_local_icon() {
 fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
     let text = read(&manifest_dir().join("src").join("ui").join("window.rs"));
     assert!(text.contains("const WINDOW_CLASS: &str = \"HardwareInfoWindow\";"));
-    assert!(text.contains("const WINDOW_TITLE: &str = \"Hardware Info\";"));
-    assert!(text.contains("const WINDOW_CAPTION_TITLE: &str = \"  Hardware Info\";"));
+    assert!(text.contains(r#"const WINDOW_TITLE: &str = "\u{00a0}\u{00a0}Hardware Info";"#));
     let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    assert!(
-        compact.contains("letclass_name=wide(WINDOW_CLASS);lettitle=wide(WINDOW_CAPTION_TITLE);")
+    assert!(compact.contains("letclass_name=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);"));
+    assert_eq!(
+        compact
+            .matches("letclass=wide(WINDOW_CLASS);lettitle=wide(WINDOW_TITLE);")
+            .count(),
+        2
     );
     assert!(
         compact
@@ -1006,12 +1028,179 @@ const IDENTITY_TOKENS: &[&str] = &[
     "getadapters",
 ];
 
-/// The code of `text` without `//` comments.
+/// The code of `text` without line or block comments.
+///
+/// Literal contents remain in the returned text because privacy guards also pin
+/// approved string and character values. `//` inside a literal is therefore not
+/// mistaken for a comment.
 fn code_only(text: &str) -> String {
-    text.lines()
-        .map(|line| line.split("//").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n")
+    fn raw_string_end(text: &str, start: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut prefix = start;
+        if bytes[prefix] == b'b' || bytes[prefix] == b'c' {
+            prefix += 1;
+        }
+        if bytes.get(prefix) != Some(&b'r') {
+            return None;
+        }
+        prefix += 1;
+
+        let mut hashes = 0;
+        while bytes.get(prefix) == Some(&b'#') {
+            hashes += 1;
+            prefix += 1;
+        }
+        if bytes.get(prefix) != Some(&b'"') {
+            return None;
+        }
+        prefix += 1;
+
+        let mut cursor = prefix;
+        while cursor < bytes.len() {
+            if bytes[cursor] == b'"' {
+                let mut end = cursor + 1;
+                let mut matched = 0;
+                while matched < hashes && bytes.get(end) == Some(&b'#') {
+                    matched += 1;
+                    end += 1;
+                }
+                if matched == hashes {
+                    return Some(end);
+                }
+            }
+            cursor += 1;
+        }
+        None
+    }
+
+    fn char_literal_end(text: &str, start: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        if bytes.get(start) != Some(&b'\'') {
+            return None;
+        }
+
+        let mut cursor = start + 1;
+        if bytes.get(cursor) == Some(&b'\\') {
+            cursor += 1;
+            if cursor >= bytes.len() {
+                return None;
+            }
+            cursor += 1;
+        } else if cursor < bytes.len() {
+            let rest = &text[cursor..];
+            let ch = rest.chars().next()?;
+            cursor += ch.len_utf8();
+        }
+
+        if bytes.get(cursor) == Some(&b'\'') {
+            Some(cursor + 1)
+        } else {
+            None
+        }
+    }
+
+    let bytes = text.as_bytes();
+    let mut output = String::with_capacity(text.len());
+    let mut cursor = 0;
+
+    while cursor < bytes.len() {
+        if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'/') {
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                output.push(' ');
+                cursor += 1;
+            }
+            continue;
+        }
+
+        if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'*') {
+            let mut depth = 1;
+            cursor += 2;
+            while cursor < bytes.len() && depth != 0 {
+                if bytes[cursor] == b'/' && bytes.get(cursor + 1) == Some(&b'*') {
+                    depth += 1;
+                    output.push(' ');
+                    output.push(' ');
+                    cursor += 2;
+                } else if bytes[cursor] == b'*' && bytes.get(cursor + 1) == Some(&b'/') {
+                    depth -= 1;
+                    output.push(' ');
+                    output.push(' ');
+                    cursor += 2;
+                } else {
+                    if bytes[cursor] == b'\n' {
+                        output.push('\n');
+                    } else {
+                        output.push(' ');
+                    }
+                    cursor += 1;
+                }
+            }
+            continue;
+        }
+
+        if let Some(end) = raw_string_end(text, cursor) {
+            output.push_str(&text[cursor..end]);
+            cursor = end;
+            continue;
+        }
+
+        if bytes[cursor] == b'"' {
+            let start = cursor;
+            cursor += 1;
+            while cursor < bytes.len() {
+                if bytes[cursor] == b'\\' {
+                    cursor = (cursor + 2).min(bytes.len());
+                } else if bytes[cursor] == b'"' {
+                    cursor += 1;
+                    break;
+                } else {
+                    cursor += 1;
+                }
+            }
+            output.push_str(&text[start..cursor]);
+            continue;
+        }
+
+        if let Some(end) = char_literal_end(text, cursor) {
+            output.push_str(&text[cursor..end]);
+            cursor = end;
+            continue;
+        }
+
+        let ch = text[cursor..]
+            .chars()
+            .next()
+            .expect("cursor inside source text");
+        output.push(ch);
+        cursor += ch.len_utf8();
+    }
+
+    output
+}
+
+#[test]
+fn code_only_preserves_literals_and_removes_comment_syntax() {
+    let source = concat!(
+        "let url = \"https://example.invalid/\";\n",
+        "let escaped = \"a \\\"//\\\" quote\";\n",
+        "let slash = '/';\n",
+        "let raw = r#\"//not-a-comment/*\"#;\n",
+        "let byte_raw = br#\"TcpStream // bytes\"#;\n",
+        "// Command::new(\"comment-only\") UdpSocket\n",
+        "/* outer // CreateProcess /* inner */ */\n",
+        "let byte = b'x';\n",
+    );
+
+    let code = code_only(source);
+    assert!(code.contains("https://example.invalid"));
+    assert!(code.contains("a \\\"//\\\" quote"));
+    assert!(code.contains("let slash = '/'"));
+    assert!(code.contains("//not-a-comment/*"));
+    assert!(code.contains("TcpStream // bytes"));
+    assert!(code.contains("let byte = b'x'"));
+    assert!(!code.contains("Command::new"));
+    assert!(!code.contains("UdpSocket"));
+    assert!(!code.contains("CreateProcess"));
 }
 
 #[test]

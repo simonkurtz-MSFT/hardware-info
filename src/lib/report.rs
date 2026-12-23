@@ -65,6 +65,99 @@ impl Row {
     }
 }
 
+/// A battery reading's semantic field, independent of its display label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BatteryField {
+    /// State of charge as a percentage.
+    Charge,
+    /// Remaining capacity in milliwatt-hours.
+    RemainingCapacity,
+    /// Manufacturer-reported design capacity in milliwatt-hours.
+    DesignCapacity,
+    /// Current full-charge capacity in milliwatt-hours.
+    FullChargeCapacity,
+    /// Reported charge/discharge cycle count.
+    CycleCount,
+    /// Estimated current capacity as a percentage of design capacity.
+    CapacityRetention,
+    /// Charging, discharging or unknown power state.
+    PowerState,
+    /// Charge or discharge rate in watts.
+    Rate,
+    /// Estimated minutes until full charge or depletion.
+    TimeEstimate,
+}
+
+impl BatteryField {
+    /// Battery fields in the stable report and CLI output order.
+    pub const ALL: [Self; 9] = [
+        Self::Charge,
+        Self::RemainingCapacity,
+        Self::DesignCapacity,
+        Self::FullChargeCapacity,
+        Self::CycleCount,
+        Self::CapacityRetention,
+        Self::PowerState,
+        Self::Rate,
+        Self::TimeEstimate,
+    ];
+}
+
+/// One battery reading with its semantic field and shared formatted value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatteryFieldRow {
+    /// Stable semantic identity used by front ends instead of row position.
+    pub field: BatteryField,
+    /// Shared formatted value and availability state.
+    pub row: Row,
+}
+
+/// One battery heading and its fixed set of readings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatteryGroup {
+    /// Display name reported for this battery.
+    pub heading: Row,
+    fields: [BatteryFieldRow; 9],
+}
+
+impl BatteryGroup {
+    /// Battery readings in the stable report and CLI output order.
+    pub fn fields(&self) -> &[BatteryFieldRow; 9] {
+        &self.fields
+    }
+
+    /// Finds a reading by semantic field, independent of its position.
+    pub fn field(&self, field: BatteryField) -> &Row {
+        &self
+            .fields
+            .iter()
+            .find(|reading| reading.field == field)
+            .expect("every battery group contains every battery field")
+            .row
+    }
+}
+
+/// Power rows split into context rows and explicitly grouped battery readings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BatteryReport {
+    /// Power source, inventory status, charger and no-battery rows.
+    pub leading_rows: Vec<Row>,
+    /// One group for each battery, in inventory order.
+    pub batteries: Vec<BatteryGroup>,
+}
+
+impl BatteryReport {
+    /// Iterates rows in the stable report and CLI output order.
+    pub fn iter_rows(&self) -> impl Iterator<Item = &Row> {
+        self.leading_rows
+            .iter()
+            .chain(self.batteries.iter().flat_map(|battery| {
+                std::iter::once(&battery.heading)
+                    .chain(battery.fields.iter().map(|reading| &reading.row))
+            }))
+    }
+}
+
 /// Rows for a list of components, or one `not detected` row when it is empty.
 fn component_rows(label: &'static str, names: &[String]) -> Vec<Row> {
     if names.is_empty() {
@@ -176,6 +269,49 @@ pub fn bluetooth_rows(info: &SystemInfo) -> Vec<Row> {
     rows
 }
 
+/// Describes present optical drives without inspecting media or disc contents.
+pub fn optical_drive_rows(info: &SystemInfo) -> Vec<Row> {
+    let inventory = &info.optical_drives;
+    let mut rows = Vec::new();
+    match inventory.availability {
+        InventoryAvailability::Unavailable => rows.push(Row::missing(
+            "Optical drives",
+            "Optical-drive information unavailable",
+        )),
+        InventoryAvailability::NotDetected => {
+            rows.push(Row::missing("Optical drives", "No optical drives detected"))
+        }
+        InventoryAvailability::Partial => rows.push(Row::missing(
+            "Inventory",
+            "Some optical-drive information is unavailable",
+        )),
+        InventoryAvailability::Available => {}
+    }
+    for (index, drive) in inventory.drives.iter().enumerate() {
+        rows.push(Row::found(
+            if index == 0 { "Optical drive" } else { "" },
+            drive.name.as_str(),
+        ));
+        rows.push(Row::found("Type", drive.kind.name()));
+        if let Some(description) = drive
+            .description
+            .as_deref()
+            .filter(|description| *description != drive.name)
+        {
+            rows.push(Row::found("Description", description));
+        }
+        rows.push(match drive.manufacturer.as_deref() {
+            Some(manufacturer) => Row::found("Manufacturer", manufacturer),
+            None => Row::missing("Manufacturer", "unavailable"),
+        });
+        rows.push(match drive.bus.as_deref() {
+            Some(bus) => Row::found("Bus", bus),
+            None => Row::missing("Bus", "unavailable"),
+        });
+    }
+    rows
+}
+
 /// A titled group of rows, such as the processor details.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Section {
@@ -218,6 +354,7 @@ pub fn detail_sections(
         ("Mainboard and BIOS", mainboard_rows(info), false),
         ("Network", network_rows(info), false),
         ("Bluetooth", bluetooth_rows(info), false),
+        ("Optical drives", optical_drive_rows(info), false),
     ]
     .into_iter()
     .filter(|(heading, rows, _)| {
@@ -225,7 +362,10 @@ pub fn detail_sections(
             *heading == GPU_HEADING && info.gpus.is_empty() && info.gpu_details.is_empty();
         let npu_missing =
             *heading == NPU_HEADING && info.npus.is_empty() && info.npu_details.is_empty();
-        !rows.is_empty() && !graphics_missing && !npu_missing
+        let optical_missing = *heading == "Optical drives"
+            && info.optical_drives.drives.is_empty()
+            && info.optical_drives.availability != crate::model::InventoryAvailability::Partial;
+        !rows.is_empty() && !graphics_missing && !npu_missing && !optical_missing
     })
     .map(|(heading, rows, live)| Section {
         heading,
@@ -628,17 +768,16 @@ fn estimate_time_text(
     }
 }
 
-/// Power and battery details for the left-column card.
+/// Power source, charger and grouped battery details for the window and CLI.
 ///
-/// Each detected battery has a heading followed by charge, remaining capacity,
-/// design capacity, full capacity, cycles, retention, state, rate and time
-/// rows, including missing rows. The window uses this order for visibility
-/// history; the values themselves are never retained.
-pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
+/// Every battery group contains exactly one row for each [`BatteryField`],
+/// including unavailable readings. The report's field order is the stable CLI
+/// order; the window may choose a different presentation order by field.
+pub fn battery_report(snapshot: &Snapshot, numbers: &NumberFormat) -> BatteryReport {
+    let mut leading_rows = Vec::new();
+    power_source_row(&mut leading_rows, snapshot);
     if snapshot.batteries.is_empty() {
-        let mut rows = Vec::new();
-        power_source_row(&mut rows, snapshot);
-        rows.extend([
+        leading_rows.extend([
             Row::missing(
                 "Battery",
                 if snapshot.battery_availability == BatteryAvailability::NoBattery {
@@ -649,96 +788,137 @@ pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
             ),
             Row::missing("Charger", "Wattage unavailable"),
         ]);
-        return rows;
+        return BatteryReport {
+            leading_rows,
+            batteries: Vec::new(),
+        };
     }
-    let mut rows = Vec::new();
-    power_source_row(&mut rows, snapshot);
     if snapshot.battery_availability == BatteryAvailability::Partial {
-        rows.push(Row::missing(
+        leading_rows.push(Row::missing(
             "Battery",
             "Some battery information is unavailable",
         ));
     }
     if let Some(watts) = snapshot.charger_watts {
-        rows.push(Row::found(
+        leading_rows.push(Row::found(
             "Charger",
             format!("{} W (reported)", numbers.integer(watts)),
         ));
     } else {
-        rows.push(Row::missing("Charger", "Wattage unavailable"));
+        leading_rows.push(Row::missing("Charger", "Wattage unavailable"));
     }
-    for battery in &snapshot.batteries {
-        rows.push(Row::found("Battery", &battery.label));
-        if let Some(percent) = battery.charge_percent {
-            rows.push(Row::found(
-                "",
-                format!("{}% charge", numbers.integer(percent)),
-            ));
-        } else {
-            rows.push(Row::missing("", "Charge unavailable"));
-        }
-        if let Some(remaining) = battery.remaining_mwh {
-            rows.push(Row::found(
-                "",
-                format!("{} mWh remaining", numbers.integer(remaining)),
-            ));
-        } else {
-            rows.push(Row::missing("", "Remaining capacity unavailable"));
-        }
-        if let Some(design) = battery.design_mwh {
-            rows.push(Row::found(
-                "Design",
-                format!("{} mWh", numbers.integer(design)),
-            ));
-        } else {
-            rows.push(Row::missing("Design", "unavailable"));
-        }
-        if let Some(full) = battery.full_mwh {
-            rows.push(Row::found(
-                "Full charge",
-                format!("{} mWh", numbers.integer(full)),
-            ));
-        } else {
-            rows.push(Row::missing("Full charge", "unavailable"));
-        }
-        if let Some(cycles) = battery.cycle_count {
-            rows.push(Row::found("Cycles", numbers.integer(cycles)));
-        } else {
-            rows.push(Row::missing("Cycles", "unavailable"));
-        }
-        if let Some(retention) = battery.retention_percent {
-            rows.push(Row::found(
-                "",
-                format!(
-                    "~{}% capacity-retention estimate",
-                    numbers.integer(retention)
-                ),
-            ));
-        } else {
-            rows.push(Row::missing("", "Capacity-retention estimate unavailable"));
-        }
-        rows.push(Row::found("", battery.power_state.name().to_string()));
-        if let Some(rate) = battery.rate_mw {
-            rows.push(Row::found(
-                "",
-                format!(
-                    "{} W battery rate",
-                    numbers.fixed(f64::from(rate) / 1000.0, 2)
-                ),
-            ));
-        } else {
-            rows.push(Row::missing("", "Charge/discharge rate unavailable"));
-        }
-        if battery.estimated_minutes.is_some() {
-            rows.push(Row::found(
-                "",
-                estimate_time_text(battery.power_state, battery.estimated_minutes, numbers),
-            ));
-        } else {
-            rows.push(Row::missing("", "Time estimate unavailable"));
-        }
+    let batteries = snapshot
+        .batteries
+        .iter()
+        .map(|battery| {
+            let fields = [
+                BatteryFieldRow {
+                    field: BatteryField::Charge,
+                    row: match battery.charge_percent {
+                        Some(percent) => {
+                            Row::found("", format!("{}% charge", numbers.integer(percent)))
+                        }
+                        None => Row::missing("", "Charge unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::RemainingCapacity,
+                    row: match battery.remaining_mwh {
+                        Some(remaining) => {
+                            Row::found("", format!("{} mWh remaining", numbers.integer(remaining)))
+                        }
+                        None => Row::missing("", "Remaining capacity unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::DesignCapacity,
+                    row: match battery.design_mwh {
+                        Some(design) => {
+                            Row::found("Design", format!("{} mWh", numbers.integer(design)))
+                        }
+                        None => Row::missing("Design", "unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::FullChargeCapacity,
+                    row: match battery.full_mwh {
+                        Some(full) => {
+                            Row::found("Full charge", format!("{} mWh", numbers.integer(full)))
+                        }
+                        None => Row::missing("Full charge", "unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::CycleCount,
+                    row: match battery.cycle_count {
+                        Some(cycles) => Row::found("Cycles", numbers.integer(cycles)),
+                        None => Row::missing("Cycles", "unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::CapacityRetention,
+                    row: match battery.retention_percent {
+                        Some(retention) => Row::found(
+                            "",
+                            format!(
+                                "~{}% capacity-retention estimate",
+                                numbers.integer(retention)
+                            ),
+                        ),
+                        None => Row::missing("", "Capacity-retention estimate unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::PowerState,
+                    row: Row::found("", battery.power_state.name().to_string()),
+                },
+                BatteryFieldRow {
+                    field: BatteryField::Rate,
+                    row: match battery.rate_mw {
+                        Some(rate) => Row::found(
+                            "",
+                            format!(
+                                "{} W battery rate",
+                                numbers.fixed(f64::from(rate) / 1000.0, 2)
+                            ),
+                        ),
+                        None => Row::missing("", "Charge/discharge rate unavailable"),
+                    },
+                },
+                BatteryFieldRow {
+                    field: BatteryField::TimeEstimate,
+                    row: if battery.estimated_minutes.is_some() {
+                        Row::found(
+                            "",
+                            estimate_time_text(
+                                battery.power_state,
+                                battery.estimated_minutes,
+                                numbers,
+                            ),
+                        )
+                    } else {
+                        Row::missing("", "Time estimate unavailable")
+                    },
+                },
+            ];
+            BatteryGroup {
+                heading: Row::found("Battery", &battery.label),
+                fields,
+            }
+        })
+        .collect();
+    BatteryReport {
+        leading_rows,
+        batteries,
     }
-    rows
+}
+
+/// Flattens [`battery_report`] into the stable shared and CLI row format.
+pub fn battery_rows(snapshot: &Snapshot, numbers: &NumberFormat) -> Vec<Row> {
+    battery_report(snapshot, numbers)
+        .iter_rows()
+        .cloned()
+        .collect()
 }
 
 fn power_source_row(rows: &mut Vec<Row>, snapshot: &Snapshot) {

@@ -51,6 +51,7 @@ fn info() -> SystemInfo {
                 ..Default::default()
             },
         },
+        optical_drives: crate::model::OpticalDriveInventory::default(),
         build_arch: Arch::X64,
         native_arch: Arch::X64,
         hardware: Hardware::default(),
@@ -789,6 +790,72 @@ fn battery_rows_do_not_invent_missing_charge_or_an_inapplicable_estimate() {
             &NumberFormat::invariant()
         ),
         "unavailable"
+    );
+}
+
+// Positive tests
+#[test]
+fn battery_report_groups_fields_without_conflating_zero_and_missing_values() {
+    let snapshot = Snapshot {
+        battery_availability: BatteryAvailability::Partial,
+        batteries: vec![
+            crate::model::Battery {
+                label: "Battery 1".into(),
+                charge_percent: Some(0),
+                remaining_mwh: Some(0),
+                design_mwh: Some(0),
+                full_mwh: Some(0),
+                cycle_count: Some(0),
+                retention_percent: Some(0),
+                power_state: BatteryPowerState::Unknown,
+                rate_mw: Some(0),
+                temperature_tenth_kelvin: None,
+                estimated_minutes: None,
+            },
+            crate::model::Battery {
+                label: "Battery 2".into(),
+                charge_percent: None,
+                remaining_mwh: None,
+                design_mwh: None,
+                full_mwh: None,
+                cycle_count: None,
+                retention_percent: None,
+                power_state: BatteryPowerState::Unknown,
+                rate_mw: None,
+                temperature_tenth_kelvin: None,
+                estimated_minutes: None,
+            },
+        ],
+        ..Snapshot::default()
+    };
+    let numbers = NumberFormat::invariant();
+    let report = battery_report(&snapshot, &numbers);
+
+    assert_eq!(
+        report
+            .batteries
+            .iter()
+            .map(|battery| battery.heading.value.as_str())
+            .collect::<Vec<_>>(),
+        ["Battery 1", "Battery 2"]
+    );
+    assert_eq!(
+        report.batteries[0]
+            .fields()
+            .iter()
+            .map(|reading| reading.field)
+            .collect::<Vec<_>>(),
+        BatteryField::ALL
+    );
+    assert_eq!(
+        report.batteries[0].field(BatteryField::Charge).value,
+        "0% charge"
+    );
+    assert!(!report.batteries[0].field(BatteryField::Charge).missing);
+    assert!(report.batteries[1].field(BatteryField::Charge).missing);
+    assert_eq!(
+        report.iter_rows().cloned().collect::<Vec<_>>(),
+        battery_rows(&snapshot, &numbers)
     );
 }
 

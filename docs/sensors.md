@@ -60,7 +60,7 @@ cooling profile or PWM percentage. Malformed replies and RPM above 30,000 are un
 This is an undocumented Windows interface. The driver may reject read-only access, and support varies by model and firmware. The protocol references are
 [Surface Toolbox](https://github.com/mkroshana/surface-toolbox/blob/8d2c61e04809223d2f92c78e03b8e44196e674cc/README.md#L61-L85),
 [Surface Fan's measurement findings](https://github.com/HanChangHun/surface-fan-control/blob/fa2c80b42a9aa72f3bf79e056fc7f4cfc4401494/docs/low-speed-findings.md) and the
-[Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy.md#administrator-elevation) for the access restrictions.
+[Linux Surface fan driver](https://docs.kernel.org/hwmon/surface_fan.html). None is a runtime dependency. See [Privacy](privacy-technical.md#administrator-elevation) for the access restrictions.
 
 ## Batteries and power
 
@@ -90,11 +90,28 @@ Local Windows x64 validation detected a battery and an available remaining-capac
 multiple-battery, denied-access and hot-swap behavior are covered by synthetic tests or remain hardware-dependent; native ARM64 hardware was not
 available for validation.
 
+## Optical drives
+
+**Source:** present devices in the Windows `CDROM` setup class, enumerated locally through `setupapi.dll`.
+The inventory requires no elevation and does not open a drive, insert or eject media, or read disc contents.
+Disconnected devices are not present and are omitted; enumeration or property failures remain unavailable
+or partial rather than being treated as proof that no optical drive exists.
+
+The window and terminal report each present drive separately with the Windows device name, optional
+description, manufacturer and bus type. `CD`, `DVD` or `Blu-ray` is an inferred local label used only when
+Windows-provided text identifies the type. Unknown types remain "Optical drive" instead of fabricating a
+capability. No disc is required for the drive to remain in the inventory.
+
 ## Storage temperatures and NVMe health
 
 The window enumerates present disk interfaces with SetupAPI and opens each path read-only on its background sampling thread. Paths are used only for
-local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. Capacity comes from
-`IOCTL_DISK_GET_LENGTH_INFO`. The reader does not request device descriptors, model strings or persistent identifiers.
+local access, discarded after the query, and replaced in the display by `Drive 1`, `Drive 2`, and so on. The model comes from Windows' descriptive
+device property and may be generic or unavailable. Capacity comes from `IOCTL_DISK_GET_LENGTH_INFO`.
+
+Connection type comes from the fixed header of a read-only `StorageDeviceProperty` query. The reader requests only the 36-byte descriptor header to
+read Windows' bus type; it does not parse trailing strings or persistent identifiers. USB and IEEE 1394 are classified as external, while ATAPI, ATA,
+SATA and NVMe are classified as internal. Other or unsupported bus types are shown as unknown rather than guessed. This describes the connection
+Windows reports and may not identify an enclosure's underlying drive technology.
 
 Windows storage property queries request `StorageDeviceTemperatureProperty` for drive sensors and `StorageAdapterTemperatureProperty` for controller
 sensors. Values are in Celsius and follow the selected temperature unit in the window. Multiple temperature sensors are supported; the first plausible
@@ -202,7 +219,7 @@ with three it adds "low-power", and with more it falls back to "class N". That i
 module supports and the unlabeled value is what it is configured to run at; they are shown together only when they differ.
 
 **Identifying data is never read.** The firmware table that holds the memory and processor fields also holds serial numbers, asset tags and a unique ID. The reader takes a fixed list of descriptive
-fields by offset and ignores the rest, and tests fail if that list grows; see [Privacy](privacy.md#identifying-data-is-never-read).
+fields by offset and ignores the rest, and tests fail if that list grows; see [Privacy](privacy-technical.md#identifying-data-is-never-read).
 
 **What this does not show**, compared with tools such as CPU-Z: core voltage and per-core clocks, the memory timings (CAS latency and so on), the SPD contents, graphics memory and benchmarks. Voltage
 and timings need a kernel driver or vendor library; per-core clocks and the others are simply not implemented. None of that is faked or estimated.
@@ -211,7 +228,7 @@ and timings need a kernel driver or vendor library; per-core clocks and the othe
 
 The window can run as Administrator: **Settings > Run as** (Administrator by default) asks Windows, through the UAC prompt, to restart the window elevated. Switching to Standard user also restarts
 immediately when needed. The current window remains available until its replacement is verified and ready; if restart fails or UAC is cancelled, the current window stays open. The "This app" card
-shows which rights it has. How that works and what it may do is on the [Privacy](privacy.md#administrator-elevation) page. The terminal tool never elevates itself.
+shows which rights it has. How that works and what it may do is on the [Privacy](privacy-technical.md#administrator-elevation) page. The terminal tool never elevates itself.
 
 An elevated window or terminal can try the [Surface Serial Hub](#surface-serial-hub) when ACPI provides no fan speed. To try it in the window, select **Settings > Run as > Administrator** and approve
 UAC. For the CLI, start it from an elevated terminal. Elevation does not guarantee a reading.

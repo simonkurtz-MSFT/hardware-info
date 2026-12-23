@@ -245,7 +245,10 @@ fn release_packaging_does_not_include_developer_tooling() {
     let copies: Vec<_> = zip
         .lines()
         .map(str::trim)
-        .filter(|line| line.starts_with("Copy-Item "))
+        .filter(|line| {
+            line.starts_with("Copy-Item ")
+                || line.starts_with("node .github\\scripts\\privacy-text.cjs ")
+        })
         .collect();
     assert_eq!(
         copies,
@@ -253,7 +256,7 @@ fn release_packaging_does_not_include_developer_tooling() {
             "Copy-Item (Join-Path $build 'hardware-info.exe') (Join-Path $stage 'Hardware Info.exe')",
             "Copy-Item (Join-Path $build 'hardware-info-cli.exe') (Join-Path $stage 'Hardware Info CLI.exe')",
             "Copy-Item LICENSE, README.md $stage",
-            "Copy-Item docs\\privacy.md, docs\\sensors.md (Join-Path $stage 'docs')",
+            "node .github\\scripts\\privacy-text.cjs docs\\privacy.md (Join-Path $stage 'privacy.txt')",
         ]
     );
     let msix = include_str!("../../.github/scripts/package-msix.ps1");
