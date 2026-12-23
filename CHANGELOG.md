@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Use a maintained 300-pixel Microsoft Store icon source and high-quality package asset downsampling so Store and MSIX logos stay crisp.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

@@ -69,6 +69,19 @@ test('classifies only valid prerelease tags for publishing', () => {
   }
 });
 
+test('Store icon source is a 300-pixel square and package generation does not resample executable extraction', () => {
+  const packager = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-msix.ps1'), 'utf8');
+  assert.match(packager, /packaging\\Assets\\StoreIcon\.png/);
+  assert.match(packager, /Width -ne 300/);
+  assert.match(packager, /HighQualityBicubic/);
+  assert.doesNotMatch(packager, /ExtractAssociatedIcon/);
+
+  const png = fs.readFileSync(path.resolve(__dirname, '../../packaging/Assets/StoreIcon.png'));
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(png.readUInt32BE(16), 300);
+  assert.equal(png.readUInt32BE(20), 300);
+});
+
 test('Store packages are restricted to a new highest published stable SemVer', (t) => {
   const record = (tag_name, overrides = {}) => ({ tag_name, draft: false, prerelease: false, ...overrides });
   const pages = [

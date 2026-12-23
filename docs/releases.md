@@ -74,9 +74,10 @@ published stable SemVer release and all four repository Actions variables are se
 Partner Center; they are package metadata, not secrets. If none are configured, releases continue to contain the existing ZIP assets only. A partial configuration stops packaging rather than
 silently producing incomplete packages.
 
-The package manifest uses `runFullTrust` and the Windows SDK's `MakeAppx.exe`; it includes the executable's existing icon as PNG package assets. Microsoft signs MSIX packages during Store submission,
-so these packages are intended for Partner Center and are not signed for direct sideloading. Prereleases and older maintenance releases do not emit MSIX packages. The release verifier includes any
-produced packages in the exact asset set and `SHA256SUMS.txt`.
+The package manifest uses `runFullTrust` and the Windows SDK's `MakeAppx.exe`; it includes package logo assets derived from the maintained 300-pixel source at
+`packaging/Assets/StoreIcon.png`. The packager downsamples that artwork to the manifest's 44, 50 and 150-pixel PNG assets with high-quality bicubic and smoothing settings. Microsoft signs MSIX
+packages during Store submission, so these packages are intended for Partner Center and are not signed for direct sideloading. Prereleases and older maintenance releases do not emit MSIX
+packages. The release verifier includes any produced packages in the exact asset set and `SHA256SUMS.txt`.
 
 The workflow reads all pages of GitHub releases and compares numeric SemVer components, ignoring drafts, prereleases and non-SemVer tags. It accepts a leading `v` and ignores build metadata when
 comparing existing releases; an equal version is not newer. The GitHub Latest badge is not used. Failed or malformed release lookups stop the release rather than guessing. The check is repeated before

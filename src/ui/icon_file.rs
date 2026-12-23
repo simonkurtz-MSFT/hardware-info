@@ -2,7 +2,7 @@
 
 use crate::icon;
 
-const SIZES: [u32; 5] = [16, 32, 48, 64, 256];
+const SIZES: [u32; 6] = [16, 32, 48, 64, 256, 512];
 
 fn u16_le(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend_from_slice(&value.to_le_bytes());
