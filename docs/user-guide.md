@@ -2,6 +2,10 @@
 
 ## Window
 
+Each version allows one dashboard per Windows session, including across administrator and standard-user launches. Different versions can run side by side.
+Starting a version already running does not open another window. If that version is hidden in the notification area and has the same privilege level, launching it restores the window.
+If Windows cannot establish the single-window reservation, the app reports an error instead of opening a duplicate.
+
 The window displays System, Network, Bluetooth, active Displays, optional Mainboard and BIOS, Power & Battery,
 Fans, Storage, Temperatures, CPU, GPU, NPU and Memory cards, and a This app card. Displays show their reported
 desktop resolution, refresh rate, orientation and connection type.
