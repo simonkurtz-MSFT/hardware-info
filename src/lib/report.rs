@@ -220,10 +220,8 @@ fn append_adapter_rows(rows: &mut Vec<Row>, inventory: &AdapterInventory, kinds:
             continue;
         }
         for (index, adapter) in adapters.iter().enumerate() {
-            rows.push(Row::found(
-                if index == 0 { label } else { "" },
-                adapter.name.as_str(),
-            ));
+            rows.push(Row::found("", format!("{label} {}", index + 1)));
+            rows.push(Row::found(label, adapter.name.as_str()));
             if let Some(description) = adapter
                 .description
                 .as_deref()
@@ -288,10 +286,8 @@ pub fn optical_drive_rows(info: &SystemInfo) -> Vec<Row> {
         InventoryAvailability::Available => {}
     }
     for (index, drive) in inventory.drives.iter().enumerate() {
-        rows.push(Row::found(
-            if index == 0 { "Optical drive" } else { "" },
-            drive.name.as_str(),
-        ));
+        rows.push(Row::found("", format!("Optical drive {}", index + 1)));
+        rows.push(Row::found("Optical drive", drive.name.as_str()));
         rows.push(Row::found("Type", drive.kind.name()));
         if let Some(description) = drive
             .description
@@ -341,9 +337,11 @@ pub fn detail_sections(
     let mut gpu = gpu_rows(info);
     let mut npu = npu_rows(info);
     if !info.gpus.is_empty() || !info.gpu_details.is_empty() {
+        gpu.push(Row::found("", "Unattributed readings"));
         gpu.extend(accelerator_monitor_rows(snapshot, Group::Gpu, celsius));
     }
     if !info.npus.is_empty() || !info.npu_details.is_empty() {
+        npu.push(Row::found("", "Unattributed readings"));
         npu.extend(accelerator_monitor_rows(snapshot, Group::Npu, celsius));
     }
     [
@@ -590,21 +588,15 @@ fn memory_use_text(usage: MemoryUse, numbers: &NumberFormat) -> String {
     )
 }
 
-/// How one kind of module reads, with its slot name when it stands alone and
-/// a count when several identical ones are listed together.
-fn module_text(module: &MemoryModule, count: u32, numbers: &NumberFormat) -> String {
+/// A module's reported size and description, with its firmware slot when known.
+fn module_text(module: &MemoryModule, numbers: &NumberFormat) -> String {
     let prefix = module
         .locator
         .as_deref()
-        .filter(|_| count == 1)
         .map(|locator| format!("{locator}: "))
         .unwrap_or_default();
     if !module.populated {
-        return if count == 1 {
-            format!("{prefix}empty")
-        } else {
-            format!("{} empty slots", numbers.integer(count))
-        };
+        return format!("{prefix}empty");
     }
     let size = module.size_mb.map_or_else(
         || "size not reported".to_string(),
@@ -623,37 +615,18 @@ fn module_text(module: &MemoryModule, count: u32, numbers: &NumberFormat) -> Str
     } else {
         format!("{size}, {make}")
     };
-    if count == 1 {
-        format!("{prefix}{description}")
-    } else {
-        format!("{} \u{d7} {description}", numbers.integer(count))
-    }
+    format!("{prefix}{description}")
 }
 
-/// Lists modules that differ individually, by slot name, and merges
-/// identical ones, such as the eight memory devices of a soldered design.
+/// Lists every module with an ordinal group, retaining a firmware slot name
+/// only when one was reported.
 fn module_rows(modules: &[MemoryModule], numbers: &NumberFormat) -> Vec<Row> {
-    let mut groups: Vec<(&MemoryModule, u32)> = Vec::new();
-    for module in modules {
-        let same = |other: &MemoryModule| {
-            other.populated == module.populated
-                && other.size_mb == module.size_mb
-                && other.manufacturer == module.manufacturer
-                && other.part_number == module.part_number
-        };
-        match groups.iter_mut().find(|(first, _)| same(first)) {
-            Some((_, count)) => *count += 1,
-            None => groups.push((module, 1)),
-        }
+    let mut rows = Vec::new();
+    for (index, module) in modules.iter().enumerate() {
+        rows.push(Row::found("", format!("Memory module {}", index + 1)));
+        rows.push(Row::found("Module", module_text(module, numbers)));
     }
-    groups
-        .into_iter()
-        .enumerate()
-        .map(|(index, (module, count))| {
-            let label = if index == 0 { "Modules" } else { "" };
-            Row::found(label, module_text(module, count, numbers))
-        })
-        .collect()
+    rows
 }
 
 /// The memory details: what is installed, from the firmware, and what is in
@@ -696,6 +669,7 @@ pub fn mainboard_rows(info: &SystemInfo) -> Vec<Row> {
 
 fn accelerator_rows(
     label: &'static str,
+    device_kind: &'static str,
     names: &[String],
     details: &[crate::model::AcceleratorInfo],
 ) -> Vec<Row> {
@@ -712,23 +686,24 @@ fn accelerator_rows(
         let Some(name) = name else {
             continue;
         };
-        rows.push(Row::found(if i == 0 { label } else { "" }, name));
+        rows.push(Row::found("", format!("{device_kind} {}", i + 1)));
+        rows.push(Row::found(label, name));
         if let Some(detail) = details.get(i) {
             if let Some(description) = &detail.description
                 && !description.eq_ignore_ascii_case(name)
             {
-                rows.push(Row::found("", format!("Description: {description}")));
+                rows.push(Row::found("Description", description));
             }
             if let Some(manufacturer) = &detail.manufacturer {
-                rows.push(Row::found("", format!("Manufacturer: {manufacturer}")));
+                rows.push(Row::found("Manufacturer", manufacturer));
             }
             if let Some(provider) = &detail.driver_provider {
-                rows.push(Row::found("", format!("Driver provider: {provider}")));
+                rows.push(Row::found("Driver provider", provider));
             }
             if let Some(driver) = &detail.driver_version {
-                rows.push(Row::found("", format!("Driver version: {driver}")));
+                rows.push(Row::found("Driver version", driver));
             } else {
-                rows.push(Row::missing("", "Driver version: unavailable"));
+                rows.push(Row::missing("Driver version", "unavailable"));
             }
         }
     }
@@ -737,15 +712,16 @@ fn accelerator_rows(
 
 /// Graphics-adapter details.
 pub fn gpu_rows(info: &SystemInfo) -> Vec<Row> {
-    accelerator_rows("Adapter", &info.gpus, &info.gpu_details)
+    accelerator_rows("Adapter", "GPU", &info.gpus, &info.gpu_details)
 }
 
 /// Compute-accelerator details for devices Windows lists as NPUs. Without
 /// confirmed NPU identification or a vendor-neutral reading, capabilities and
 /// live metrics are left out rather than inferred.
 pub fn npu_rows(info: &SystemInfo) -> Vec<Row> {
-    let mut rows = accelerator_rows("Accelerator", &info.npus, &info.npu_details);
+    let mut rows = accelerator_rows("Accelerator", "NPU", &info.npus, &info.npu_details);
     if !info.npus.is_empty() || !info.npu_details.is_empty() {
+        rows.push(Row::found("", "All listed accelerators"));
         rows.push(Row::found("Type", "Compute accelerator; NPU not confirmed"));
     }
     rows
@@ -810,7 +786,8 @@ pub fn battery_report(snapshot: &Snapshot, numbers: &NumberFormat) -> BatteryRep
     let batteries = snapshot
         .batteries
         .iter()
-        .map(|battery| {
+        .enumerate()
+        .map(|(index, battery)| {
             let fields = [
                 BatteryFieldRow {
                     field: BatteryField::Charge,
@@ -902,7 +879,7 @@ pub fn battery_report(snapshot: &Snapshot, numbers: &NumberFormat) -> BatteryRep
                 },
             ];
             BatteryGroup {
-                heading: Row::found("Battery", &battery.label),
+                heading: Row::found("Battery", battery_heading(index, &battery.label)),
                 fields,
             }
         })
@@ -910,6 +887,15 @@ pub fn battery_report(snapshot: &Snapshot, numbers: &NumberFormat) -> BatteryRep
     BatteryReport {
         leading_rows,
         batteries,
+    }
+}
+
+fn battery_heading(index: usize, label: &str) -> String {
+    let ordinal = format!("Battery {}", index + 1);
+    if label.trim().eq_ignore_ascii_case(&ordinal) {
+        ordinal
+    } else {
+        format!("{ordinal}: {label}")
     }
 }
 

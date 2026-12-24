@@ -94,12 +94,15 @@ try {
     }
 
     Add-Type -AssemblyName System.Drawing
-    $icon = [System.Drawing.Icon]::ExtractAssociatedIcon([System.IO.Path]::GetFullPath($Executable))
-    if (-not $icon) {
-        throw 'The packaged executable does not contain an extractable application icon.'
+    $storeIconPath = Join-Path $PSScriptRoot '..\..\packaging\Assets\StoreIcon.png'
+    if (-not (Test-Path -LiteralPath $storeIconPath -PathType Leaf)) {
+        throw "Microsoft Store icon source does not exist: $storeIconPath"
     }
-    $source = $icon.ToBitmap()
+    $source = [System.Drawing.Bitmap]::FromFile([System.IO.Path]::GetFullPath($storeIconPath))
     try {
+        if ($source.Width -ne 300 -or $source.Height -ne 300) {
+            throw 'Microsoft Store icon source must be exactly 300 by 300 pixels.'
+        }
         foreach ($size in @(44, 50, 150)) {
             $bitmap = [System.Drawing.Bitmap]::new(
                 $size,
@@ -125,7 +128,6 @@ try {
         }
     } finally {
         $source.Dispose()
-        $icon.Dispose()
     }
 
     $parent = Split-Path -Parent $OutputPath

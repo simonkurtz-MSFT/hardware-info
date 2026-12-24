@@ -6,9 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Separate numbered GPU and NPU inventories and their properties, and distinguish independent DXCore
+  adapter groups from SetupAPI devices and unattributed firmware readings.
+- Number and visually separate network adapters, Bluetooth radios, optical drives, memory modules,
+  batteries and storage devices so each device's properties remain distinguishable.
+
 ### Fixed
 
 - Prevent duplicate dashboard launches of the same version within a Windows session while allowing different versions to run side by side.
+- Use a maintained 300-pixel Microsoft Store icon source and high-quality package asset downsampling so Store and MSIX logos stay crisp.
 
 ## [1.3.0] - 2026-12-23
 

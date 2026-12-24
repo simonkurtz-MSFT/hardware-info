@@ -114,8 +114,9 @@ use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, proces
 use crate::view::{
     Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, HintTarget, Hints, KeyboardReorder,
     MARGIN, ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin,
-    format_temperature, heat, hint_area, labeled_row, reading_visible, row_column_edges,
-    row_top_gap, scroll_limit, section_clipboard_text, shared_label_width, visible_rows,
+    device_heading, format_temperature, heat, hint_area, labeled_row, reading_visible,
+    row_column_edges, row_top_gap, scroll_limit, section_clipboard_text, shared_label_width,
+    visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -4992,7 +4993,7 @@ impl Dashboard<'_> {
             .clone()
             .enumerate()
             .map(|(index, row)| {
-                let row_font = if card == Card::Displays && row.label.is_empty() && !row.missing {
+                let row_font = if device_heading(card, row) {
                     self.resources.display_heading
                 } else {
                     font
@@ -5025,7 +5026,7 @@ impl Dashboard<'_> {
                 ..label
             };
             top += height;
-            if card == Card::Displays && row.label.is_empty() && !row.missing {
+            if device_heading(card, row) {
                 p.text(
                     self.resources.display_heading,
                     self.palette.text,

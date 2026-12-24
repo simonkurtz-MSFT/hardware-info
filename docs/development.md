@@ -237,9 +237,9 @@ and integration tests, including Windows and x64 conditional code. ARM64 cross-l
 There are currently no examples or benches. Neither supported CI target checks non-Windows alternatives, the unsupported-architecture fallback, or ARM64-only host build-script branches. Conditional
 code is checked only when selected, and linting cannot establish runtime behavior; native ARM64 tests and validation of physical devices remain separate release checks.
 
-Both executable icons are generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The release packaging script renames
-Cargo's `hardware-info.exe` to `Hardware Info.exe` and `hardware-info-cli.exe` to `Hardware Info CLI.exe`; this does not change the Cargo targets. The icon encoding has fixed
-inputs and therefore no invalid-input test category. The private
+Both executable icons are generated at build time from `src/ui/icon.rs` by `src/ui/icon_file.rs`, using the same artwork as the running window. The executable includes 16, 32, 48, 64, 256
+and 512-pixel representations. The release packaging script renames Cargo's `hardware-info.exe` to `Hardware Info.exe` and `hardware-info-cli.exe` to `Hardware Info CLI.exe`; this does not
+change the Cargo targets. The icon encoding has fixed inputs and therefore no invalid-input test category. The private
 best-practices `docs/guides/iconography.md` at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc` informed this reuse of the existing maintained artwork; no reference asset was copied.
 
 Coverage prerequisites on Windows x64 are Rust 1.91.0 from `rust-toolchain.toml`, the separately pinned `nightly-2026-12-20` compiler with `llvm-tools-preview`, and `cargo-llvm-cov` 0.9.4. Install the
