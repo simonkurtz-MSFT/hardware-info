@@ -82,7 +82,8 @@ These permissions apply only to the window. They authorize a notification, not a
 - **Request:** After any UAC relaunch decision, the instance that shows the window may make at most one anonymous HTTPS `GET` per startup, to exactly
   `https://api.github.com/repos/simonkurtz-MSFT/hardware-info/releases`. Use certificate validation, bounded time and response size, and a fixed, version-free User-Agent. No body, query parameters,
   cookies, credentials, redirects, pagination, retries or polling. Never send the installed version, settings, identifiers or sensor data. Do not block startup or sampling.
-- **Result:** Compare published, non-draft tags locally with `CARGO_PKG_VERSION` using SemVer precedence, allowing a leading `v`. Release selects stable tags; Pre-release selects prerelease tags.
+- **Result:** Compare published, non-draft tags locally with `CARGO_PKG_VERSION` using SemVer precedence, allowing a leading `v`. Release selects stable tags; Pre-release selects stable and
+  prerelease tags.
   Ignore malformed tags and tags whose prerelease metadata disagrees with SemVer. Show a linked version only if strictly newer. A failed check is not evidence that the app is up to date. Never fetch
   assets, download or install an update, or open a browser automatically.
 - **Links:** Only a deliberate click or keyboard activation may open the default browser, independently of the opt-in. About may link to `https://github.com/simonkurtz-MSFT/hardware-info` and its

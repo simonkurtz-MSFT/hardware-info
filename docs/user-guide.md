@@ -110,8 +110,9 @@ Hover or keyboard-focus the blue information buttons for an explanation of a rea
 opens the Settings menu.
 
 **Settings > Release checks** offers Off, Release and Pre-release. Off is the default and disables
-startup and manual checks. Selecting Release or Pre-release enables checks for that channel on the
-next startup and makes the manual About check available. The startup check begins when the window is
+startup and manual checks. Release selects stable releases; Pre-release selects the newest stable or
+prerelease version by SemVer precedence. Selecting either enables checks on the next startup and
+makes the manual About check available. The startup check begins when the window is
 shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
 About and in the footer. Release status and the GitHub request-metadata notice appear in About's

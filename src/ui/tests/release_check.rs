@@ -75,14 +75,35 @@ fn release_parser_includes_prereleases_only_when_opted_in() {
 }
 
 #[test]
-fn prerelease_mode_does_not_select_a_newer_stable_release() {
+fn prerelease_mode_selects_the_newest_stable_or_prerelease_by_precedence() {
     let body = r#"[
-        {"tag_name":"v3.0.0","draft":false,"prerelease":false,"published_at":"2026-06-01"},
-        {"tag_name":"v1.1.0-beta.1","draft":false,"prerelease":true,"published_at":"2026-05-01"}
+        {"tag_name":"v1.3.1","draft":false,"prerelease":false,"published_at":"2026-06-01"},
+        {"tag_name":"v1.3.1-rc.1","draft":false,"prerelease":true,"published_at":"2026-07-01"}
     ]"#;
     assert_eq!(
-        newest_release(body, "1.0.0", ReleaseCheckMode::PreRelease),
-        Some(("v1.1.0-beta.1".to_string(), Some("2026-05-01".to_string())))
+        newest_release(body, "1.3.0", ReleaseCheckMode::PreRelease),
+        Some(("v1.3.1".to_string(), Some("2026-06-01".to_string())))
+    );
+    assert_eq!(
+        newest_release(body, "1.3.1-rc.1", ReleaseCheckMode::PreRelease),
+        Some(("v1.3.1".to_string(), Some("2026-06-01".to_string())))
+    );
+    assert_eq!(
+        newest_release(body, "1.3.1", ReleaseCheckMode::PreRelease),
+        None
+    );
+
+    let newer_prerelease = r#"[
+        {"tag_name":"v1.4.0-beta.1","draft":false,"prerelease":true},
+        {"tag_name":"v1.3.1","draft":false,"prerelease":false}
+    ]"#;
+    assert_eq!(
+        newest_release(newer_prerelease, "1.3.0", ReleaseCheckMode::PreRelease),
+        Some(("v1.4.0-beta.1".to_string(), None))
+    );
+    assert_eq!(
+        newest_release(newer_prerelease, "1.3.0", ReleaseCheckMode::Release),
+        Some(("v1.3.1".to_string(), None))
     );
 }
 
@@ -90,6 +111,7 @@ fn prerelease_mode_does_not_select_a_newer_stable_release() {
 #[test]
 fn release_parser_ignores_tags_whose_prerelease_flag_disagrees_with_semver() {
     let body = r#"[
+        {"tag_name":"v4.0.0","draft":true,"prerelease":false,"published_at":"2026-07-01"},
         {"tag_name":"v3.0.0-beta.1","draft":false,"prerelease":false,"published_at":"2026-06-01"},
         {"tag_name":"v2.0.0","draft":false,"prerelease":true,"published_at":"2026-05-01"}
     ]"#;
