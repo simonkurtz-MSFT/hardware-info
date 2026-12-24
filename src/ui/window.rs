@@ -12,7 +12,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, Thread};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Devices::Display::{
     DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME,
@@ -24,7 +24,7 @@ use windows_sys::Win32::Devices::Display::{
 use windows_sys::Win32::Foundation::{
     COLORREF, CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER,
     ERROR_INVALID_DATA, GetLastError, GlobalFree, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
-    RECT, WPARAM,
+    RECT, SYSTEMTIME, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -46,6 +46,7 @@ use windows_sys::Win32::System::DataExchange::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
     CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
 };
@@ -996,22 +997,14 @@ fn attach_dashboard_worker(
     Ok(())
 }
 
-fn checked_date() -> Option<String> {
-    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let days = seconds / 86_400;
-    let z = days as i64 + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let mut year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    Some(format!("{year:04}-{month:02}-{day:02}"))
+fn checked_time() -> String {
+    let mut local_time = SYSTEMTIME::default();
+    // SAFETY: local_time is a writable SYSTEMTIME that remains valid for the call.
+    unsafe { GetLocalTime(&mut local_time) };
+    menu::format_checked_time(
+        [local_time.wYear, local_time.wMonth, local_time.wDay],
+        [local_time.wHour, local_time.wMinute, local_time.wSecond],
+    )
 }
 
 fn start_release_check(hwnd: HWND, app: &mut App) {
@@ -1024,7 +1017,7 @@ fn start_release_check(hwnd: HWND, app: &mut App) {
     *app.release_status
         .lock()
         .unwrap_or_else(PoisonError::into_inner) = release_check::ReleaseStatus::Checking;
-    app.release_last_checked = checked_date();
+    app.release_last_checked = Some(checked_time());
     let status: Arc<Mutex<release_check::ReleaseStatus>> = Arc::clone(&app.release_status);
     let mode = app.settings.release_check;
     let owner = hwnd as usize;

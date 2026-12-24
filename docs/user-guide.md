@@ -116,7 +116,8 @@ makes the manual About check available. The startup check begins when the window
 shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
 About and in the footer. Release status and the GitHub request-metadata notice appear in About's
-Releases section. Select either version link to open that release on GitHub; the browser makes its
+Releases section. When shown, Last checked is the local date and time (including seconds) when the
+check started; it is kept only for the current session. Select either version link to open that release on GitHub; the browser makes its
 own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
 or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
 opt-ins are carried forward as the corresponding channel.

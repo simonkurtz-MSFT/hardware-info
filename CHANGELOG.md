@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Show the local time including seconds alongside the date of the last release check.
+
 ### Fixed
 
 - Include stable releases in Pre-release checks and report the newest eligible version by SemVer precedence.

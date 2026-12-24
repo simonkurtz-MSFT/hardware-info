@@ -202,6 +202,13 @@ pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
     entries
 }
 
+/// Formats local calendar components for the session-only release-check status.
+pub fn format_checked_time(date: [u16; 3], time: [u16; 3]) -> String {
+    let [year, month, day] = date;
+    let [hour, minute, second] = time;
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")
+}
+
 pub fn about_entries_with_status(
     status: &crate::release_check::ReleaseStatus,
     last_checked: Option<&str>,
