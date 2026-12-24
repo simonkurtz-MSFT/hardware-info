@@ -138,6 +138,7 @@ fn release_checks_do_not_start_when_the_selected_mode_is_off() {
     start_release_check(window.0, app);
 
     assert!(!app.release_check_pending);
+    assert_eq!(app.release_last_checked, None);
     assert_eq!(
         *app.release_status.lock().unwrap(),
         release_check::ReleaseStatus::NeverChecked

@@ -526,6 +526,20 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
 
 // Positive tests
 #[test]
+fn last_checked_displays_local_date_and_time_with_seconds() {
+    let checked = format_checked_time([2026, 1, 2], [3, 4, 5]);
+    let entries = about_entries_with_status(
+        &crate::release_check::ReleaseStatus::UpToDate,
+        Some(&checked),
+        ReleaseCheckMode::Release,
+    );
+    assert!(entries.iter().any(|entry| matches!(
+        entry,
+        Entry::TextOwned(text) if text == "Last checked: 2026-01-02 03:04:05"
+    )));
+}
+
+#[test]
 fn newer_release_is_a_selectable_link_in_the_releases_section() {
     let status = crate::release_check::ReleaseStatus::Newer {
         tag: "v2.0.0".to_string(),
@@ -637,12 +651,17 @@ fn release_checks_off_hides_the_manual_check_and_results() {
         tag: "v2.0.0".to_string(),
         published_at: None,
     };
-    let entries = about_entries_with_status(&status, None, ReleaseCheckMode::Off);
+    let entries =
+        about_entries_with_status(&status, Some("2026-01-02 03:04:05"), ReleaseCheckMode::Off);
     assert!(entries.iter().all(|entry| {
         entry.id() != Some(ID_CHECK_RELEASE) && entry.id() != Some(ID_OPEN_RELEASE)
     }));
     assert!(entries.iter().any(|entry| matches!(
         entry,
         Entry::Text("Select Release or Pre-release in Settings to check.")
+    )));
+    assert!(entries.iter().all(|entry| !matches!(
+        entry,
+        Entry::TextOwned(text) if text.starts_with("Last checked:")
     )));
 }

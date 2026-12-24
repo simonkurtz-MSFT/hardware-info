@@ -110,12 +110,14 @@ Hover or keyboard-focus the blue information buttons for an explanation of a rea
 opens the Settings menu.
 
 **Settings > Release checks** offers Off, Release and Pre-release. Off is the default and disables
-startup and manual checks. Selecting Release or Pre-release enables checks for that channel on the
-next startup and makes the manual About check available. The startup check begins when the window is
+startup and manual checks. Release selects stable releases; Pre-release selects the newest stable or
+prerelease version by SemVer precedence. Selecting either enables checks on the next startup and
+makes the manual About check available. The startup check begins when the window is
 shown, including after a startup privilege handoff. About stays open while checking. When a
 newer matching release is found, its green version link appears below the installed version in
 About and in the footer. Release status and the GitHub request-metadata notice appear in About's
-Releases section. Select either version link to open that release on GitHub; the browser makes its
+Releases section. When shown, Last checked is the local date and time (including seconds) when the
+check started; it is kept only for the current session. Select either version link to open that release on GitHub; the browser makes its
 own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
 or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
 opt-ins are carried forward as the corresponding channel.

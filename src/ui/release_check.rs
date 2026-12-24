@@ -186,7 +186,7 @@ fn newest_release(
         if json_bool(object, "prerelease") != Some(is_prerelease) {
             continue;
         }
-        if is_prerelease != (mode == ReleaseCheckMode::PreRelease) {
+        if is_prerelease && mode == ReleaseCheckMode::Release {
             continue;
         }
         if semver_cmp(&version, &installed).is_gt()

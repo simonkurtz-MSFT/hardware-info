@@ -67,6 +67,11 @@ Windows and MSVC targets. No reference assets were copied.
 The contribution guidance in `CONTRIBUTING.md` adapts the collection's `CONTRIBUTING.md` and `.github/instructions/documentation.instructions.md` at the same commit to this project's
 issue-first workflow and Windows validation. No reference assets were copied.
 
+Release-channel selection follows CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and
+`docs/guides/validation-and-releases.md` at the same commit. `src/ui/release_check.rs` and its
+`src/ui/tests/release_check.rs` fixtures use local SemVer comparisons and synthetic responses; no
+reference assets were copied and the tests make no network requests.
+
 ## Directory ownership
 
 | Path | Owns |
