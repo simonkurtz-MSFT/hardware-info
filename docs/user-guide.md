@@ -35,13 +35,19 @@ Otherwise those cards appear only when readings arrive. Additional readings can 
 The scrollbar stays between the full-width menu bar and footer. Its gutter remains reserved when
 everything fits, so cards do not shift sideways when new readings require scrolling.
 
-The GPU and NPU cards show supported live DXCore adapter metrics when Windows and the driver expose them. Unsupported properties are hidden unless unavailable values are enabled.
-The DXCore adapter index is not matched to a SetupAPI device name. The terminal tool does not collect these live GPU/NPU metrics.
+The GPU and NPU cards number each SetupAPI device and group its properties under its heading.
+Supported live DXCore metrics appear in separately numbered groups when Windows and the driver expose them.
+These independent enumeration orders do not match devices across the two sources; identical numbers do not imply a match.
+Firmware zones are not attributed to individual devices. Unsupported properties are hidden unless unavailable values are enabled.
+The terminal tool does not collect DXCore metrics.
 
 The Network and Bluetooth cards and terminal report list present Ethernet, Wi-Fi and Bluetooth radio hardware
 by adapter name, manufacturer and bus type when Windows provides them. This is hardware inventory only;
 using dock Ethernet does not hide a present Wi-Fi adapter, even when it is idle. Connection status, network
 names and addresses, and paired or nearby Bluetooth devices are not collected.
+Each adapter, optical drive, memory module and battery is individually numbered and grouped; memory slots
+are shown separately even when their reported properties are identical. These ordinals are local to the
+current inventory and are not persistent identifiers.
 
 The Optical Drives card and terminal report list present CD-ROM setup-class devices by Windows device name,
 manufacturer and bus type when those properties are available. CD, DVD or Blu-ray labels are inferred only

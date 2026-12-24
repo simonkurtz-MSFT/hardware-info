@@ -92,8 +92,12 @@ pub(crate) fn append_adapter_rows(
         .filter(|adapter| adapter.hardware_type == hardware_type)
     {
         rows.push(Row::found(
-            "DXCore",
-            format!("{} adapter {}", hardware_type.name(), adapter.index + 1),
+            "",
+            format!(
+                "DXCore {} {} (separate inventory)",
+                hardware_type.name(),
+                adapter.index + 1
+            ),
         ));
         if let Some(description) = &adapter.driver_description {
             rows.push(Row::found("Driver description", description));
@@ -289,11 +293,11 @@ mod tests {
         );
         assert!(
             rows.iter()
-                .any(|row| row.value == "GPU adapter 1" && row.label == "DXCore")
+                .any(|row| row.value == "DXCore GPU 1 (separate inventory)" && row.label.is_empty())
         );
         assert!(
             rows.iter()
-                .any(|row| row.value == "GPU adapter 2" && row.label == "DXCore")
+                .any(|row| row.value == "DXCore GPU 2 (separate inventory)" && row.label.is_empty())
         );
         assert!(rows.iter().any(|row| row.value == "Second graphics driver"));
         assert!(rows.iter().any(|row| row.value == "55.0 C"));
