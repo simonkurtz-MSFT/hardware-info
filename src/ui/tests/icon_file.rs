@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn explorer_images_contain_the_same_pixels_as_the_running_icon() {
     let bytes = encode();
-    assert_eq!(&bytes[..6], &[0, 0, 1, 0, 5, 0]);
+    assert_eq!(&bytes[..6], &[0, 0, 1, 0, 6, 0]);
     for (index, size) in SIZES.into_iter().enumerate() {
         let entry = 6 + index * 16;
         assert_eq!(bytes[entry], size as u8);
