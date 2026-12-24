@@ -2,6 +2,134 @@ use super::*;
 
 // Positive tests
 #[test]
+fn version_reservations_exclude_duplicates_but_not_other_versions() {
+    let name = format!("HardwareInfo-test-{}-stable", std::process::id());
+    let other = format!("HardwareInfo-test-{}-prerelease", std::process::id());
+    let ReservationResult::Acquired(first) = reserve_version(&name, false).unwrap() else {
+        panic!("first launch must reserve the version");
+    };
+    assert!(matches!(
+        reserve_version(&name, false),
+        Ok(ReservationResult::AlreadyRunning)
+    ));
+    let ReservationResult::Acquired(second) = reserve_version(&other, false).unwrap() else {
+        panic!("a different version must be allowed");
+    };
+    drop((first, second));
+    assert!(matches!(
+        reserve_version(&name, false),
+        Ok(ReservationResult::Acquired(_))
+    ));
+}
+
+#[test]
+fn handoff_keeps_the_reservation_until_the_replacement_exits() {
+    let name = format!("HardwareInfo-test-{}-handoff", std::process::id());
+    let ReservationResult::Acquired(parent) = reserve_version(&name, false).unwrap() else {
+        panic!("parent must reserve the version");
+    };
+    let ReservationResult::Acquired(child) = reserve_version(&name, true).unwrap() else {
+        panic!("replacement must retain the reservation");
+    };
+    drop(parent);
+    assert!(matches!(
+        reserve_version(&name, false),
+        Ok(ReservationResult::AlreadyRunning)
+    ));
+    drop(child);
+    assert!(matches!(
+        reserve_version(&name, false),
+        Ok(ReservationResult::Acquired(_))
+    ));
+}
+
+#[test]
+fn reservation_blocks_a_second_process_and_allows_its_handoff_handle() {
+    let name = format!("HardwareInfo-test-{}-process", std::process::id());
+    let ReservationResult::Acquired(parent) = reserve_version(&name, false).unwrap() else {
+        panic!("parent must reserve the version");
+    };
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "window::tests::reservation_child_fixture",
+            "--ignored",
+        ])
+        .env("HARDWARE_INFO_TEST_RESERVATION", &name)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "child reservation fixture failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "child reservation fixture did not run"
+    );
+    drop(parent);
+}
+
+#[test]
+#[ignore = "launched by the reservation process test"]
+fn reservation_child_fixture() {
+    let name = std::env::var("HARDWARE_INFO_TEST_RESERVATION").unwrap();
+    assert!(matches!(
+        reserve_version(&name, false),
+        Ok(ReservationResult::AlreadyRunning)
+    ));
+    assert!(matches!(
+        reserve_version(&name, true),
+        Ok(ReservationResult::Acquired(_))
+    ));
+}
+
+#[test]
+fn tray_recovery_identifies_the_exact_version() {
+    let window = HiddenWindow::new(dashboard());
+    let stable = wide(&version_name("1.3.0"));
+    assert_ne!(
+        // SAFETY: the live fixture owns the window; the marker is opaque and
+        // the terminated property name remains live through the call.
+        unsafe {
+            SetPropW(
+                window.0,
+                stable.as_ptr(),
+                std::ptr::without_provenance_mut(1),
+            )
+        },
+        0
+    );
+    assert!(window_has_version(window.0, "1.3.0"));
+    assert!(!window_has_version(window.0, "1.3.0-beta.1"));
+    // SAFETY: remove the fixture's property before destroying its window.
+    unsafe { RemovePropW(window.0, stable.as_ptr()) };
+}
+
+#[test]
+fn handoff_hides_the_original_and_reveals_it_after_a_clean_failure() {
+    let window = HiddenWindow::new(dashboard());
+    // SAFETY: this test owns the live fixture window.
+    unsafe { ShowWindow(window.0, SW_SHOW) };
+    assert_eq!(window.send(WM_HIDE_FOR_HANDOFF, 0, 0), 0);
+    app_from_window(window.0).unwrap().handoff_pending = true;
+    assert_eq!(window.send(WM_HIDE_FOR_HANDOFF, 0, 0), 1);
+    // SAFETY: read-only visibility query on the live fixture.
+    assert_eq!(unsafe { IsWindowVisible(window.0) }, 0);
+    let revealed = Cell::new(false);
+    let (status, details) = handoff::encode_result(Err(HandoffError::Cancelled.into()));
+    finish_handoff(
+        window.0,
+        status,
+        details,
+        &|_| revealed.set(true),
+        &|_, _, _, _, _| {},
+        &|_, _| Ok(()),
+    );
+    assert!(revealed.get());
+}
+
+#[test]
 fn release_checks_do_not_start_when_the_selected_mode_is_off() {
     let window = HiddenWindow::new(dashboard());
     let app = app_from_window(window.0).unwrap();
@@ -33,6 +161,72 @@ fn showing_dashboard_starts_the_opted_in_release_check() {
 }
 
 // Negative tests
+#[test]
+fn handoff_cannot_start_without_an_existing_reservation() {
+    let name = format!("HardwareInfo-test-{}-missing", std::process::id());
+    assert!(reserve_version(&name, true).is_err());
+}
+
+#[test]
+fn reservation_rejects_an_existing_object_of_the_wrong_type() {
+    let name = format!("HardwareInfo-test-{}-collision", std::process::id());
+    let full_name = wide(&format!("Local\\{name}"));
+    // SAFETY: the terminated name is valid and the returned event is closed.
+    let event = unsafe {
+        windows_sys::Win32::System::Threading::CreateEventW(null(), 0, 0, full_name.as_ptr())
+    };
+    assert!(!event.is_null());
+    assert!(reserve_version(&name, false).is_err());
+    // SAFETY: the successful call above returned this owned event handle.
+    unsafe { CloseHandle(event) };
+}
+
+#[test]
+fn reservation_does_not_grant_mutex_mutation_access() {
+    let name = format!("HardwareInfo-test-{}-access", std::process::id());
+    let ReservationResult::Acquired(_reservation) = reserve_version(&name, false).unwrap() else {
+        panic!("first launch must reserve the version");
+    };
+    let full_name = wide(&format!("Local\\{name}"));
+    // SAFETY: the name is terminated; a successful handle is closed below.
+    let handle = unsafe {
+        OpenMutexW(
+            windows_sys::Win32::System::Threading::MUTEX_MODIFY_STATE,
+            0,
+            full_name.as_ptr(),
+        )
+    };
+    if !handle.is_null() {
+        // SAFETY: this closes the unexpected handle before failing the test.
+        unsafe { CloseHandle(handle) };
+        panic!("reservation unexpectedly granted mutation access");
+    }
+}
+
+#[test]
+fn handoff_does_not_reveal_the_original_if_child_cleanup_failed() {
+    let window = HiddenWindow::new(dashboard());
+    let app = app_from_window(window.0).unwrap();
+    app.handoff_pending = true;
+    app.handoff_hidden = true;
+    let revealed = Cell::new(false);
+    let failure = HandoffFailure {
+        cause: HandoffError::CommitTimedOut,
+        rollback_error: None,
+        cleanup_error: Some(handoff::CleanupError::TimedOut),
+    };
+    let (status, details) = handoff::encode_result(Err(failure));
+    finish_handoff(
+        window.0,
+        status,
+        details,
+        &|_| revealed.set(true),
+        &|_, _, _, actual, _| assert_eq!(actual, failure),
+        &|_, _| Ok(()),
+    );
+    assert!(!revealed.get());
+}
+
 #[test]
 fn showing_dashboard_does_not_check_releases_when_checks_are_off() {
     let window = HiddenWindow::new(dashboard());
@@ -145,6 +339,7 @@ fn dashboard() -> App {
         handoff_child: false,
         startup_action: StartupAction::Show,
         handoff_pending: false,
+        handoff_hidden: false,
         handoff_target: None,
         handoff_cancelled: Arc::new(AtomicBool::new(false)),
         handoff_committed: Arc::new(AtomicBool::new(false)),

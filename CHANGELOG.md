@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent duplicate dashboard launches of the same version within a Windows session while allowing different versions to run side by side.
+
 ## [1.3.0] - 2026-12-23
 
 ### Added

@@ -95,6 +95,13 @@ Window creation, privilege-handoff discovery and tray recovery use the same exac
 The native handoff fixture creates a hidden window with that title and checks discovery without
 launching UAC or reading hardware. For a manual check, switch between Standard user and Administrator,
 accepting the UAC prompt; also confirm a tray-hidden window can be restored by starting the app again.
+The dashboard holds a session-local named version reservation across the hidden privilege replacement.
+Native fixtures cover duplicate and distinct versions, a second process, reservation lifetime, tray-version matching and failed handoff recovery.
+Live cross-integrity and UAC behavior requires an interactive Windows session; verify both privilege directions, cancellation, concurrent launches and tray recovery manually.
+Versions built before this reservation existed cannot participate in its coordination.
+
+This adapts CODE-001 and QA-001 from `docs/guides/style-and-coding.md` and `docs/guides/validation-and-releases.md` in the private best-practices collection at commit
+`dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`: the local adaptation uses existing Win32 APIs and native isolated fixtures; no reference assets were copied.
 
 Section copy and information actions use the installed Windows 11 Segoe Fluent Icons font
 (`Copy` U+E8C8 and `Info` U+E946), scaled for the current DPI and colored for the active theme.
