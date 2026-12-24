@@ -3541,6 +3541,19 @@ unsafe extern "system" fn window_proc(
         return 0;
     }
 
+    if message == WM_COMMAND && wparam == menu::ID_LICENSE as usize && lparam == 0 {
+        if let Err(code) = crate::github_links::open_license(hwnd) {
+            let title = wide("Hardware Info");
+            let text = wide(&format!(
+                "Could not open the MIT License (Windows Shell error {code}).\n\
+                 The license.txt file should be beside the application."
+            ));
+            // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
+            unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };
+        }
+        return 0;
+    }
+
     if message == WM_SETTINGS_ERROR {
         show_settings_error(hwnd, wparam as u32);
         return 0;

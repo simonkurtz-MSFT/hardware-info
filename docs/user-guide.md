@@ -119,6 +119,8 @@ Releases section. Select either version link to open that release on GitHub; the
 own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
 or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
 opt-ins are carried forward as the corresponding channel.
+About's MIT License command opens the plain-text `license.txt` beside the executable; development
+builds use the repository's `LICENSE` file.
 
 The window asks Windows for Administrator access by default. Settings > Run as can switch immediately between Administrator and Standard user. If elevation is declined or the replacement fails, the
 current window remains open. A fan sensor that is available only through Surface Serial Hub may require elevation.

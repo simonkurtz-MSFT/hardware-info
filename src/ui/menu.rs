@@ -24,6 +24,7 @@ pub const ID_CHECK_RELEASE: u32 = 2001;
 pub const ID_OPEN_RELEASE: u32 = 2002;
 pub const ID_SOURCE_CODE: u32 = 2003;
 pub const ID_PRIVACY_POLICY: u32 = 2004;
+pub const ID_LICENSE: u32 = 2005;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 pub const SOURCE_CODE_URL: &str = "https://github.com/simonkurtz-MSFT/hardware-info";
 pub const PRIVACY_POLICY_URL: &str = concat!(
@@ -168,9 +169,6 @@ pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
             id: ID_CHECK_RELEASE,
             label: "Check for a newer release",
         });
-        entries.push(Entry::Text(
-            "Startup checks use the selected release channel.",
-        ));
     } else {
         entries.push(Entry::Text(
             "Select Release or Pre-release in Settings to check.",
@@ -191,7 +189,10 @@ pub fn about_entries(release_check: ReleaseCheckMode) -> Vec<Entry> {
             label: env!("CARGO_PKG_REPOSITORY"),
         },
         Entry::Heading("License"),
-        Entry::Text(concat!(env!("CARGO_PKG_LICENSE"), " License")),
+        Entry::Command {
+            id: ID_LICENSE,
+            label: concat!(env!("CARGO_PKG_LICENSE"), " License"),
+        },
         Entry::Separator,
         Entry::Command {
             id: ID_PRIVACY_POLICY,
@@ -218,13 +219,10 @@ pub fn about_entries_with_status(
             vec![Entry::TextOwned("Release status: checking...".to_string())]
         }
         crate::release_check::ReleaseStatus::UpToDate => {
-            vec![Entry::TextOwned("Release status: up to date.".to_string())]
+            vec![Entry::TextOwned("Release status: up to date".to_string())]
         }
         crate::release_check::ReleaseStatus::Failed(error) => {
-            vec![
-                Entry::TextOwned(format!("Release status: {error}")),
-                Entry::Text("GitHub request metadata may be visible."),
-            ]
+            vec![Entry::TextOwned(format!("Release status: {error}"))]
         }
         crate::release_check::ReleaseStatus::Newer { tag, .. } => {
             vec![Entry::Link {
@@ -238,11 +236,9 @@ pub fn about_entries_with_status(
         status,
         crate::release_check::ReleaseStatus::Failed(_)
             | crate::release_check::ReleaseStatus::Newer { .. }
-    ) {
-        if let Some(checked) = last_checked {
-            status_entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
-        }
-        status_entries.push(Entry::Text("GitHub request metadata may be visible."));
+    ) && let Some(checked) = last_checked
+    {
+        status_entries.push(Entry::TextOwned(format!("Last checked: {checked}")));
     }
     let releases_end = entries
         .iter()

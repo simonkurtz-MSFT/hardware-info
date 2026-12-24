@@ -256,6 +256,7 @@ fn release_packaging_does_not_include_developer_tooling() {
             "Copy-Item (Join-Path $build 'hardware-info.exe') (Join-Path $stage 'Hardware Info.exe')",
             "Copy-Item (Join-Path $build 'hardware-info-cli.exe') (Join-Path $stage 'Hardware Info CLI.exe')",
             "Copy-Item LICENSE, README.md $stage",
+            "Copy-Item LICENSE (Join-Path $stage 'license.txt')",
             "node .github\\scripts\\privacy-text.cjs docs\\privacy.md (Join-Path $stage 'privacy.txt')",
         ]
     );
@@ -267,6 +268,9 @@ fn release_packaging_does_not_include_developer_tooling() {
         .collect();
     assert_eq!(
         copies,
-        ["Copy-Item -LiteralPath $Executable -Destination (Join-Path $stage 'Hardware Info.exe')"]
+        [
+            "Copy-Item -LiteralPath $Executable -Destination (Join-Path $stage 'Hardware Info.exe')",
+            "Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\\..\\LICENSE') -Destination (Join-Path $stage 'license.txt')",
+        ]
     );
 }

@@ -82,6 +82,35 @@ pub fn open_privacy_policy(owner: HWND) -> Result<(), isize> {
     if result > 32 { Ok(()) } else { Err(result) }
 }
 
+/// Opens the packaged plain-text license, or the checked-in license in a
+/// development build.
+pub fn open_license(owner: HWND) -> Result<(), isize> {
+    let executable = std::env::current_exe().ok();
+    let target = executable
+        .as_deref()
+        .map(license_target)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("LICENSE"));
+    let destination = target
+        .as_os_str()
+        .encode_wide()
+        .chain(once(0))
+        .collect::<Vec<_>>();
+    let verb = wide("open");
+    // SAFETY: the terminated path is either beside the executable or the
+    // repository's checked-in LICENSE, and all strings live through the call.
+    let result = unsafe {
+        ShellExecuteW(
+            owner,
+            verb.as_ptr(),
+            destination.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+    if result > 32 { Ok(()) } else { Err(result) }
+}
+
 /// Opens only a validated `/releases/tag/<SemVer>` page on this repository.
 pub fn open_release(owner: HWND, tag: &str) -> Result<(), isize> {
     if !valid_release_tag(tag) {
@@ -119,6 +148,14 @@ fn privacy_policy_target(executable: &Path) -> PrivacyPolicyTarget {
     local.map_or(PrivacyPolicyTarget::GitHub, PrivacyPolicyTarget::Local)
 }
 
+fn license_target(executable: &Path) -> PathBuf {
+    executable
+        .parent()
+        .map(|directory| directory.join("license.txt"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("LICENSE"))
+}
+
 fn valid_release_tag(tag: &str) -> bool {
     !tag.is_empty()
         && !tag.contains('/')
@@ -149,7 +186,7 @@ fn parse_tag_semver(tag: &str) -> Option<(u64, u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::PRIVACY_POLICY_URL;
-    use super::{PrivacyPolicyTarget, privacy_policy_target};
+    use super::{PrivacyPolicyTarget, license_target, privacy_policy_target};
     use std::{fs, path::PathBuf};
 
     // Positive tests
@@ -188,5 +225,36 @@ mod tests {
                 env!("CARGO_PKG_VERSION")
             )
         );
+    }
+
+    // Positive tests
+    #[test]
+    fn license_prefers_the_plain_text_copy_beside_the_executable() {
+        let root =
+            std::env::temp_dir().join(format!("hardware-info-license-{}", std::process::id()));
+        fs::create_dir(&root).expect("create isolated license fixture");
+        fs::write(root.join("license.txt"), "MIT License").expect("write license fixture");
+        let executable = root.join("Hardware Info.exe");
+
+        assert_eq!(license_target(&executable), root.join("license.txt"));
+        fs::remove_file(root.join("license.txt")).expect("remove license fixture");
+        fs::remove_dir(root).expect("remove fixture directory");
+    }
+
+    // Negative tests
+    #[test]
+    fn license_uses_the_checked_in_text_when_the_packaged_copy_is_missing() {
+        let root = std::env::temp_dir().join(format!(
+            "hardware-info-license-missing-{}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).expect("create isolated license fixture");
+        let executable = root.join("Hardware Info.exe");
+
+        assert_eq!(
+            license_target(&executable),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("LICENSE")
+        );
+        fs::remove_dir(root).expect("remove fixture directory");
     }
 }

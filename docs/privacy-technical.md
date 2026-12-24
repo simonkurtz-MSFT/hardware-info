@@ -19,6 +19,8 @@ for this build. The source-repository and author-website links also open only th
 destinations. No arguments or working directory are supplied, and failures are shown in a dialog.
 The source guard pins the destinations, local path rule and explicit command activation. No crate,
 Windows feature or DLL allowlist changed; `shell32.dll` was already used by elevation and the tray.
+About's MIT License command opens the packaged `license.txt` beside the executable. In a development
+build, it uses the checked-in `LICENSE` file instead. This path is local and is not sent to a browser.
 
 ## Approved release-check exception
 
