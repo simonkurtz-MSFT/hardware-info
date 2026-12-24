@@ -66,6 +66,7 @@ try {
     $assets = Join-Path $stage 'Assets'
     New-Item -ItemType Directory -Path $assets -Force | Out-Null
     Copy-Item -LiteralPath $Executable -Destination (Join-Path $stage 'Hardware Info.exe')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\LICENSE') -Destination (Join-Path $stage 'license.txt')
 
     $manifestPath = Join-Path $stage 'AppxManifest.xml'
     $manifest = [System.Xml.XmlDocument]::new()
@@ -140,6 +141,7 @@ try {
     foreach ($path in @(
         'AppxManifest.xml',
         'Hardware Info.exe',
+        'license.txt',
         'Assets\StoreLogo.png',
         'Assets\Square44x44Logo.png',
         'Assets\Square150x150Logo.png'

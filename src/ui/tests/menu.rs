@@ -430,9 +430,13 @@ fn about_states_version_developer_repository_and_license_from_the_manifest() {
 }
 
 #[test]
-fn about_shows_only_the_privacy_policy_command() {
+fn about_shows_license_and_privacy_as_commands() {
     for mode in [ReleaseCheckMode::Off, ReleaseCheckMode::Release] {
         let entries = about_entries(mode);
+        assert!(!entries.iter().any(|entry| matches!(
+            entry,
+            Entry::Text("Startup checks use the selected release channel.")
+        )));
         assert!(entries.ends_with(&[
             Entry::Separator,
             Entry::Command {
@@ -440,6 +444,10 @@ fn about_shows_only_the_privacy_policy_command() {
                 label: "Privacy Policy",
             },
         ]));
+        assert!(entries.contains(&Entry::Command {
+            id: ID_LICENSE,
+            label: "MIT License",
+        }));
         let labels = texts(&entries);
         assert!(!labels.contains(&"Privacy"));
         assert!(!labels.contains(&"Hardware readings stay on this computer."));
@@ -455,7 +463,7 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
         .enumerate()
         .filter(|(_, entry)| entry.is_selectable())
         .collect();
-    assert_eq!(selectable.len(), 4);
+    assert_eq!(selectable.len(), 5);
     assert!(selectable.iter().any(|(_, entry)| matches!(
         entry,
         Entry::Command {
@@ -495,6 +503,13 @@ fn about_offers_release_check_author_website_and_source_for_mouse_and_keyboard_a
         Entry::Command {
             id: ID_PRIVACY_POLICY,
             label: "Privacy Policy",
+        }
+    )));
+    assert!(selectable.iter().any(|(_, entry)| matches!(
+        entry,
+        Entry::Command {
+            id: ID_LICENSE,
+            label: "MIT License",
         }
     )));
     assert!(matches!(entries[index - 1], Entry::Heading(label) if label.contains("website")));
@@ -582,11 +597,21 @@ fn no_release_link_is_shown_without_a_newer_release() {
         assert!(entries[releases..developer].iter().any(|entry| {
             matches!(entry, Entry::TextOwned(text) if text.starts_with("Release status:"))
         }));
-        assert!(entries[releases..developer].iter().any(|entry| matches!(
+        assert!(!entries[releases..developer].iter().any(|entry| matches!(
             entry,
             Entry::Text("GitHub request metadata may be visible.")
         )));
+        assert!(entries.iter().all(|entry| !matches!(
+            entry,
+            Entry::TextOwned(text) if text == "Release status: up to date."
+        )));
     }
+    let up_to_date =
+        about_entries_with_status(&ReleaseStatus::UpToDate, None, ReleaseCheckMode::Release);
+    assert!(up_to_date.iter().any(|entry| matches!(
+        entry,
+        Entry::TextOwned(text) if text == "Release status: up to date"
+    )));
 }
 
 // Positive tests

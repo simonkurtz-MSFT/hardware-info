@@ -600,15 +600,15 @@ fn only_reviewed_shell_apis_are_used() {
 }
 
 #[test]
-fn browser_handoff_only_opens_fixed_destinations_on_activation() {
+fn about_shell_links_open_only_approved_destinations_on_activation() {
     let root = manifest_dir();
     let text = read(&root.join("src").join("ui").join("github_links.rs"));
     let compact = text
         .split_whitespace()
         .collect::<String>()
         .replace(",)", ")");
-    assert_eq!(compact.matches("ShellExecuteW(").count(), 4);
-    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 5);
+    assert_eq!(compact.matches("ShellExecuteW(").count(), 5);
+    assert_eq!(compact.matches(SHELL_EXECUTE).count(), 6);
     assert_eq!(compact.matches("UI::Shell").count(), 1);
     assert!(compact.contains("pubfnopen_author_website(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letverb=wide(\"open\");"));
@@ -618,6 +618,9 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
     assert!(compact.contains("pubfnopen_privacy_policy(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("wide(PRIVACY_POLICY_URL)"));
     assert!(compact.contains("directory.join(\"privacy.txt\")"));
+    assert!(compact.contains("pubfnopen_license(owner:HWND)->Result<(),isize>"));
+    assert!(compact.contains("directory.join(\"license.txt\")"));
+    assert!(compact.contains("PathBuf::from(env!(\"CARGO_MANIFEST_DIR\")).join(\"LICENSE\")"));
     assert!(compact.contains("filter(|path|path.is_file())"));
     assert!(compact.matches("wide(").count() >= 4);
     assert!(compact.contains(
@@ -642,6 +645,7 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
         let calls = text.matches("open_author_website(").count();
         let source_calls = text.matches("open_source_code(").count();
         let privacy_calls = text.matches("open_privacy_policy(").count();
+        let license_calls = text.matches("open_license(").count();
         let window = file == root.join("src").join("ui").join("window.rs");
         assert_eq!(calls, usize::from(window || is_browser_handoff(&file)));
         assert_eq!(
@@ -650,6 +654,10 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
         );
         assert_eq!(
             privacy_calls,
+            usize::from(window || is_browser_handoff(&file))
+        );
+        assert_eq!(
+            license_calls,
             usize::from(window || is_browser_handoff(&file))
         );
         if window {
@@ -665,6 +673,10 @@ fn browser_handoff_only_opens_fixed_destinations_on_activation() {
             assert!(compact.contains(concat!(
                 "ifmessage==WM_COMMAND&&wparam==menu::ID_PRIVACY_POLICYasusize&&lparam==0{",
                 "ifletErr(code)=crate::github_links::open_privacy_policy(hwnd)"
+            )));
+            assert!(compact.contains(concat!(
+                "ifmessage==WM_COMMAND&&wparam==menu::ID_LICENSEasusize&&lparam==0{",
+                "ifletErr(code)=crate::github_links::open_license(hwnd)"
             )));
         }
     }

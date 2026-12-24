@@ -47,9 +47,13 @@ identifiers cannot have leading zeroes. Each core component must also fit the Wi
 Cargo version records. The workflow reuses CI for that commit, builds both architectures, checks executable architecture and version metadata, and smoke-tests the unpacked x64 CLI. The ARM64 archive
 is inspected but not run. Pull request CI does not build distributable release executables, and a merge to `main` does not start CI or release packaging. Tests can still compile test executables.
 
-The ZIP assets are `hardware-info-<version>-windows-x64.zip`, `hardware-info-<version>-windows-arm64.zip`, and `SHA256SUMS.txt`. Each archive contains `Hardware Info.exe`, `Hardware Info CLI.exe`,
-`LICENSE`, `README.md`, and a plain-text `privacy.txt` at the archive root; no `docs` directory is bundled. The packaging script generates `privacy.txt` from `docs/privacy.md` so the packaged policy
-tracks the maintained source. Verify the downloaded archives against the checksums before use. The release notes are copied from the version's reviewed changelog section.
+The ZIP assets are `hardware-info-<version>-windows-x64.zip`,
+`hardware-info-<version>-windows-arm64.zip` and `SHA256SUMS.txt`. Each archive contains
+`Hardware Info.exe`, `Hardware Info CLI.exe`, `LICENSE`, `README.md`, and plain-text `license.txt`
+and `privacy.txt` files at the archive root; no `docs` directory is bundled. The packager copies
+`LICENSE` to `license.txt` and generates `privacy.txt` from `docs/privacy.md` so packaged text
+tracks its maintained source. Verify the downloaded archives against the checksums before use.
+Release notes are copied from the version's reviewed changelog section.
 
 The archive-content checks adapt `docs/guides/release-management.md` from the private best-practices
 collection at commit `dd47d8962eeb21d6b3e151dcebfafcad4b5712cc`; no reference assets were copied.
@@ -63,7 +67,9 @@ release is explicitly marked Latest, including an older maintenance release. Rel
 
 ## Microsoft Store MSIX packages
 
-The Store package contains only the Hardware Info window executable, not the CLI. The `microsoft-store` Cargo feature builds a separate standard-user variant: it always starts at medium integrity,
+The Store package contains the Hardware Info window executable and a plain-text `license.txt`, not
+the CLI. The `microsoft-store` Cargo feature builds a separate standard-user variant: it always
+starts at medium integrity,
 ignores a saved Administrator preference, removes the Run as menu, and cannot launch either privilege handoff. The ordinary ZIP builds retain their existing behavior. This distinction is required
 because Microsoft says Store apps requiring elevation for any functionality are not accepted
 ([desktop packaging requirements](https://learn.microsoft.com/windows/msix/desktop/desktop-to-uwp-prepare)).

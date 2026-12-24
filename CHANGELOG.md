@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Make the MIT License item in About open a plain-text license included in release packages.
+
+### Changed
+
+- Simplify the README to package essentials and a plain-text quick start.
+- Remove redundant release-check disclosure lines from the About menu.
+
 ### Fixed
 
 - Use a maintained 300-pixel Microsoft Store icon source and high-quality package asset downsampling so Store and MSIX logos stay crisp.
