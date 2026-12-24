@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-24
+
 ### Changed
 
 - Show the local time including seconds alongside the date of the last release check.
+- Make the Microsoft Store the README quick start, refresh its application screenshots, and clarify the data visible to GitHub during optional release checks.
 
 ### Fixed
 

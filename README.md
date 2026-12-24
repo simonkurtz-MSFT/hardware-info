@@ -9,8 +9,9 @@ specifications, temperatures, and fan speeds. It supports x64 and ARM64.
 
 ## Why use it
 
-Hardware Info is free and privacy first. No data of any kind is sent outside your computer.
-Settings are local only.
+Hardware Info does not send hardware readings, device details, or settings. Optional GitHub
+release checks contact GitHub, which can see your public IP and standard request metadata.
+Settings are stored locally.
 
 ## How to get started
 
