@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-23
+
 ### Changed
 
 - Make the MIT License item in About open a plain-text license included in release packages.
