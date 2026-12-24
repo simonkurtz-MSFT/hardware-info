@@ -350,7 +350,7 @@ pub fn failure_message(
                 }
             };
             format!(
-                "\n\n{reason}; another Hardware Info window may remain. Close that extra window before retrying."
+                "\n\n{reason}; another Hardware Info window may remain. The original window may stay hidden to avoid duplicates. Close the other window, then end any remaining Hardware Info process in Task Manager before retrying."
             )
         }
     };

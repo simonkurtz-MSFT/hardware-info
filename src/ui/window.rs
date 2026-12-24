@@ -22,8 +22,9 @@ use windows_sys::Win32::Devices::Display::{
     QueryDisplayConfig,
 };
 use windows_sys::Win32::Foundation::{
-    COLORREF, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_DATA, GetLastError, GlobalFree, HINSTANCE,
-    HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    COLORREF, CloseHandle, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INSUFFICIENT_BUFFER,
+    ERROR_INVALID_DATA, GetLastError, GlobalFree, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT, POINT,
+    RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -34,12 +35,20 @@ use windows_sys::Win32::Graphics::Gdi::{
     MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, PAINTSTRUCT, RoundRect, SRCCOPY,
     ScreenToClient, SelectClipRgn, SelectObject, SetBkMode, TRANSPARENT,
 };
+use windows_sys::Win32::Security::{
+    ACL, ACL_REVISION, AddAccessAllowedAce, CreateWellKnownSid, InitializeAcl,
+    InitializeSecurityDescriptor, SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE,
+    SetSecurityDescriptorDacl, WinWorldSid,
+};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::Threading::{
+    CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE,
+};
 use windows_sys::Win32::UI::Controls::{SetScrollInfo, WM_MOUSELEAVE};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
@@ -53,21 +62,22 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW,
     DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowExW, GWLP_USERDATA, GetClientRect,
-    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
+    GetCursorPos, GetMessageW, GetPropW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
     GetWindowThreadProcessId, HICON, HTCLIENT, IDC_ARROW, IDC_HAND, IsIconic, IsWindow,
     IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MB_ICONERROR, MB_OK, MINMAXINFO, MSG,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SB_BOTTOM, SB_CTL, SB_LINEDOWN,
-    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP, SBS_VERT,
-    SCROLLINFO, SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED, SM_CXICON,
-    SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
-    SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOZORDER,
-    SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP,
-    WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DISPLAYCHANGE,
-    WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_NULL,
-    WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
-    WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RemovePropW, SB_BOTTOM, SB_CTL,
+    SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBPOSITION, SB_THUMBTRACK, SB_TOP,
+    SBS_VERT, SCROLLINFO, SIF_DISABLENOSCROLL, SIF_PAGE, SIF_POS, SIF_RANGE, SIZE_MINIMIZED,
+    SM_CXICON, SM_CXSCREEN, SM_CXSMICON, SM_CXVSCROLL, SM_CYSCREEN, SMTO_ABORTIFHUNG,
+    SMTO_ERRORONEXIT, SPI_GETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNA, SWP_NOACTIVATE,
+    SWP_NOZORDER, SendMessageTimeoutW, SetCursor, SetForegroundWindow, SetPropW, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_COMMAND,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCCREATE, WM_NCDESTROY, WM_NULL, WM_PAINT, WM_SETCURSOR, WM_SETTINGCHANGE, WM_SHOWWINDOW,
+    WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_TIMER, WM_VSCROLL, WNDCLASSEXW, WS_CHILD,
+    WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 
 use hardware_info::model::{Snapshot, SystemInfo};
@@ -104,8 +114,9 @@ use crate::usage::{MEMORY_LABEL, MEMORY_NOTE, ProcessUsage, memory_spans, proces
 use crate::view::{
     Area, Card, Columns, DashboardRows, DropTarget, Heat, Hint, HintTarget, Hints, KeyboardReorder,
     MARGIN, ROW_COLUMN_GAP, SectionId, SectionLayout, bar_fraction, centered_origin,
-    format_temperature, heat, hint_area, labeled_row, reading_visible, row_column_edges,
-    row_top_gap, scroll_limit, section_clipboard_text, shared_label_width, visible_rows,
+    device_heading, format_temperature, heat, hint_area, labeled_row, reading_visible,
+    row_column_edges, row_top_gap, scroll_limit, section_clipboard_text, shared_label_width,
+    visible_rows,
 };
 
 const WM_APP_SAMPLE: u32 = WM_APP + 1;
@@ -119,6 +130,7 @@ const WM_PLACEMENT_ERROR: u32 = WM_APP + 10;
 const WM_RELEASE_RESULT: u32 = WM_APP + 11;
 const WM_SECTION_LAYOUT_ERROR: u32 = WM_APP + 12;
 const WM_COPY_ERROR: u32 = WM_APP + 13;
+const WM_HIDE_FOR_HANDOFF: u32 = WM_APP + 14;
 const HANDOFF_COMMIT_MARKER: usize = 0x4849;
 const HANDOFF_TIMER_ID: usize = 1;
 const COPY_FEEDBACK_TIMER_ID: usize = 2;
@@ -467,6 +479,7 @@ struct App {
     handoff_child: bool,
     startup_action: StartupAction,
     handoff_pending: bool,
+    handoff_hidden: bool,
     handoff_target: Option<RunAs>,
     handoff_cancelled: Arc<AtomicBool>,
     handoff_committed: Arc<AtomicBool>,
@@ -602,6 +615,117 @@ struct StartupPlan {
     placement_load_error: Option<u32>,
 }
 
+/// A session-local, per-version marker held until every handoff process exits.
+struct VersionReservation(HANDLE);
+
+impl Drop for VersionReservation {
+    fn drop(&mut self) {
+        // SAFETY: this owns the non-null handle returned by a successful call.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+enum ReservationResult {
+    Acquired(VersionReservation),
+    AlreadyRunning,
+}
+
+fn version_name(version: &str) -> String {
+    format!("HardwareInfo-{version}")
+}
+
+fn window_has_version(hwnd: HWND, version: &str) -> bool {
+    let version = wide(&version_name(version));
+    // SAFETY: the name is terminated and the property value is only queried,
+    // never dereferenced.
+    !unsafe { GetPropW(hwnd, version.as_ptr()) }.is_null()
+}
+
+fn reserve_version(name: &str, handoff_child: bool) -> Result<ReservationResult, u32> {
+    let name = wide(&format!("Local\\{name}"));
+    if handoff_child {
+        // SAFETY: the name is terminated and the returned handle is owned here.
+        let handle = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            // SAFETY: immediately retrieve the failed open's error.
+            return Err(unsafe { GetLastError() });
+        }
+        return Ok(ReservationResult::Acquired(VersionReservation(handle)));
+    }
+
+    // The marker holds no data. The world SID receives only SYNCHRONIZE so
+    // replacements at another integrity level can keep the marker alive.
+    let mut sid = [0u32; SECURITY_MAX_SID_SIZE as usize / size_of::<u32>()];
+    let mut sid_size = size_of_val(&sid) as u32;
+    let mut acl = [0u32; 32];
+    // SAFETY: Windows initializes this descriptor before it is read.
+    let mut descriptor: SECURITY_DESCRIPTOR = unsafe { zeroed() };
+    // SAFETY: the aligned writable buffers fit the world SID and one ACE and
+    // remain live through initialization and mutex creation.
+    let initialized = unsafe {
+        CreateWellKnownSid(
+            WinWorldSid,
+            null_mut(),
+            sid.as_mut_ptr().cast(),
+            &mut sid_size,
+        ) != 0
+            && InitializeAcl(
+                acl.as_mut_ptr().cast::<ACL>(),
+                size_of_val(&acl) as u32,
+                ACL_REVISION,
+            ) != 0
+            && AddAccessAllowedAce(
+                acl.as_mut_ptr().cast::<ACL>(),
+                ACL_REVISION,
+                SYNCHRONIZATION_SYNCHRONIZE,
+                sid.as_mut_ptr().cast(),
+            ) != 0
+            && InitializeSecurityDescriptor((&raw mut descriptor).cast(), 1) != 0
+            && SetSecurityDescriptorDacl(
+                (&raw mut descriptor).cast(),
+                1,
+                acl.as_ptr().cast::<ACL>(),
+                0,
+            ) != 0
+    };
+    if !initialized {
+        // SAFETY: immediately retrieve the failing security API's error.
+        return Err(unsafe { GetLastError() });
+    }
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: (&raw mut descriptor).cast(),
+        bInheritHandle: 0,
+    };
+    // SAFETY: the attributes and terminated name remain valid for the call.
+    // The mutex is not acquired; its lifetime is the reservation.
+    let handle = unsafe { CreateMutexW(&attributes, 0, name.as_ptr()) };
+    // SAFETY: retrieve the creation result's last-error value immediately.
+    let error = unsafe { GetLastError() };
+    if !handle.is_null() {
+        let reservation = VersionReservation(handle);
+        return if error == ERROR_ALREADY_EXISTS {
+            Ok(ReservationResult::AlreadyRunning)
+        } else {
+            Ok(ReservationResult::Acquired(reservation))
+        };
+    }
+    if error == ERROR_ACCESS_DENIED {
+        // CreateMutexW requests all access to an existing mutex, whereas the
+        // marker intentionally grants only SYNCHRONIZE to other processes.
+        // SAFETY: the name is terminated and the returned handle is closed.
+        let existing = unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr()) };
+        if !existing.is_null() {
+            // SAFETY: this is the handle returned by the successful open.
+            unsafe { CloseHandle(existing) };
+            return Ok(ReservationResult::AlreadyRunning);
+        }
+        // SAFETY: immediately retrieve the failed open's error.
+        return Err(unsafe { GetLastError() });
+    }
+    Err(error)
+}
+
 pub fn run() -> i32 {
     // SAFETY: called before any window exists, as the API requires.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -644,9 +768,23 @@ pub fn run() -> i32 {
         placement_load_error,
     } = plan;
     let handoff_child = startup_action == StartupAction::WaitForHiddenCommit;
-    if !handoff_child && elevated.is_some_and(recover_tray_window) {
-        return 0;
-    }
+    let _reservation =
+        match reserve_version(&version_name(env!("CARGO_PKG_VERSION")), handoff_child) {
+            Ok(ReservationResult::Acquired(reservation)) => reservation,
+            Ok(ReservationResult::AlreadyRunning) => {
+                if let Some(elevated) = elevated {
+                    recover_tray_window(elevated);
+                }
+                return 0;
+            }
+            Err(error) => {
+                show_startup_error(&format!(
+                    "Hardware Info could not reserve its window (Windows error {error}). \
+                 Close other copies and retry."
+                ));
+                return 1;
+            }
+        };
 
     let dark = settings.theme.is_dark(system_uses_dark_theme());
     let shared = Arc::new(Shared {
@@ -722,6 +860,7 @@ pub fn run() -> i32 {
         handoff_child,
         startup_action,
         handoff_pending: false,
+        handoff_hidden: false,
         handoff_target: handoff_child.then_some(settings.run_as),
         handoff_cancelled: Arc::new(AtomicBool::new(false)),
         handoff_committed: Arc::new(AtomicBool::new(false)),
@@ -756,6 +895,19 @@ pub fn run() -> i32 {
 
     let hwnd = create_dashboard(&class_name, &title, instance, app);
     if hwnd.is_null() {
+        return 1;
+    }
+    let version = wide(&version_name(env!("CARGO_PKG_VERSION")));
+    // SAFETY: the name is terminated and the non-null value is an opaque
+    // marker, not a dereferenced pointer. The window belongs to this thread.
+    if unsafe { SetPropW(hwnd, version.as_ptr(), std::ptr::without_provenance_mut(1)) } == 0 {
+        // SAFETY: retrieve the failed call's error before destroying the window.
+        let error = unsafe { GetLastError() };
+        show_startup_error(&format!(
+            "Hardware Info could not identify its window (Windows error {error})."
+        ));
+        // SAFETY: this thread owns the newly created window.
+        unsafe { DestroyWindow(hwnd) };
         return 1;
     }
     place_dashboard(hwnd);
@@ -2522,6 +2674,7 @@ fn finish_handoff(
         let window_action = app.startup_action.handoff_finished(status == 0);
         app.handoff_pending = false;
         app.handoff_target = None;
+        let hidden = std::mem::take(&mut app.handoff_hidden);
         let persistence = if status == 0 {
             ActiveModePersistence::NotApplicable
         } else {
@@ -2531,25 +2684,22 @@ fn finish_handoff(
             }
             result
         };
-        (target, active, persistence, window_action)
+        (target, active, persistence, window_action, hidden)
     });
-    let Some((target, active, persistence, window_action)) = result else {
+    let Some((target, active, persistence, window_action, hidden)) = result else {
         return;
     };
     if window_action == HandoffWindowAction::Close {
         // SAFETY: the replacement is ready; closing stops the sampler and removes the tray icon.
         unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
     } else {
-        if window_action == HandoffWindowAction::Reveal {
+        let failure = handoff::decode_failure(status, details);
+        if (window_action == HandoffWindowAction::Reveal || hidden)
+            && failure.cleanup_error.is_none()
+        {
             reveal(hwnd);
         }
-        report(
-            hwnd,
-            target,
-            active,
-            handoff::decode_failure(status, details),
-            persistence,
-        );
+        report(hwnd, target, active, failure, persistence);
     }
 }
 
@@ -2741,6 +2891,30 @@ impl HandoffPlatform for WindowsHandoff {
         };
         persisted.map_err(HandoffError::SettingsWriteFailed)?;
 
+        let mut hidden = 0;
+        // SAFETY: this sends a pointer-free request to our own original window.
+        // A bounded wait avoids blocking the worker if its UI thread is hung.
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                self.owner as HWND,
+                WM_HIDE_FOR_HANDOFF,
+                0,
+                0,
+                SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                1000,
+                &mut hidden,
+            )
+        };
+        if sent == 0 || hidden != 1 {
+            let error = if sent == 0 {
+                // SAFETY: retrieve the message error immediately on failure.
+                unsafe { GetLastError() }
+            } else {
+                ERROR_INVALID_DATA
+            };
+            return Err(HandoffError::CommitFailed(error));
+        }
+
         // SAFETY: `child_window` belongs to the verified process. WM_NULL is
         // permitted across UIPI integrity levels; the marker distinguishes this
         // commit from ordinary null messages without widening the message filter.
@@ -2838,6 +3012,9 @@ fn recover_tray_window(elevated: bool) -> bool {
         hwnd = unsafe { FindWindowExW(null_mut(), hwnd, class.as_ptr(), title.as_ptr()) };
         if hwnd.is_null() {
             return false;
+        }
+        if !window_has_version(hwnd, env!("CARGO_PKG_VERSION")) {
+            continue;
         }
         // SAFETY: these queries take no pointers and tolerate a destroyed window.
         if unsafe { IsWindowVisible(hwnd) != 0 || IsIconic(hwnd) == 0 } {
@@ -3306,6 +3483,10 @@ unsafe extern "system" fn window_proc(
     }
 
     if message == WM_NCDESTROY {
+        let version = wide(&version_name(env!("CARGO_PKG_VERSION")));
+        // SAFETY: this window is being destroyed and the property name is
+        // terminated. Its value is an opaque marker without owned resources.
+        unsafe { RemovePropW(hwnd, version.as_ptr()) };
         // SAFETY: reclaims the Box stored in WM_NCCREATE exactly once and clears it.
         unsafe {
             let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
@@ -3421,6 +3602,22 @@ unsafe extern "system" fn window_proc(
             &settings_store::save,
         );
         return 0;
+    }
+
+    if message == WM_HIDE_FOR_HANDOFF {
+        let Some(app) = app_from_window(hwnd) else {
+            return 0;
+        };
+        if !app.handoff_pending {
+            return 0;
+        }
+        // SAFETY: hwnd belongs to this UI thread. End the App borrow before
+        // ShowWindow can synchronously re-enter the window procedure.
+        app.handoff_hidden |= unsafe { IsWindowVisible(hwnd) != 0 };
+        // SAFETY: hide only this process's window before revealing the child.
+        unsafe { ShowWindow(hwnd, SW_HIDE) };
+        // SAFETY: this is a read-only query on the window being handled.
+        return isize::from(unsafe { IsWindowVisible(hwnd) == 0 });
     }
 
     if message == WM_TIMER && wparam == HANDOFF_TIMER_ID {
@@ -4809,7 +5006,7 @@ impl Dashboard<'_> {
             .clone()
             .enumerate()
             .map(|(index, row)| {
-                let row_font = if card == Card::Displays && row.label.is_empty() && !row.missing {
+                let row_font = if device_heading(card, row) {
                     self.resources.display_heading
                 } else {
                     font
@@ -4842,7 +5039,7 @@ impl Dashboard<'_> {
                 ..label
             };
             top += height;
-            if card == Card::Displays && row.label.is_empty() && !row.missing {
+            if device_heading(card, row) {
                 p.text(
                     self.resources.display_heading,
                     self.palette.text,

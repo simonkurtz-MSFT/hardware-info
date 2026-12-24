@@ -143,15 +143,21 @@ The **Settings > Run as** choice is Administrator by default and switches modes 
 mode. `src/ui/elevation.rs` is the only process/token handoff module:
 
 1. The original window stays open while a worker starts the same executable. At startup the original window stays hidden during this handoff; it is shown if the handoff fails or is cancelled.
-   Switching modes in an already open window leaves that window visible until its replacement is ready. For Administrator, it calls `ShellExecuteExW` once with the `runas` verb and a generated numeric
+   Switching modes in an already open window leaves it visible until the replacement is ready, then hides it before the replacement is shown.
+   For Administrator, it calls `ShellExecuteExW` once with the `runas` verb and a generated numeric
    settings payload; Windows owns the consent or credential prompt. For Standard user, it duplicates the token of the interactive shell process and calls `CreateProcessWithTokenW` for this executable.
    The child inherits the caller's desktop; Windows grants the token's user access to the inherited window station and desktop. The app does not set those permissions itself. The duplicate primary
    token includes default- and session-adjustment access needed by Windows to create the process; the app does not itself change the token's defaults or session. It never accepts a target executable
    path or credentials from the user or command line.
 2. The parent queries the child it started, verifies its image path is this executable and checks the actual token's elevation state. The replacement creates its window hidden. After those checks, the
-   parent saves the requested preferences for the interactive desktop user's profile and signals the child to show its window; the parent waits for it to appear before closing.
+   parent saves the requested preferences for the interactive desktop user's profile, hides its own window and signals the child to show its window; the parent waits for it to appear before closing.
 3. If UAC is cancelled, startup times out, the child exits, verification fails or the settings cannot be saved, the original stays open and reports the failure. A hidden uncommitted child has a
-   watchdog; the parent closes it and attempts to restore the original saved preferences on handoff failure. If cleanup or rollback also fails, the error is reported along with the original failure.
+   watchdog; the parent closes it and attempts to restore the original saved preferences on handoff failure. If cleanup fails, the original may remain hidden to prevent duplicate visible windows.
+   Cleanup and rollback failures are reported along with the original failure.
+
+The window holds a session-local named mutex for its version, without acquiring it, as a lifetime reservation. The replacement opens the same marker before the parent releases it.
+Its access control grants only synchronization access to other processes; it contains no readings, settings, account names or device information. The CLI does not use this marker.
+Tray recovery checks an in-memory version property before sending its existing pointer-free recovery message.
 
 The handoff does not read or transfer credentials, sensor readings, device details or identifying data. It queries only two other processes: the Windows shell process that owns the interactive
 desktop, opened with query-only access to obtain its token, and the replacement, queried only to verify its image and privilege token. Both the UAC shell launch and token-based standard-user launch

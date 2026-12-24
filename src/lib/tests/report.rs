@@ -195,9 +195,17 @@ fn network_rows_keep_wifi_visible_when_ethernet_is_present() {
     let network = super::network_rows(&machine);
     let bluetooth = super::bluetooth_rows(&machine);
     let system = system_rows(&machine);
-    assert_eq!(values(&network, "Ethernet"), ["Dock Ethernet"]);
+    assert_eq!(
+        values(&network, "Ethernet"),
+        ["Dock Ethernet", "Second Ethernet"]
+    );
     assert_eq!(values(&network, "Wi-Fi"), ["Idle Wi-Fi"]);
     assert_eq!(values(&bluetooth, "Bluetooth"), ["Fixture Bluetooth radio"]);
+    assert_eq!(
+        values(&network, ""),
+        ["Ethernet 1", "Ethernet 2", "Wi-Fi 1"]
+    );
+    assert_eq!(values(&bluetooth, ""), ["Bluetooth 1"]);
     assert_eq!(
         values(&network, "Manufacturer"),
         ["Ethernet maker", "unavailable", "Wireless maker"]
@@ -208,12 +216,54 @@ fn network_rows_keep_wifi_visible_when_ethernet_is_present() {
     assert!(
         network
             .iter()
-            .any(|row| row.value == "Second Ethernet" && row.label.is_empty())
+            .any(|row| row.label == "Ethernet" && row.value == "Second Ethernet")
     );
     assert!(
         !system
             .iter()
             .any(|row| { ["Ethernet", "Wi-Fi", "Bluetooth"].contains(&row.label) })
+    );
+}
+
+// Positive tests
+#[test]
+fn optical_drive_rows_keep_each_drive_and_its_properties_together() {
+    let mut machine = info();
+    machine.optical_drives = crate::model::OpticalDriveInventory {
+        availability: crate::model::InventoryAvailability::Available,
+        drives: vec![
+            crate::model::OpticalDrive {
+                kind: crate::model::OpticalDriveKind::Dvd,
+                name: "USB DVD".into(),
+                description: None,
+                manufacturer: Some("Maker A".into()),
+                bus: Some("USB".into()),
+            },
+            crate::model::OpticalDrive {
+                kind: crate::model::OpticalDriveKind::BluRay,
+                name: "Internal Blu-ray".into(),
+                description: Some("Optical model".into()),
+                manufacturer: None,
+                bus: Some("SATA".into()),
+            },
+        ],
+    };
+
+    assert_eq!(
+        rows_text(&super::optical_drive_rows(&machine)),
+        [
+            "|Optical drive 1",
+            "Optical drive|USB DVD",
+            "Type|DVD drive",
+            "Manufacturer|Maker A",
+            "Bus|USB",
+            "|Optical drive 2",
+            "Optical drive|Internal Blu-ray",
+            "Type|Blu-ray drive",
+            "Description|Optical model",
+            "Manufacturer|unavailable",
+            "Bus|SATA",
+        ]
     );
 }
 
@@ -295,13 +345,37 @@ fn accelerator_rows_separate_adapters_and_missing_details() {
         },
     ];
     let rows = gpu_rows(&machine);
-    assert_eq!(rows[0].value, "GPU A");
-    assert_eq!(rows[1].value, "Description: Adapter model");
-    assert_eq!(rows[2].value, "Manufacturer: Contoso");
-    assert_eq!(rows[3].value, "Driver provider: Driver maker");
-    assert_eq!(rows[4].value, "Driver version: 31.0.1");
-    assert_eq!(rows[5].value, "GPU B");
-    assert_eq!(rows[6].value, "Driver version: unavailable");
+    assert_eq!((rows[0].label, rows[0].value.as_str()), ("", "GPU 1"));
+    assert_eq!(
+        (rows[1].label, rows[1].value.as_str()),
+        ("Adapter", "GPU A")
+    );
+    assert_eq!(
+        (rows[2].label, rows[2].value.as_str()),
+        ("Description", "Adapter model")
+    );
+    assert_eq!(
+        (rows[3].label, rows[3].value.as_str()),
+        ("Manufacturer", "Contoso")
+    );
+    assert_eq!(
+        (rows[4].label, rows[4].value.as_str()),
+        ("Driver provider", "Driver maker")
+    );
+    assert_eq!(
+        (rows[5].label, rows[5].value.as_str()),
+        ("Driver version", "31.0.1")
+    );
+    assert_eq!((rows[6].label, rows[6].value.as_str()), ("", "GPU 2"));
+    assert_eq!(
+        (rows[7].label, rows[7].value.as_str()),
+        ("Adapter", "GPU B")
+    );
+    assert_eq!(
+        (rows[8].label, rows[8].value.as_str()),
+        ("Driver version", "unavailable")
+    );
+    assert!(rows[8].missing);
 
     machine.gpus.clear();
     machine.gpu_details.clear();
@@ -482,14 +556,16 @@ fn memory_rows_describe_installed_modules_and_use() {
             "Type|DDR5, SO-DIMM",
             "Speed|5200 MT/s (rated 5600 MT/s)",
             "In use|9.0 GB of 16.0 GB (56%)",
-            "Modules|DIMM A1: 8 GB, Contoso Memory CT8G",
-            "|DIMM B1: 4 GB, Contoso Memory CT8G",
+            "|Memory module 1",
+            "Module|DIMM A1: 8 GB, Contoso Memory CT8G",
+            "|Memory module 2",
+            "Module|DIMM B1: 4 GB, Contoso Memory CT8G",
         ]
     );
 }
 
 #[test]
-fn identical_modules_are_listed_once_with_a_count() {
+fn identical_memory_modules_remain_distinguishable_without_inventing_names() {
     let mut machine = info();
     let mut empty = module("DIMM C1", 0);
     empty.populated = false;
@@ -504,13 +580,24 @@ fn identical_modules_are_listed_once_with_a_count() {
     ];
     let rows = rows_text(&memory_rows(&machine, &Snapshot::default()));
     assert_eq!(
-        rows[rows.len() - 2..],
+        rows[rows.len() - 4..],
         [
-            "Modules|2 \u{d7} 8 GB, Contoso Memory CT8G",
-            "|2 empty slots"
+            "|Memory module 3",
+            "Module|DIMM C1: empty",
+            "|Memory module 4",
+            "Module|DIMM D1: empty"
         ]
     );
     assert_eq!(rows[0], "Installed|16 GB in 2 modules");
+    assert_eq!(
+        rows[3..7],
+        [
+            "|Memory module 1",
+            "Module|DIMM A1: 8 GB, Contoso Memory CT8G",
+            "|Memory module 2",
+            "Module|DIMM B1: 8 GB, Contoso Memory CT8G"
+        ]
+    );
 }
 
 #[test]
@@ -531,8 +618,10 @@ fn memory_rows_show_an_empty_slot_and_missing_details() {
         rows_text(&memory_rows(&machine, &Snapshot::default())),
         [
             "Installed|4 GB in 1 module",
-            "Modules|DIMM A1: 4 GB",
-            "|DIMM B1: empty",
+            "|Memory module 1",
+            "Module|DIMM A1: 4 GB",
+            "|Memory module 2",
+            "Module|DIMM B1: empty",
         ]
     );
 }
@@ -573,8 +662,10 @@ fn unknown_module_size_does_not_become_an_installed_capacity() {
             "Installed|2 modules",
             "Type|DDR5, SO-DIMM",
             "Speed|5600 MT/s",
-            "Modules|DIMM A1: 8 GB, Contoso Memory CT8G",
-            "|DIMM B1: size not reported, Contoso Memory CT8G",
+            "|Memory module 1",
+            "Module|DIMM A1: 8 GB, Contoso Memory CT8G",
+            "|Memory module 2",
+            "Module|DIMM B1: size not reported, Contoso Memory CT8G",
         ]
     );
 }
@@ -752,7 +843,11 @@ fn identical_empty_memory_slots_are_counted_without_inventing_capacity() {
         })
         .into();
     let rows = memory_rows(&machine, &Snapshot::default());
-    assert_eq!(values(&rows, "Modules"), ["2 empty slots"]);
+    assert_eq!(
+        values(&rows, "Module"),
+        ["DIMM A1: empty", "DIMM B1: empty"]
+    );
+    assert_eq!(values(&rows, ""), ["Memory module 1", "Memory module 2"]);
     assert!(values(&rows, "Installed").is_empty());
 }
 
@@ -760,7 +855,7 @@ fn identical_empty_memory_slots_are_counted_without_inventing_capacity() {
 #[test]
 fn battery_rows_do_not_invent_missing_charge_or_an_inapplicable_estimate() {
     let battery = crate::model::Battery {
-        label: "Battery 1".into(),
+        label: "Internal pack".into(),
         charge_percent: None,
         remaining_mwh: None,
         design_mwh: None,
@@ -813,7 +908,7 @@ fn battery_report_groups_fields_without_conflating_zero_and_missing_values() {
                 estimated_minutes: None,
             },
             crate::model::Battery {
-                label: "Battery 2".into(),
+                label: "External pack".into(),
                 charge_percent: None,
                 remaining_mwh: None,
                 design_mwh: None,
@@ -837,7 +932,7 @@ fn battery_report_groups_fields_without_conflating_zero_and_missing_values() {
             .iter()
             .map(|battery| battery.heading.value.as_str())
             .collect::<Vec<_>>(),
-        ["Battery 1", "Battery 2"]
+        ["Battery 1", "Battery 2: External pack"]
     );
     assert_eq!(
         report.batteries[0]

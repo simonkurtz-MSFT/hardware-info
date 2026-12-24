@@ -543,6 +543,86 @@ fn dashboard_uses_regional_number_separators_for_battery_and_clocks() {
 
 // Positive tests
 #[test]
+fn device_headings_are_visually_separated_without_promoting_missing_rows() {
+    for (card, row) in [
+        (super::Card::Network, Row::found("", "Ethernet 1")),
+        (super::Card::Bluetooth, Row::found("", "Bluetooth 1")),
+        (
+            super::Card::OpticalDrives,
+            Row::found("", "Optical drive 1"),
+        ),
+        (super::Card::Memory, Row::found("", "Memory module 1")),
+        (super::Card::Power, Row::found("Battery", "Battery 1")),
+        (super::Card::Storage, Row::found("Drive", "Drive 1")),
+    ] {
+        assert!(super::device_heading(card, &row));
+        assert_eq!(super::row_top_gap(card, 2, &row), 12);
+    }
+    assert!(!super::device_heading(
+        super::Card::Power,
+        &Row::missing("Battery", "No battery detected")
+    ));
+    assert!(!super::device_heading(
+        super::Card::Storage,
+        &Row::missing("Drive", "unavailable")
+    ));
+}
+
+#[test]
+fn dashboard_distinguishes_setupapi_and_dxcore_gpu_inventories() {
+    let mut info = fixture_system();
+    info.gpus = vec!["Same GPU".into(), "Same GPU".into()];
+    let adapter = |index| DxCoreAdapter {
+        hardware_type: DxCoreHardwareType::Gpu,
+        index,
+        driver_description: None,
+        integrated: None,
+        dedicated_memory_bytes: None,
+        shared_memory_bytes: None,
+        physical: Vec::new(),
+    };
+    let dxcore = DxCoreSnapshot {
+        adapters: vec![adapter(0), adapter(1)],
+    };
+    let mut rows = fixture_rows(&info, &Snapshot::default(), TemperatureUnit::Celsius);
+    rows.update_live_with_dxcore(
+        &info,
+        &Snapshot::default(),
+        TemperatureUnit::Celsius,
+        &dxcore,
+    );
+    let headings: Vec<_> = rows
+        .graphics
+        .iter()
+        .filter(|row| super::device_heading(super::Card::Graphics, row))
+        .map(|row| row.value.as_str())
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            "GPU 1",
+            "GPU 2",
+            "Unattributed readings",
+            "DXCore GPU 1 (separate inventory)",
+            "DXCore GPU 2 (separate inventory)"
+        ]
+    );
+    assert_eq!(
+        super::row_top_gap(super::Card::Graphics, 0, &rows.graphics[0]),
+        0
+    );
+    let second = rows
+        .graphics
+        .iter()
+        .position(|row| row.value == "GPU 2")
+        .unwrap();
+    assert_eq!(
+        super::row_top_gap(super::Card::Graphics, second, &rows.graphics[second]),
+        12
+    );
+}
+
+#[test]
 fn dashboard_shows_dxcore_gpu_metrics_without_attributing_them_to_the_npu() {
     let mut info = fixture_system();
     info.gpus.push("Fixture GPU".into());

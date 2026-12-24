@@ -789,8 +789,36 @@ fn tray_recovery_targets_hardware_info_and_sends_only_the_privilege_flag() {
         compact
             .contains("hwnd=unsafe{FindWindowExW(null_mut(),hwnd,class.as_ptr(),title.as_ptr())}")
     );
-    assert_eq!(compact.matches("SendMessageTimeoutW(").count(), 1);
+    assert_eq!(compact.matches("SendMessageTimeoutW(").count(), 2);
     assert!(compact.contains("SendMessageTimeoutW(hwnd,WM_RECOVER_TRAY,usize::from(elevated),0,"));
+    assert!(compact.contains("SendMessageTimeoutW(self.ownerasHWND,WM_HIDE_FOR_HANDOFF,0,0,"));
+    assert!(compact.contains("window_has_version(hwnd,env!(\"CARGO_PKG_VERSION\"))"));
+}
+
+/// The version marker contains no payload and only grants synchronization to
+/// other processes; it must not migrate into the CLI or hardware library.
+#[test]
+fn version_reservation_is_confined_to_the_window_and_grants_no_mutation() {
+    let window = manifest_dir().join("src").join("ui").join("window.rs");
+    let mut files = Vec::new();
+    rust_sources(&manifest_dir().join("src"), &mut files);
+    for file in files {
+        let code = code_only(&read(&file));
+        if file != window {
+            for api in ["CreateMutexW(", "OpenMutexW(", "AddAccessAllowedAce("] {
+                assert!(!code.contains(api), "{} uses {api}", file.display());
+            }
+        }
+    }
+    let compact: String = code_only(&read(&window))
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(compact.matches("CreateMutexW(").count(), 1);
+    assert_eq!(compact.matches("OpenMutexW(").count(), 2);
+    assert_eq!(compact.matches("AddAccessAllowedAce(").count(), 1);
+    assert!(compact.contains("ACL_REVISION,SYNCHRONIZATION_SYNCHRONIZE,sid.as_mut_ptr().cast()"));
+    assert!(compact.contains("version_name(env!(\"CARGO_PKG_VERSION\"))"));
 }
 
 /// Letting one message past the integrity filter is what lets an elevated
