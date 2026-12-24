@@ -6,12 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
-
-- Make the MIT License item in About open a plain-text license included in release packages.
-
 ### Changed
 
+- Make the MIT License item in About open a plain-text license included in release packages.
 - Simplify the README to package essentials and a plain-text quick start.
 - Remove redundant release-check disclosure lines from the About menu.
 - Separate numbered GPU and NPU inventories and their properties, and distinguish independent DXCore
