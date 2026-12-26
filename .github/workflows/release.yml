@@ -19,6 +19,7 @@ jobs:
       commit: ${{ steps.validate.outputs.commit }}
       prerelease: ${{ steps.validate.outputs.prerelease }}
       latest_stable: ${{ steps.validate.outputs.latest_stable }}
+      tag_latest: ${{ steps.validate.outputs.tag_latest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +42,9 @@ jobs:
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           prerelease="$(node .github/scripts/release.cjs prerelease "$VERSION")"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          git tag --merged HEAD --list > "$RUNNER_TEMP/merged-tags.txt"
+          tag_latest="$(node .github/scripts/release.cjs latest-stable-tag "$VERSION" "$RUNNER_TEMP/merged-tags.txt")"
+          echo "tag_latest=$tag_latest" >> "$GITHUB_OUTPUT"
           if [ "$prerelease" = true ]; then
             echo "latest_stable=false" >> "$GITHUB_OUTPUT"
           else
@@ -71,7 +75,7 @@ jobs:
         shell: pwsh
         env:
           RELEASE_VERSION: ${{ github.ref_name }}
-          STORE_LATEST_STABLE: ${{ needs.validate.outputs.latest_stable }}
+          STORE_LATEST_STABLE: ${{ needs.validate.outputs.tag_latest }}
           STORE_PACKAGE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
           STORE_PACKAGE_PUBLISHER: ${{ vars.STORE_PACKAGE_PUBLISHER }}
           STORE_DISPLAY_NAME: ${{ vars.STORE_DISPLAY_NAME }}

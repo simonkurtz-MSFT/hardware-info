@@ -74,8 +74,8 @@ ignores a saved Administrator preference, removes the Run as menu, and cannot la
 because Microsoft says Store apps requiring elevation for any functionality are not accepted
 ([desktop packaging requirements](https://learn.microsoft.com/windows/msix/desktop/desktop-to-uwp-prepare)).
 
-The release job produces `hardware-info-<version>-windows-x64.msix` and `hardware-info-<version>-windows-arm64.msix` only when the tagged stable version is strictly newer than every existing
-published stable SemVer release and all four repository Actions variables are set:
+The release job produces `hardware-info-<version>-windows-x64.msix` and `hardware-info-<version>-windows-arm64.msix` only when the tagged stable version is strictly newer than every stable SemVer
+tag already merged into `main` and all four repository Actions variables are set:
 `STORE_PACKAGE_NAME`, `STORE_PACKAGE_PUBLISHER`, `STORE_DISPLAY_NAME`, and `STORE_PUBLISHER_DISPLAY_NAME`. Copy these values exactly from the app's reserved name and **Product identity** page in
 Partner Center; they are package metadata, not secrets. If none are configured, releases continue to contain the existing ZIP assets only. A partial configuration stops packaging rather than
 silently producing incomplete packages.
@@ -89,9 +89,13 @@ The workflow reads all pages of GitHub releases and compares numeric SemVer comp
 comparing existing releases; an equal version is not newer. The GitHub Latest badge is not used. Failed or malformed release lookups stop the release rather than guessing. The check is repeated before
 draft creation and publication when MSIX files were built; an independently published release can still race the final check. The existing ZIP release workflow and Latest badge behavior are unchanged.
 
+For an already-published stable release that is missing both Store packages, a repository owner can dispatch the **Repair published stable release MSIX** workflow. It requires the exact immutable
+tag, an explicit `UPLOAD_MSIX_<version>` confirmation, all four Store identity variables, and a clean build with no existing MSIX assets. It downloads the existing ZIP assets and checksum manifest,
+builds both MSIX packages, replaces only the checksum manifest, and appends the missing packages. It never replaces an existing Store package or republishes a release.
+
 Before submission, install and test each architecture's package on a clean Windows 11 device under a standard user, run the Windows App Certification Kit, and verify update and uninstall behavior.
-Partner Center also requires the Store listing, screenshots, age rating and a privacy-policy URL. The Store identity and listing are not configured here: this worktree has no Partner Center account
-access, so no Store package is emitted until the app is reserved and the four repository variables are deliberately configured. This workflow does not contact Partner Center or publish the app.
+Partner Center also requires the Store listing, screenshots, age rating and a privacy-policy URL. The package identity is configured in repository Actions variables, but this worktree has no Partner
+Center account access and does not configure the Store listing. The workflow prepares packages for owner-reviewed Partner Center submission; it does not contact Partner Center or publish the app.
 
 ## Failure and retry
 

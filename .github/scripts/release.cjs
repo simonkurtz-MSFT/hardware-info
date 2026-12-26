@@ -88,6 +88,31 @@ function isLatestStable(version, pages) {
   return latest;
 }
 
+function isLatestStableTag(version, tags) {
+  assertVersion(version);
+  if (isPrerelease(version)) return false;
+  if (typeof tags !== 'string') {
+    throw new Error('Merged tag list must be a string');
+  }
+  const candidate = version.split('.').map(BigInt);
+  let latest = true;
+  for (const tag of tags.split(/\r?\n/)) {
+    const match = STABLE_RELEASE_PATTERN.exec(tag);
+    if (!match || match[0] !== tag) continue;
+    const existing = match.slice(1, 4).map(BigInt);
+    for (let i = 0; i < 3; i++) {
+      if (existing[i] !== candidate[i]) {
+        if (existing[i] > candidate[i]) latest = false;
+        break;
+      }
+      if (i === 2) {
+        break;
+      }
+    }
+  }
+  return latest;
+}
+
 function validateInputs(version, manifest, lock, changelog) {
   assertVersion(version);
   const packageSection = manifest.match(MANIFEST_PACKAGE_PATTERN);
@@ -168,6 +193,8 @@ if (require.main === module) {
       console.log(isPrerelease(version));
     } else if (command === 'latest-stable') {
       console.log(isLatestStable(version, JSON.parse(fs.readFileSync(directory, 'utf8'))));
+    } else if (command === 'latest-stable-tag') {
+      console.log(isLatestStableTag(version, fs.readFileSync(directory, 'utf8')));
     } else if (command === 'asset-names') {
       console.log(assetNames(version, includeStorePackages).join('\n'));
     } else if (command === 'checksums') {
@@ -184,4 +211,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { assertVersion, isPrerelease, isLatestStable, validateInputs, assetNames, checksums, verify };
+module.exports = { assertVersion, isPrerelease, isLatestStable, isLatestStableTag, validateInputs, assetNames, checksums, verify };

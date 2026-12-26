@@ -115,7 +115,7 @@ foreach ($arch in @(
             -Version "$version.0" `
             -Architecture $arch.Name
     } elseif ($env:STORE_LATEST_STABLE -ne 'true') {
-        Write-Host 'Microsoft Store packages require the highest stable SemVer release; this release contains ZIP assets only.'
+        Write-Host 'Microsoft Store packages require the highest stable SemVer tag merged into main; this release contains ZIP assets only.'
     } else {
         Write-Host 'Microsoft Store identity is not configured; this release contains ZIP assets only.'
     }
