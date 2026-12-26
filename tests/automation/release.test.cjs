@@ -97,6 +97,11 @@ test('Store packages are restricted to a new highest published stable SemVer', (
   assert.throws(() => release.isLatestStable('1.0.0', {}), /response/);
   assert.throws(() => release.isLatestStable('1.0.0', [[{ tag_name: '1.0.0' }]]), /record/);
   assert.throws(() => release.isLatestStable('invalid', [[]]), /SemVer/);
+  assert.equal(release.isLatestStableTag('1.3.2', '1.3.2\n1.3.1\n1.3.0\n'), true);
+  assert.equal(release.isLatestStableTag('1.3.1', '1.3.2\n1.3.1\n'), false);
+  assert.equal(release.isLatestStableTag('1.3.2-beta.1', '1.3.1\n'), false);
+  assert.equal(release.isLatestStableTag('1.3.2', 'v1.3.2+build.1\n1.3.1\n'), true);
+  assert.throws(() => release.isLatestStableTag('1.3.2', null), /tag list/);
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hardware-release-list-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -114,12 +119,27 @@ test('release workflow gates Store packaging and verifies downloaded MSIX assets
   const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/release.yml'), 'utf8');
   const packager = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-release.ps1'), 'utf8');
   assert.match(workflow, /gh api --paginate --slurp "repos\/\$REPOSITORY\/releases\?per_page=100"/);
-  assert.match(workflow, /STORE_LATEST_STABLE: \$\{\{ needs\.validate\.outputs\.latest_stable \}\}/);
+  assert.match(workflow, /tag_latest="\$\(node \.github\/scripts\/release\.cjs latest-stable-tag "\$VERSION" "\$RUNNER_TEMP\/merged-tags\.txt"\)"/);
+  assert.match(workflow, /STORE_LATEST_STABLE: \$\{\{ needs\.validate\.outputs\.tag_latest \}\}/);
   assert.match(packager, /\$env:STORE_LATEST_STABLE -eq 'true'/);
   assert.match(packager, /Prereleases cannot produce Microsoft Store packages/);
   assert.equal((workflow.match(/^\s+check_store_latest$/gm) ?? []).length, 2);
   assert.match(workflow, /--pattern '\*\.msix'/);
   assert.match(workflow, /verify "\$VERSION" "\$RUNNER_TEMP\/downloaded" "\$STORE_PACKAGES"/);
+});
+
+test('published-release repair workflow requires explicit confirmation and refuses existing packages', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../../.github/workflows/repair-msix.yml'), 'utf8');
+  const script = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/repair-msix.ps1'), 'utf8');
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /UPLOAD_MSIX_<version>/);
+  assert.match(workflow, /repair-msix\.ps1/);
+  assert.match(script, /UPLOAD_MSIX_\$Version/);
+  assert.match(script, /MSIX repair refuses to replace an existing Store package/);
+  assert.match(script, /A Store package appeared while repair was running/);
+  assert.match(script, /verify \$Version \$repairDirectory false/);
+  assert.match(script, /checksums \$Version \$repairDirectory true/);
+  assert.match(script, /release upload \$Version/);
 });
 
 test('requires matching manifest, lockfile and reviewed version notes', () => {

@@ -1,0 +1,53 @@
+name: Repair published stable release MSIX
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable SemVer tag to repair
+        required: true
+        type: string
+      confirm:
+        description: Enter UPLOAD_MSIX_<version> to authorize
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: repair-msix-${{ github.event.inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      STORE_PACKAGE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
+      STORE_PACKAGE_PUBLISHER: ${{ vars.STORE_PACKAGE_PUBLISHER }}
+      STORE_DISPLAY_NAME: ${{ vars.STORE_DISPLAY_NAME }}
+      STORE_PUBLISHER_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.inputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Windows x64 and ARM64 build targets
+        shell: pwsh
+        run: |
+          .\start.ps1 setup --target x64
+          .\start.ps1 setup --target arm64
+      - name: Build and upload missing MSIX packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPAIR_REPOSITORY: ${{ github.repository }}
+          REPAIR_VERSION: ${{ github.event.inputs.version }}
+          REPAIR_CONFIRM: ${{ github.event.inputs.confirm }}
+        run: |
+          .github\scripts\repair-msix.ps1 `
+            -Version $env:REPAIR_VERSION `
+            -Confirm $env:REPAIR_CONFIRM `
+            -Repository $env:REPAIR_REPOSITORY
