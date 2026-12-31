@@ -88,7 +88,8 @@ reference assets were copied and the tests make no network requests.
 
 Release packaging renders `docs/privacy.md` as root-level `privacy.txt` using `.github/scripts/privacy-text.cjs`;
 `tests/automation/privacy-text.test.cjs` covers the supported formatting and missing-input failures.
-The ZIP smoke check rejects a `docs` folder or unexpected root entries.
+The ZIP and MSIX packages include this rendered local policy; the ZIP smoke check rejects a `docs`
+folder or unexpected root entries.
 
 `src/ui/view.rs` prepares dashboard rows and makes layout decisions without Win32 calls.
 `src/ui/sampling.rs` owns worker polling, storage cadence and the latest-sample mailbox; its fixture

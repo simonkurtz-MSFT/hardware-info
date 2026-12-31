@@ -67,8 +67,9 @@ release is explicitly marked Latest, including an older maintenance release. Rel
 
 ## Microsoft Store MSIX packages
 
-The Store package contains the Hardware Info window executable and a plain-text `license.txt`, not
-the CLI. The `microsoft-store` Cargo feature builds a separate standard-user variant: it always
+The Store package contains the Hardware Info window executable and plain-text `license.txt` and
+`privacy.txt` files, not the CLI. The privacy text is rendered from `docs/privacy.md` during
+packaging, and About opens that local packaged copy. The `microsoft-store` Cargo feature builds a separate standard-user variant: it always
 starts at medium integrity,
 ignores a saved Administrator preference, removes the Run as menu, and cannot launch either privilege handoff. The ordinary ZIP builds retain their existing behavior. This distinction is required
 because Microsoft says Store apps requiring elevation for any functionality are not accepted

@@ -27,11 +27,6 @@ pub const ID_PRIVACY_POLICY: u32 = 2004;
 pub const ID_LICENSE: u32 = 2005;
 pub const AUTHOR_WEBSITE_URL: &str = "https://www.simondoescloud.com";
 pub const SOURCE_CODE_URL: &str = "https://github.com/simonkurtz-MSFT/hardware-info";
-pub const PRIVACY_POLICY_URL: &str = concat!(
-    "https://github.com/simonkurtz-MSFT/hardware-info/blob/v",
-    env!("CARGO_PKG_VERSION"),
-    "/docs/privacy.md"
-);
 
 /// Height of the menu bar across the top of the window, in 96-DPI pixels.
 pub const BAR_HEIGHT: i32 = 36;

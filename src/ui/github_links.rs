@@ -11,7 +11,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use hardware_info::win::wide;
 
-use crate::menu::{AUTHOR_WEBSITE_URL, PRIVACY_POLICY_URL, SOURCE_CODE_URL};
+use crate::menu::{AUTHOR_WEBSITE_URL, SOURCE_CODE_URL};
 
 /// Called only after the About website command is explicitly activated.
 pub fn open_author_website(owner: HWND) -> Result<(), isize> {
@@ -51,24 +51,19 @@ pub fn open_source_code(owner: HWND) -> Result<(), isize> {
     if result > 32 { Ok(()) } else { Err(result) }
 }
 
-/// Opens the packaged privacy policy, or this build's fixed GitHub copy when
-/// `privacy.txt` is absent beside the executable.
+/// Opens the packaged privacy policy, or the checked-in policy in a development build.
 pub fn open_privacy_policy(owner: HWND) -> Result<(), isize> {
-    let destination = std::env::current_exe()
-        .ok()
-        .map(|executable| privacy_policy_target(&executable))
-        .unwrap_or(PrivacyPolicyTarget::GitHub);
-    let destination = match destination {
-        PrivacyPolicyTarget::Local(path) => path
-            .as_os_str()
-            .encode_wide()
-            .chain(once(0))
-            .collect::<Vec<_>>(),
-        PrivacyPolicyTarget::GitHub => wide(PRIVACY_POLICY_URL),
-    };
+    let executable =
+        std::env::current_exe().map_err(|error| error.raw_os_error().unwrap_or(-1) as isize)?;
+    let destination = privacy_policy_target(&executable).ok_or(-1isize)?;
+    let destination = destination
+        .as_os_str()
+        .encode_wide()
+        .chain(once(0))
+        .collect::<Vec<_>>();
     let verb = wide("open");
-    // SAFETY: the selected destination is either the fixed versioned HTTPS
-    // policy URL or a NUL-terminated path derived beside this executable.
+    // SAFETY: the destination is a NUL-terminated local path derived from this
+    // executable, and both strings remain live through the call.
     let result = unsafe {
         ShellExecuteW(
             owner,
@@ -135,17 +130,25 @@ pub fn open_release(owner: HWND, tag: &str) -> Result<(), isize> {
     if result > 32 { Ok(()) } else { Err(result) }
 }
 
-enum PrivacyPolicyTarget {
-    Local(PathBuf),
-    GitHub,
-}
-
-fn privacy_policy_target(executable: &Path) -> PrivacyPolicyTarget {
+fn privacy_policy_target(executable: &Path) -> Option<PathBuf> {
     let local = executable
         .parent()
         .map(|directory| directory.join("privacy.txt"))
         .filter(|path| path.is_file());
-    local.map_or(PrivacyPolicyTarget::GitHub, PrivacyPolicyTarget::Local)
+    #[cfg(debug_assertions)]
+    {
+        local.or_else(|| {
+            Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("docs")
+                    .join("privacy.md"),
+            )
+        })
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        local
+    }
 }
 
 fn license_target(executable: &Path) -> PathBuf {
@@ -185,8 +188,7 @@ fn parse_tag_semver(tag: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::PRIVACY_POLICY_URL;
-    use super::{PrivacyPolicyTarget, license_target, privacy_policy_target};
+    use super::{license_target, privacy_policy_target};
     use std::{fs, path::PathBuf};
 
     // Positive tests
@@ -198,33 +200,33 @@ mod tests {
         fs::write(root.join("privacy.txt"), "Privacy policy").expect("write policy fixture");
         let executable = root.join("Hardware Info.exe");
 
-        assert!(matches!(
+        assert_eq!(
             privacy_policy_target(&executable),
-            PrivacyPolicyTarget::Local(path) if path == root.join("privacy.txt")
-        ));
+            Some(root.join("privacy.txt"))
+        );
         fs::remove_file(root.join("privacy.txt")).expect("remove policy fixture");
         fs::remove_dir(root).expect("remove fixture directory");
     }
 
     // Negative tests
     #[test]
-    fn privacy_policy_falls_back_when_the_packaged_document_is_missing() {
-        let executable = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("privacy-policy-test")
-            .join("Hardware Info.exe");
-
-        assert!(matches!(
-            privacy_policy_target(&executable),
-            PrivacyPolicyTarget::GitHub
+    fn privacy_policy_uses_the_checked_in_local_document_when_unbundled() {
+        let root = std::env::temp_dir().join(format!(
+            "hardware-info-policy-missing-{}",
+            std::process::id()
         ));
+        fs::create_dir(&root).expect("create isolated policy fixture");
+        let executable = root.join("Hardware Info.exe");
+
         assert_eq!(
-            PRIVACY_POLICY_URL,
-            format!(
-                "https://github.com/simonkurtz-MSFT/hardware-info/blob/v{}/docs/privacy.md",
-                env!("CARGO_PKG_VERSION")
+            privacy_policy_target(&executable),
+            Some(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("docs")
+                    .join("privacy.md")
             )
         );
+        fs::remove_dir(root).expect("remove fixture directory");
     }
 
     // Positive tests

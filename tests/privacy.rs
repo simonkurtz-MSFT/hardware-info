@@ -616,8 +616,9 @@ fn about_shell_links_open_only_approved_destinations_on_activation() {
     assert!(compact.contains("pubfnopen_source_code(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("letdestination=wide(SOURCE_CODE_URL);"));
     assert!(compact.contains("pubfnopen_privacy_policy(owner:HWND)->Result<(),isize>"));
-    assert!(compact.contains("wide(PRIVACY_POLICY_URL)"));
     assert!(compact.contains("directory.join(\"privacy.txt\")"));
+    assert!(compact.contains("join(\"docs\").join(\"privacy.md\")"));
+    assert!(!compact.contains("PRIVACY_POLICY_URL"));
     assert!(compact.contains("pubfnopen_license(owner:HWND)->Result<(),isize>"));
     assert!(compact.contains("directory.join(\"license.txt\")"));
     assert!(compact.contains("PathBuf::from(env!(\"CARGO_MANIFEST_DIR\")).join(\"LICENSE\")"));
@@ -628,6 +629,16 @@ fn about_shell_links_open_only_approved_destinations_on_activation() {
     ));
     assert!(compact.contains("ifresult>32{Ok(())}else{Err(result)}"));
 
+    let packager = read(
+        &root
+            .join(".github")
+            .join("scripts")
+            .join("package-msix.ps1"),
+    );
+    assert!(packager.contains("privacy-text.cjs"));
+    assert!(packager.contains("docs\\privacy.md"));
+    assert!(packager.contains("'privacy.txt'"));
+
     let menu = read(&root.join("src").join("ui").join("menu.rs"));
     assert!(
         menu.contains("pub const AUTHOR_WEBSITE_URL: &str = \"https://www.simondoescloud.com\";")
@@ -635,9 +646,8 @@ fn about_shell_links_open_only_approved_destinations_on_activation() {
     assert!(menu.contains(
         "pub const SOURCE_CODE_URL: &str = \"https://github.com/simonkurtz-MSFT/hardware-info\";"
     ));
-    assert!(menu.contains("https://github.com/simonkurtz-MSFT/hardware-info/blob/v"));
-    assert!(menu.contains("\"/docs/privacy.md\""));
-    assert!(menu.contains("env!(\"CARGO_PKG_VERSION\")"));
+    assert!(!menu.contains("https://github.com/simonkurtz-MSFT/hardware-info/blob/v"));
+    assert!(!menu.contains("\"/docs/privacy.md\""));
     let mut files = Vec::new();
     rust_sources(&root.join("src"), &mut files);
     for file in files {
