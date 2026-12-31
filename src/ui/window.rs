@@ -3524,9 +3524,7 @@ unsafe extern "system" fn window_proc(
         if let Err(code) = crate::github_links::open_privacy_policy(hwnd) {
             let title = wide("Hardware Info");
             let text = wide(&format!(
-                "Could not open the privacy policy (Windows Shell error {code}).\n\
-                 Open {} in your browser manually.",
-                menu::PRIVACY_POLICY_URL
+                "Could not open the local privacy policy file (error {code})."
             ));
             // SAFETY: hwnd is live, and both terminated strings outlive the dialog.
             unsafe { MessageBoxW(hwnd, text.as_ptr(), title.as_ptr(), MB_OK | MB_ICONERROR) };

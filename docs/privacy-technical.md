@@ -11,14 +11,13 @@ device details or settings are passed to the browser.
 The browser makes its own request. The website can see the public IP address, request time and normal browser request metadata; the browser may also use its own cookies. The app cannot control the
 browser's subsequent behavior. This permission does not enable networking in the app, telemetry, release checks or any other URL. The CLI and shared library remain offline.
 
-About's Privacy Policy command links to the policy. On deliberate activation, the separate `ShellExecuteW`
-call in `src/ui/github_links.rs` opens `privacy.txt` beside the running executable when that file
-exists. Otherwise it opens the fixed
-`https://github.com/simonkurtz-MSFT/hardware-info/blob/v<CARGO_PKG_VERSION>/docs/privacy.md` page
-for this build. The source-repository and author-website links also open only their fixed
-destinations. No arguments or working directory are supplied, and failures are shown in a dialog.
-The source guard pins the destinations, local path rule and explicit command activation. No crate,
-Windows feature or DLL allowlist changed; `shell32.dll` was already used by elevation and the tray.
+About's Privacy Policy command opens the local `privacy.txt` beside the running executable,
+including the copy packaged with the MSIX. A development build without that file opens the
+checked-in `docs/privacy.md` instead. It never falls back to a GitHub URL. The source-repository
+and author-website links also open only their fixed destinations. No arguments or working directory
+are supplied, and failures are shown in a dialog. The source guard pins the local path rule and
+explicit command activation. No crate, Windows feature or DLL allowlist changed; `shell32.dll` was
+already used by elevation and the tray.
 About's MIT License command opens the packaged `license.txt` beside the executable. In a development
 build, it uses the checked-in `LICENSE` file instead. This path is local and is not sent to a browser.
 
@@ -60,7 +59,7 @@ The current build provides the following guarantees:
 - **No code loading; narrow launch exceptions.** It never loads libraries at run time. The window may start **itself** through the UAC prompt or with the interactive shell's standard-user token when
   switching Run as modes (see [Administrator elevation](#administrator-elevation)). It may also open
   only the explicitly selected About destinations described above: the author website, source
-  repository, release page, or local/versioned privacy policy. No other document or URL may be opened.
+  repository, release page, or local privacy policy. No other document or URL may be opened.
 - **No app-owned sensor data at rest.** Readings, device details and history are never saved by the app; closing the window discards them. Optional low/high tracking is in-memory only and is cleared
   when disabled or when the window closes. Copy writes only the values you request to the Windows
   clipboard, where Windows or another clipboard manager may apply its configured history or synchronization behavior. The window saves only local preferences (see [What it writes](#what-it-writes)).
@@ -242,7 +241,7 @@ these preferences and reads and writes nothing.
    The handoff exceptions are confined to `src/ui/elevation.rs`: one `ShellExecuteExW` call with the `runas` verb,
    this program's own path and generated numeric settings arguments; and one `CreateProcessWithTokenW` call using the interactive shell token and this program's own path. Separate checks pin the child
    image/token verification, query-only shell process access, bounded cleanup, and settings-store impersonation plus `RegOpenCurrentUser`. Pinned `ShellExecuteW` calls in
-   `src/ui/github_links.rs` may open only the fixed author website, source repository, validated release page, or local/versioned privacy policy with `open`, no arguments and explicit
+   `src/ui/github_links.rs` may open only the fixed author website, source repository, validated release page, or local privacy policy with `open`, no arguments and explicit
    command activation.
    The only other use of the Shell API allowed is the fixed list of names
    `src/ui/tray.rs` imports (add, set the version of and delete one notification-area icon); a third test pins that list, the four `Shell_NotifyIconW` calls, the tooltip and the absence of balloon

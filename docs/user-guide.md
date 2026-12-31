@@ -118,9 +118,10 @@ newer matching release is found, its green version link appears below the instal
 About and in the footer. Release status and the GitHub request-metadata notice appear in About's
 Releases section. When shown, Last checked is the local date and time (including seconds) when the
 check started; it is kept only for the current session. Select either version link to open that release on GitHub; the browser makes its
-own request. About's Privacy Policy command links to the packaged `privacy.txt` beside the executable,
-or to this build's versioned GitHub policy page if the local file is absent. Existing explicit
-opt-ins are carried forward as the corresponding channel.
+own request. About's Privacy Policy command opens the packaged `privacy.txt` beside the executable.
+In a development build without that package copy, it opens the checked-in `docs/privacy.md`;
+it never falls back to a GitHub policy URL. Existing explicit opt-ins are carried forward as the
+corresponding channel.
 About's MIT License command opens the plain-text `license.txt` beside the executable; development
 builds use the repository's `LICENSE` file.
 

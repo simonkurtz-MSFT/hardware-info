@@ -67,6 +67,9 @@ try {
     New-Item -ItemType Directory -Path $assets -Force | Out-Null
     Copy-Item -LiteralPath $Executable -Destination (Join-Path $stage 'Hardware Info.exe')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\LICENSE') -Destination (Join-Path $stage 'license.txt')
+    & node (Join-Path $PSScriptRoot 'privacy-text.cjs') `
+        (Join-Path $PSScriptRoot '..\..\docs\privacy.md') `
+        (Join-Path $stage 'privacy.txt')
 
     $manifestPath = Join-Path $stage 'AppxManifest.xml'
     $manifest = [System.Xml.XmlDocument]::new()
@@ -142,6 +145,7 @@ try {
         'AppxManifest.xml',
         'Hardware Info.exe',
         'license.txt',
+        'privacy.txt',
         'Assets\StoreLogo.png',
         'Assets\Square44x44Logo.png',
         'Assets\Square150x150Logo.png'

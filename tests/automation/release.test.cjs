@@ -71,6 +71,9 @@ test('classifies only valid prerelease tags for publishing', () => {
 
 test('Store icon source is a 300-pixel square and package generation does not resample executable extraction', () => {
   const packager = fs.readFileSync(path.resolve(__dirname, '../../.github/scripts/package-msix.ps1'), 'utf8');
+  assert.match(packager, /privacy-text\.cjs/);
+  assert.match(packager, /privacy\.txt/);
+  assert.match(packager, /docs\\privacy\.md/);
   assert.match(packager, /packaging\\Assets\\StoreIcon\.png/);
   assert.match(packager, /Width -ne 300/);
   assert.match(packager, /HighQualityBicubic/);
