@@ -34,6 +34,15 @@ jobs:
           ref: ${{ github.event.inputs.version }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-msix-repair-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ github.event.inputs.version }}
+          restore-keys: |
+            cargo-msix-repair-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
       - name: Set up Windows x64 and ARM64 build targets
         shell: pwsh
         run: |

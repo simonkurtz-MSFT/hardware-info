@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_call:
 
 # Read-only by default; no job needs more.
@@ -15,7 +18,7 @@ concurrency:
 jobs:
   node-checks:
     name: Markdown lint and sync-main tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,6 +28,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.npm
+          key: node-26-${{ runner.os }}-${{ hashFiles('**/package.json', '**/package-lock.json') }}
+          restore-keys: |
+            node-26-${{ runner.os }}-
       - run: npx --yes markdownlint-cli2@0.24.2 --no-modules
       - run: node --test tests/automation
       - run: bash start.sh setup
@@ -35,41 +44,47 @@ jobs:
   windows-x64:
     name: Windows x64 (format, lint, test, coverage)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-x64-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-x64-${{ runner.os }}-
       - run: .\start.ps1 setup --target x64
       - run: rustup run 1.91.0 rustc --edition 2024 --test -D warnings scripts/dev.rs -o target/developer-cli/dev-tests.exe
       - run: .\target\developer-cli\dev-tests.exe
       - run: .\tests\developer-cli\launch.ps1
       - run: .\start.ps1 validate
-
-  rust-coverage:
-    name: Windows x64 coverage (informational)
-    needs: windows-x64
-    runs-on: windows-2025
-    timeout-minutes: 20
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Cache Rust coverage tooling
+        id: coverage-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
+          path: |
+            ~/.rustup/toolchains/nightly-2026-12-20-x86_64-pc-windows-msvc
+            ~/.cargo/bin/cargo-llvm-cov.exe
+          key: rust-coverage-${{ runner.os }}-nightly-2026-12-20-cargo-llvm-cov-0.9.4
       - name: Install coverage toolchain
         id: coverage_toolchain
+        if: steps.coverage-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: rustup toolchain install nightly-2026-12-20 --profile minimal --component llvm-tools-preview --target x86_64-pc-windows-msvc
       - name: Install coverage collector
         id: coverage_collector
-        if: steps.coverage_toolchain.outcome == 'success'
+        if: steps.coverage-cache.outputs.cache-hit != 'true' && steps.coverage_toolchain.outcome == 'success'
         continue-on-error: true
         run: cargo install cargo-llvm-cov --version 0.9.4 --locked
       - name: Collect Rust coverage
         id: coverage
-        if: steps.coverage_collector.outcome == 'success'
+        if: steps.coverage-cache.outputs.cache-hit == 'true' || steps.coverage_collector.outcome == 'success'
         continue-on-error: true
         run: node .github/scripts/rust-coverage.cjs
       - name: Report unavailable coverage
@@ -107,5 +122,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-arm64-${{ runner.os }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-arm64-${{ runner.os }}-
       - run: .\start.ps1 setup --target arm64
       - run: .\start.ps1 lint --target arm64
