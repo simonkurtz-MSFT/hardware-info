@@ -117,16 +117,49 @@ fn storage_queries_use_the_fixed_read_only_request_shapes() {
 // Positive tests
 #[test]
 fn storage_bus_types_report_supported_connections_and_conservative_locations() {
-    for (raw, expected_bus, expected_location) in [
-        (3, StorageBus::Ata, StorageLocation::Internal),
-        (7, StorageBus::Usb, StorageLocation::External),
-        (11, StorageBus::Sata, StorageLocation::Internal),
-        (17, StorageBus::Nvme, StorageLocation::Internal),
-        (4, StorageBus::Ieee1394, StorageLocation::External),
-        (9, StorageBus::Iscsi, StorageLocation::Unknown),
+    for (raw, expected_bus, expected_label, expected_location) in [
+        (1, StorageBus::Scsi, "SCSI", StorageLocation::Unknown),
+        (2, StorageBus::Atapi, "ATAPI", StorageLocation::Internal),
+        (3, StorageBus::Ata, "ATA", StorageLocation::Internal),
+        (
+            4,
+            StorageBus::Ieee1394,
+            "IEEE 1394",
+            StorageLocation::External,
+        ),
+        (
+            6,
+            StorageBus::FibreChannel,
+            "Fibre Channel",
+            StorageLocation::Unknown,
+        ),
+        (7, StorageBus::Usb, "USB", StorageLocation::External),
+        (8, StorageBus::Raid, "RAID", StorageLocation::Unknown),
+        (9, StorageBus::Iscsi, "iSCSI", StorageLocation::Unknown),
+        (10, StorageBus::Sas, "SAS", StorageLocation::Unknown),
+        (11, StorageBus::Sata, "SATA", StorageLocation::Internal),
+        (12, StorageBus::Sd, "SD", StorageLocation::Unknown),
+        (13, StorageBus::Mmc, "MMC", StorageLocation::Unknown),
+        (14, StorageBus::Virtual, "Virtual", StorageLocation::Unknown),
+        (
+            15,
+            StorageBus::FileBackedVirtual,
+            "File-backed virtual",
+            StorageLocation::Unknown,
+        ),
+        (
+            16,
+            StorageBus::Spaces,
+            "Storage Spaces",
+            StorageLocation::Unknown,
+        ),
+        (17, StorageBus::Nvme, "NVMe", StorageLocation::Internal),
+        (18, StorageBus::Scm, "SCM", StorageLocation::Unknown),
+        (19, StorageBus::Ufs, "UFS", StorageLocation::Unknown),
     ] {
         let bus = parse_storage_bus(&storage_descriptor(raw, 64)).unwrap();
         assert_eq!(bus, expected_bus);
+        assert_eq!(bus.label(), expected_label);
         assert_eq!(bus.location(), expected_location);
     }
 }
@@ -135,10 +168,16 @@ fn storage_bus_types_report_supported_connections_and_conservative_locations() {
 #[test]
 fn malformed_or_unrecognized_storage_bus_descriptors_stay_unavailable() {
     assert_eq!(parse_storage_bus(&[]), None);
+    let mut old_version = storage_descriptor(7, 36);
+    write_u32(&mut old_version, 0, 35);
+    assert_eq!(parse_storage_bus(&old_version), None);
     assert_eq!(parse_storage_bus(&storage_descriptor(7, 35)), None);
     assert_eq!(parse_storage_bus(&storage_descriptor(7, 36)[..28]), None);
     assert_eq!(parse_storage_bus(&storage_descriptor(7, 36)[..32]), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(7, 36)[..35]), None);
     assert_eq!(parse_storage_bus(&storage_descriptor(0, 36)), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(5, 36)), None);
+    assert_eq!(parse_storage_bus(&storage_descriptor(20, 36)), None);
     assert_eq!(parse_storage_bus(&storage_descriptor(u32::MAX, 36)), None);
 }
 
@@ -429,6 +468,23 @@ fn storage_inventory_caps_device_work_and_marks_truncation_partial() {
 
     assert_eq!(snapshot.devices.len(), 64);
     assert_eq!(snapshot.availability, StorageAvailability::Partial);
+}
+
+#[test]
+fn storage_inventory_accepts_exactly_the_device_limit() {
+    let paths = vec![(vec![0], None); 64];
+    let mut reads = 0;
+    let snapshot = collect_paths(paths, true, &mut |_, label| {
+        reads += 1;
+        Some(StorageDevice {
+            label,
+            handle_opened: true,
+            ..StorageDevice::default()
+        })
+    });
+    assert_eq!(reads, 64);
+    assert_eq!(snapshot.devices.len(), 64);
+    assert_eq!(snapshot.availability, StorageAvailability::Available);
 }
 
 // Negative tests
