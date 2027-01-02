@@ -112,6 +112,10 @@ fn battery_availability_and_charger_changes_invalidate_the_view() {
             charger_watts: Some(60),
             ..base.clone()
         },
+        Snapshot {
+            power_source: Some(PowerSource::Ac),
+            ..base.clone()
+        },
     ] {
         assert!(base.differs_beyond_live(&changed));
     }

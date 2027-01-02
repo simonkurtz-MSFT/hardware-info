@@ -33,6 +33,18 @@ fn classifies_only_explicit_wireless_and_ethernet_names() {
 }
 
 #[test]
+fn network_classification_checks_description_case_insensitively_and_prefers_wifi() {
+    for (name, description, expected) in [
+        ("Adapter", Some("WIRELESS"), AdapterKind::Wifi),
+        ("Adapter", Some("802.3 controller"), AdapterKind::Ethernet),
+        ("Gigabit Ethernet", Some("WiFi radio"), AdapterKind::Wifi),
+        ("Adapter", Some("Bluetooth"), AdapterKind::OtherNetwork),
+    ] {
+        assert_eq!(classify_network_adapter(name, description), expected);
+    }
+}
+
+#[test]
 fn present_adapter_properties_are_kept_without_connection_state() {
     let adapter = adapter_from_properties(
         AdapterKind::Wifi,

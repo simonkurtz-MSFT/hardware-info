@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Expand shared-library tests for optical and network classification, storage boundaries, locale
+  validation and power-source changes.
+
 ## [1.3.3] - 2027-01-02
 
 ### Added

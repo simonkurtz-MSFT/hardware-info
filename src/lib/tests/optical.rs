@@ -13,6 +13,38 @@ fn optical_kind_is_derived_only_from_descriptive_names() {
 }
 
 #[test]
+fn recognizes_optical_aliases_and_prefers_higher_capacity_media() {
+    for (name, description, expected) in [
+        ("Drive", Some("BD-ROM"), OpticalDriveKind::BluRay),
+        ("UHD drive", None, OpticalDriveKind::BluRay),
+        ("SuperDrive", None, OpticalDriveKind::Dvd),
+        ("CD/RW", None, OpticalDriveKind::Cd),
+        ("Compact Disc", None, OpticalDriveKind::Cd),
+        ("CD drive", None, OpticalDriveKind::Cd),
+        ("DVD and CD-ROM", None, OpticalDriveKind::Dvd),
+        ("DVD drive", Some("Blu-ray"), OpticalDriveKind::BluRay),
+    ] {
+        assert_eq!(classify(name, description), expected, "{name}");
+    }
+}
+
+#[test]
+fn optical_description_supplies_a_cleaned_name_when_friendly_name_is_blank() {
+    let drive = drive_from_properties(
+        Some(" \t "),
+        Some("  USB   DVD drive  "),
+        Some(" \n "),
+        Some(" USB "),
+    )
+    .unwrap();
+    assert_eq!(drive.name, "USB DVD drive");
+    assert_eq!(drive.description.as_deref(), Some("USB DVD drive"));
+    assert_eq!(drive.kind, OpticalDriveKind::Dvd);
+    assert_eq!(drive.manufacturer, None);
+    assert_eq!(drive.bus.as_deref(), Some("USB"));
+}
+
+#[test]
 fn optical_inventory_keeps_multiple_present_drives() {
     let drives = vec![
         drive_from_properties(
@@ -54,4 +86,8 @@ fn optical_property_gaps_and_missing_names_stay_unavailable() {
     assert_eq!(partial.drives[0].manufacturer, None);
     assert_eq!(partial.drives[0].bus, None);
     assert_eq!(drive_from_properties(None, None, None, None), None);
+    assert_eq!(
+        drive_from_properties(Some(" \t"), Some("\n"), Some("maker"), Some("USB")),
+        None
+    );
 }

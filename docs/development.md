@@ -354,6 +354,15 @@ The first milestone is at least 90% for both lines and branches in the shared Ru
 These totals exclude the UI, CLI and test files. The library milestone is an aspirational goal, not a gate. Prefer synthetic firmware and device responses for library tests so coverage does not depend
 on the runner's hardware.
 
+On 2027-01-02, the documented x64 coverage invocation on an ARM64 host measured the shared library
+before and after additional deterministic classification and boundary tests. Lines increased from
+2,841/3,041 (93.42%) to 2,869/3,041 (94.34%); branches increased from 495/562 (88.08%) to
+504/562 (89.68%). These tests cover optical aliases and missing names, network classification,
+invalid locale separators, storage bus descriptors and inventory limits, and power-source changes.
+The standard ARM64 coverage invocation could not merge its profiling data on this host; the numbers
+above are from the x64 fallback, not native ARM64 coverage. Hardware-dependent native paths remain
+subject to the limitations above.
+
 The default suite exercises native window and menu procedures in hidden windows, rendering with synthetic readings, startup placement, worker pause and resume, isolated settings, and the meter for the
 test process. It also tests startup privilege decisions and profile-read failures, the native startup watchdog and sampler attachment, and privilege launch arguments and polling against the test
 process and a hidden window. Failed handoff tests exercise privilege restoration and report simulated write failures without displaying dialogs. Native popups exercise menu switching and keyboard
