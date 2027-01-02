@@ -198,8 +198,9 @@ reviewed through code review and the objective Rustdoc/link and Markdown lint ga
 
 ## Local and CI commands
 
-CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests for both the ordinary and Store builds; a
-separate informational job collects coverage after those checks pass. Its Node.js job runs Markdown lint and automation tests. Its ARM64 job cross-lints all targets but cannot run them without a
+CI runs on pull requests and is reused by the release workflow, not on pushes to `main`. Its Windows x64 job runs formatting, Rust lint and Rust tests for both the ordinary and Store builds, then
+collects informational coverage in the same runner after the required checks pass. Its Node.js job runs Markdown lint and automation tests.
+Its ARM64 job cross-lints all targets but cannot run them without a
 hosted ARM64 Windows runner. Tests may compile
 test executables; GitHub builds distributable release executables only in the tag-triggered release packaging job. Markdown lint limits prose and headings to 200 characters per line; tables,
 fenced code blocks and lines containing links are exempt.

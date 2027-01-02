@@ -71,20 +71,20 @@ test('rejects incomplete production coverage instead of reporting misleading tot
 
 test('workflow keeps Rust tests required and coverage collection and upload optional', () => {
   const workflow = fs.readFileSync(path.join(root, '.github', 'workflows', 'ci.yml'), 'utf8');
-  const requiredJob = workflow.split('  windows-x64:')[1].split('  rust-coverage:')[0];
-  const coverageJob = workflow.split('  rust-coverage:')[1].split('  windows-arm64-build:')[0];
+  const x64Job = workflow.split('  windows-x64:')[1].split('  windows-arm64-build:')[0];
+  const requiredJob = x64Job.split('      - name: Cache Rust coverage tooling')[0];
+  const coverageJob = x64Job.split('      - name: Cache Rust coverage tooling')[1];
   // Dispatch tests separately prove validate runs both ordinary and Store tests.
   assert.match(requiredJob, /- run: \.\\start\.ps1 validate/);
   assert.doesNotMatch(requiredJob, /continue-on-error/);
-  assert.match(coverageJob, /needs: windows-x64/);
-  assert.match(coverageJob, /^    continue-on-error: true$/m);
   for (const id of ['coverage_toolchain', 'coverage_collector', 'coverage', 'coverage_artifact']) {
     const step = coverageJob.split(/      - name: /).find(part =>
       new RegExp(`^\\s*[^\\n]*\\r?\\n\\s*id: ${id}\\r?$`, 'm').test(part));
     assert.ok(step, `missing step ${id}`);
     assert.match(step, /^        continue-on-error: true$/m);
   }
-  assert.match(coverageJob, /if: steps\.coverage_collector\.outcome == 'success'/);
+  assert.match(coverageJob, /rust-coverage-\$\{\{ runner\.os \}\}-nightly-2026-12-20-cargo-llvm-cov-0\.9\.4/);
+  assert.match(coverageJob, /if: steps\.coverage-cache\.outputs\.cache-hit == 'true' \|\| steps\.coverage_collector\.outcome == 'success'/);
   assert.match(coverageJob, /if: steps\.coverage\.outcome == 'success'/);
   assert.match(coverageJob, /if: steps\.coverage\.outcome != 'success'[\s\S]*?::warning::Rust coverage is unavailable/);
 });
