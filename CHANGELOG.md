@@ -6,10 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.3.3] - 2027-01-02
+
+### Added
+
+- Add a repair workflow for published stable releases that are missing MSIX packages.
+
 ### Fixed
 
 - Open the local privacy policy from About and include it in MSIX packages instead of using a
   version-specific GitHub policy link.
+- Keep ZIP and MSIX release packaging and repair outputs complete and consistent.
 
 ## [1.3.2] - 2026-12-24
 
